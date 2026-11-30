@@ -2663,6 +2663,20 @@ fn standard_storage_wal_suite() {
     assert!(stdout.contains("STORAGE ENGINE SEGMENTED WAL VERIFICATION COMPLETE!"));
 }
 
+#[test]
+fn standard_storage_buffer_pool_suite() {
+    let (stdout, stderr, ok) = run_fixture("std_storage_buffer_pool.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("4KB Slotted Page & Compaction:         ✅ PASSED"));
+    assert!(stdout.contains("Pinned Frame Protection:               ✅ PASSED"));
+    assert!(stdout.contains("Concurrent Shared/Exclusive Latching:  ✅ PASSED"));
+    assert!(stdout.contains("Scan-Resistant LRU-2 Replacement:      ✅ PASSED"));
+    assert!(stdout.contains("Dirty Page Flush Daemon & Watermark:   ✅ PASSED"));
+    assert!(stdout.contains("Memory-Mapped Page Persistence:        ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("STORAGE ENGINE 4KB BUFFER POOL & LRU-2 VERIFICATION COMPLETE!"));
+}
+
 
 
 

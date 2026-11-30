@@ -183,6 +183,9 @@ const ORM_DISPLAY_NAME: &str = "orm (built-in)";
 const STORAGE_WAL_SOURCE: &str = include_str!("../../stdlib/src/storage_wal.roze");
 const STORAGE_WAL_DISPLAY_NAME: &str = "storage_wal (built-in)";
 
+const STORAGE_BUFFER_POOL_SOURCE: &str = include_str!("../../stdlib/src/storage_buffer_pool.roze");
+const STORAGE_BUFFER_POOL_DISPLAY_NAME: &str = "storage_buffer_pool (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -384,6 +387,10 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         "roze-storage.wal" | "roze-storage::wal" | "roze::storage::wal" | "roze.storage.wal" | "storage.wal" | "storage::wal" | "roze_storage_wal" | "storage_wal" | "wal" => {
             Some("roze-storage/src/wal.roze".to_string())
         }
+        "roze-storage.buffer_pool" | "roze-storage::buffer_pool" | "roze::storage::buffer_pool" | "roze.storage.buffer_pool"
+        | "storage.buffer_pool" | "storage::buffer_pool" | "roze_storage_buffer_pool" | "storage_buffer_pool" | "buffer_pool" | "lru_k" => {
+            Some("roze-storage/src/buffer_pool.roze".to_string())
+        }
         "roze-storage" | "roze-storage::lib" | "roze::storage" | "roze.storage" | "roze_storage" | "storage" => {
             Some("roze-storage/src/lib.roze".to_string())
         }
@@ -477,6 +484,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "raw_net" => Some("raw_net.roze"),
                 "crypto" => Some("crypto.roze"),
                 "storage_wal" | "wal" | "storage" => Some("storage_wal.roze"),
+                "storage_buffer_pool" | "buffer_pool" | "lru_k" => Some("storage_buffer_pool.roze"),
                 _ => None,
             };
             if let Some(sf) = stdlib_file {
@@ -689,6 +697,11 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
         || path == "storage.wal" || path == "storage::wal" || path == "roze_storage_wal" || path == "storage_wal"
         || path == "wal" || path == "roze-storage" || path == "roze-storage::lib" || path == "roze::storage" || path == "roze.storage" || path == "roze_storage" || path == "storage" {
         return Ok((STORAGE_WAL_SOURCE.to_string(), STORAGE_WAL_DISPLAY_NAME.to_string()));
+    }
+    if path == "roze-storage.buffer_pool" || path == "roze-storage::buffer_pool" || path == "roze::storage::buffer_pool" || path == "roze.storage.buffer_pool"
+        || path == "storage.buffer_pool" || path == "storage::buffer_pool" || path == "roze_storage_buffer_pool" || path == "storage_buffer_pool"
+        || path == "buffer_pool" || path == "lru_k" {
+        return Ok((STORAGE_BUFFER_POOL_SOURCE.to_string(), STORAGE_BUFFER_POOL_DISPLAY_NAME.to_string()));
     }
 
     let primary_path: PathBuf = if path.ends_with(".roze") {

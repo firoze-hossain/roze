@@ -10,8 +10,10 @@ edition = "2026"
 main = "src/lib.roze"
 
 [features]
-default = ["wal", "recovery", "retention"]
+default = ["wal", "recovery", "retention", "buffer_pool", "lru_k"]
 wal = []
 recovery = []
 retention = []
 preallocation = []
+buffer_pool = []
+lru_k = []

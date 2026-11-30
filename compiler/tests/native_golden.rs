@@ -5513,6 +5513,25 @@ fn native_standard_storage_wal_suite() {
     assert!(stdout.contains("STORAGE ENGINE SEGMENTED WAL VERIFICATION COMPLETE!"));
 }
 
+#[test]
+fn native_standard_storage_buffer_pool_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("std_storage_buffer_pool.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read std_storage_buffer_pool.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("std_storage_buffer_pool_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("4KB Slotted Page & Compaction:         ✅ PASSED"));
+    assert!(stdout.contains("Pinned Frame Protection:               ✅ PASSED"));
+    assert!(stdout.contains("Concurrent Shared/Exclusive Latching:  ✅ PASSED"));
+    assert!(stdout.contains("Scan-Resistant LRU-2 Replacement:      ✅ PASSED"));
+    assert!(stdout.contains("Dirty Page Flush Daemon & Watermark:   ✅ PASSED"));
+    assert!(stdout.contains("Memory-Mapped Page Persistence:        ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("STORAGE ENGINE 4KB BUFFER POOL & LRU-2 VERIFICATION COMPLETE!"));
+}
+
 
 
 

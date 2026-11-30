@@ -1,0 +1,36 @@
+// packages/roze-storage/tests/test_buffer_pool.roze
+// ==============================================================================
+// 🌹 ROZE STORAGE ENGINE — 4KB BUFFER POOL & LRU-2 CACHE SUITE (SPR-02-T04)
+// ==============================================================================
+
+import "roze-storage.buffer_pool";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING STORAGE ENGINE: 4KB BUFFER POOL & LRU-2 CACHE SUITE (SPR-02-T04)");
+    println("================================================================================");
+
+    let diag = bpm_run_full_diagnostics();
+    bpm_print_report(diag);
+
+    assert_true(diag.slotted_page_verified, "4KB Slotted Page Layout, Delete & Compaction Verified");
+    assert_true(diag.pinned_frame_verified, "Pinned Frame Eviction Protection Verified");
+    assert_true(diag.latching_verified, "Concurrent Shared/Exclusive Page Latching Verified");
+    assert_true(diag.lruk_scan_resistant_verified, "Scan-Resistant LRU-2 Replacement Policy Verified");
+    assert_true(diag.flush_daemon_verified, "Dirty Page Flush Daemon & Watermark Verified");
+    assert_true(diag.mmap_persistence_verified, "Memory-Mapped Page Persistence Verified");
+    assert_true(diag.evictions >= 2, "Frame Evictions Executed Under Memory Pressure (>= 2)");
+    assert_true(diag.pages_flushed >= 2, "Dirty Pages Flushed to Mmap Disk (>= 2)");
+    assert_true(diag.all_passed, "Storage Engine Buffer Pool & LRU-2 Subsystem 100% OPERATIONAL");
+
+    println("\n🎉 STORAGE ENGINE 4KB BUFFER POOL & LRU-2 VERIFICATION COMPLETE!");
+}

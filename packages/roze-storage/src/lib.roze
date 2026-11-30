@@ -4,3 +4,4 @@
 // ==============================================================================
 
 import "roze-storage.wal";
+import "roze-storage.buffer_pool";

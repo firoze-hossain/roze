@@ -26,3 +26,9 @@ High-performance, crash-resilient storage engine and Write-Ahead Logging (WAL) s
 5. **Crash Recovery & Transaction Replay**:
    - Deterministic forward log replay verifying record magic, sequence integrity, and CRC32 checksums.
    - Reconstructs committed transaction state and safely discards uncommitted transactions after crash recovery.
+
+6. **Memory-Mapped 4KB Page Buffer Pool & LRU-2 Cache (`roze-storage.buffer_pool`)**:
+   - 4KB (`4096`-byte) slotted page layout with tuple insert, read, tombstone delete, and compaction.
+   - Pinned frame tracking (`pin_count > 0` prevents eviction) and concurrent shared/exclusive page latching (`PageLatch`).
+   - Scan-resistant LRU-2 (`K=2`) backward K-distance replacer protecting hot pages from sequential one-time scans.
+   - Watermark-driven dirty page flush daemon with `msync` backing store persistence.

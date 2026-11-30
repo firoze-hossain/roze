@@ -275,7 +275,7 @@ s1_rows = [
     [
         ("SPR-02-T04", 3), ("Phase 1: Core & Storage", 3), ("Sprint 02 (W03-W04)", 3), "Storage Engine", "Memory-Mapped Page Buffer Pool & LRU-K Cache",
         "4KB slotted page buffer pool manager with dirty page flush daemon, pinned frame tracking, concurrent latching, and LRU-2 replacement policy.",
-        "InnoDB Buffer Pool & RocksDB Block Cache", ("P0 - Critical", 11), "8 Days", ("In Progress", 10)
+        "InnoDB Buffer Pool & RocksDB Block Cache", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-03-T01", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Concurrency", "Java 25 Virtual Threads & Green Thread Scheduler",

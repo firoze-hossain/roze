@@ -5569,6 +5569,24 @@ fn native_spr03_nio_reactor_suite() {
     assert!(stdout.contains("SPR-03-T02 EPOLL/KQUEUE EVENT LOOP & ZERO-COPY I/O COMPLETE!"));
 }
 
+#[test]
+fn native_spr03_csp_concurrency_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr03_csp_concurrency.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr03_csp_concurrency.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr03_csp_concurrency_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Bounded & Unbounded Channels:          ✅ PASSED"));
+    assert!(stdout.contains("Fair Select Multiplexing & Timeout:    ✅ PASSED"));
+    assert!(stdout.contains("Actor Supervision (ONE_FOR_ONE):       ✅ PASSED"));
+    assert!(stdout.contains("Actor Supervision (ALL_FOR_ONE/Esc):   ✅ PASSED"));
+    assert!(stdout.contains("Nursery & Structured Async Lifetimes:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-03-T03 CSP CHANNELS, SELECT & STRUCTURED CONCURRENCY COMPLETE!"));
+}
+
 
 
 

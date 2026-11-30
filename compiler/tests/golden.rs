@@ -2704,6 +2704,19 @@ fn spr03_nio_reactor_suite() {
     assert!(stdout.contains("SPR-03-T02 EPOLL/KQUEUE EVENT LOOP & ZERO-COPY I/O COMPLETE!"));
 }
 
+#[test]
+fn spr03_csp_concurrency_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr03_csp_concurrency.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Bounded & Unbounded Channels:          ✅ PASSED"));
+    assert!(stdout.contains("Fair Select Multiplexing & Timeout:    ✅ PASSED"));
+    assert!(stdout.contains("Actor Supervision (ONE_FOR_ONE):       ✅ PASSED"));
+    assert!(stdout.contains("Actor Supervision (ALL_FOR_ONE/Esc):   ✅ PASSED"));
+    assert!(stdout.contains("Nursery & Structured Async Lifetimes:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-03-T03 CSP CHANNELS, SELECT & STRUCTURED CONCURRENCY COMPLETE!"));
+}
+
 
 
 

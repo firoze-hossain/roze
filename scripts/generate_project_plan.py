@@ -290,7 +290,7 @@ s1_rows = [
     [
         ("SPR-03-T03", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Concurrency", "CSP Channel Messaging & Structured Concurrency",
         "Bounded and unbounded typed communication channels (Channel<T>), select multiplexing, actor supervision hierarchies, and nursery-scoped async lifetimes.",
-        "Kotlin Coroutines Structured Concurrency & Go Channels", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Kotlin Coroutines Structured Concurrency & Go Channels", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-04-T01", 3), ("Phase 1: Core & Storage", 3), ("Sprint 04 (W07-W08)", 3), "Milestone Gate G1", "High-Performance Core & Storage Parity Gate",

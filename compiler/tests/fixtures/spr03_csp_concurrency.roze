@@ -1,0 +1,33 @@
+// compiler/tests/fixtures/spr03_csp_concurrency.roze
+// ==============================================================================
+// 🌹 ROZE CONCURRENCY — CSP CHANNELS, SELECT & ACTOR SUPERVISION (SPR-03-T03)
+// ==============================================================================
+
+import "concurrency";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-03-T03: CSP CHANNELS, SELECT & STRUCTURED CONCURRENCY");
+    println("================================================================================");
+
+    let diag = csp_run_diagnostics();
+    csp_print_report(diag);
+
+    assert_true(diag.bounded_unbounded_channels_ok, "Bounded & Unbounded Channels Verified");
+    assert_true(diag.select_multiplexing_ok, "Fair Select Multiplexing & Timeout Verified");
+    assert_true(diag.actor_one_for_one_ok, "Actor Supervision ONE_FOR_ONE Verified");
+    assert_true(diag.actor_all_for_one_escalation_ok, "Actor Supervision ALL_FOR_ONE & Escalation Verified");
+    assert_true(diag.structured_lifetimes_ok, "Nursery & Structured Async Lifetimes Verified");
+    assert_true(diag.all_passed, "CSP Channel Messaging & Structured Concurrency 100% OPERATIONAL");
+
+    println("\n🎉 SPR-03-T03 CSP CHANNELS, SELECT & STRUCTURED CONCURRENCY COMPLETE!");
+}

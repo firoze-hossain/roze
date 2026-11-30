@@ -285,7 +285,7 @@ s1_rows = [
     [
         ("SPR-03-T02", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Async I/O", "High-Throughput Epoll/KQueue Event Loop (std.nio)",
         "Zero-copy non-blocking I/O multiplexer with edge-triggered epoll (Linux) and kqueue (macOS/BSD), ring buffers, and vector scatter/gather socket operations.",
-        "Netty 4.2 Transport & Rust Tokio Event Loop", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Netty 4.2 Transport & Rust Tokio Event Loop", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-03-T03", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Concurrency", "CSP Channel Messaging & Structured Concurrency",

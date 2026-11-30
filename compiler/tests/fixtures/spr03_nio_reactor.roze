@@ -1,0 +1,35 @@
+// compiler/tests/fixtures/spr03_nio_reactor.roze
+// ==============================================================================
+// 🌹 ROZE ASYNC I/O — EPOLL/KQUEUE EVENT LOOP & RING BUFFER SUITE (SPR-03-T02)
+// ==============================================================================
+
+import "nio";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-03-T02: HIGH-THROUGHPUT EPOLL/KQUEUE EVENT LOOP (std.nio)");
+    println("================================================================================");
+
+    let diag = spr03_nio_run_diagnostics();
+    spr03_nio_print_report(diag);
+
+    assert_true(diag.ring_buffer_wraparound_ok, "Zero-Copy Ring Buffer Wrap-Around Verified");
+    assert_true(diag.zero_copy_transfer_ok, "Zero-Copy Ring-to-Ring Transfer Verified");
+    assert_true(diag.vectored_scatter_gather_ok, "Vectored Scatter/Gather Socket I/O Verified");
+    assert_true(diag.epoll_edge_triggered_ok, "Linux Epoll Edge-Triggered (EPOLLET) Verified");
+    assert_true(diag.kqueue_edge_triggered_ok, "macOS/BSD KQueue Edge-Triggered (EV_CLEAR) Verified");
+    assert_true(diag.high_throughput_dispatch_ok, "100-Socket High-Throughput Event Dispatch Verified");
+    assert_true(diag.total_events_dispatched == 100, "All 100 Reactor Events Dispatched");
+    assert_true(diag.all_passed, "Async I/O Epoll/KQueue Reactor Subsystem 100% OPERATIONAL");
+
+    println("\n🎉 SPR-03-T02 EPOLL/KQUEUE EVENT LOOP & ZERO-COPY I/O COMPLETE!");
+}

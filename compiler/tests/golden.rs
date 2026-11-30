@@ -2690,6 +2690,20 @@ fn spr03_virtual_threads_suite() {
     assert!(stdout.contains("SPR-03-T01 JAVA 25 VIRTUAL THREADS & GREEN THREAD SCHEDULER COMPLETE!"));
 }
 
+#[test]
+fn spr03_nio_reactor_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr03_nio_reactor.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Zero-Copy Ring Buffer Wrap-Around:     ✅ PASSED"));
+    assert!(stdout.contains("Zero-Copy Ring-to-Ring Transfer:       ✅ PASSED"));
+    assert!(stdout.contains("Vectored Scatter/Gather (writev/readv):✅ PASSED"));
+    assert!(stdout.contains("Linux Epoll Edge-Triggered (EPOLLET):  ✅ PASSED"));
+    assert!(stdout.contains("macOS/BSD KQueue Edge-Trig (EV_CLEAR): ✅ PASSED"));
+    assert!(stdout.contains("100-Socket High-Throughput Dispatch:   ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-03-T02 EPOLL/KQUEUE EVENT LOOP & ZERO-COPY I/O COMPLETE!"));
+}
+
 
 
 

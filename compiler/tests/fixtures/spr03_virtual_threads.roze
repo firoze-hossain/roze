@@ -1,0 +1,35 @@
+// compiler/tests/fixtures/spr03_virtual_threads.roze
+// ==============================================================================
+// 🌹 ROZE CONCURRENCY — JAVA 25 VIRTUAL THREADS & GREEN THREAD SCHEDULER (SPR-03-T01)
+// ==============================================================================
+
+import "concurrency";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-03-T01: JAVA 25 VIRTUAL THREADS & M:N GREEN THREAD SCHEDULER");
+    println("================================================================================");
+
+    let diag = scheduler_run_diagnostics();
+    scheduler_print_report(diag);
+    fiber_stats();
+
+    assert_true(diag.vthread_spawn_join_ok, "Virtual Thread / Fiber Spawn & Join Verified");
+    assert_true(diag.cooperative_yield_ok, "Cooperative Non-Blocking Yield & Sleep Verified");
+    assert_true(diag.channel_handoff_ok, "Channel Producer/Consumer Handoff Verified");
+    assert_true(diag.high_concurrency_batch_ok, "250-Task M:N Concurrency Batch Verified");
+    assert_true(diag.structured_nursery_ok, "Structured Concurrency Nursery Scope Verified");
+    assert_true(diag.batch_tasks_completed == 250, "All 250 Concurrent Tasks Completed");
+    assert_true(diag.all_passed, "Virtual Threads & Green Thread Scheduler 100% OPERATIONAL");
+
+    println("\n🎉 SPR-03-T01 JAVA 25 VIRTUAL THREADS & GREEN THREAD SCHEDULER COMPLETE!");
+}

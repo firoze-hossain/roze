@@ -359,15 +359,7 @@ const HTTP_SERVER_HELPER_METHODS: &str = r#"
 
         public RozeHttpServer(int port, RozeFn handler) throws java.io.IOException {
             this.serverSocket = new java.net.ServerSocket(port);
-            java.util.concurrent.ExecutorService exec = null;
-            try {
-                // Java 25+ virtual thread per task executor via reflection
-                exec = (java.util.concurrent.ExecutorService) java.util.concurrent.Executors.class
-                    .getMethod("newVirtualThreadPerTaskExecutor").invoke(null);
-            } catch (Throwable t) {
-                // Fallback: cached thread pool (scales to thousands of concurrent workers)
-                exec = java.util.concurrent.Executors.newCachedThreadPool();
-            }
+            java.util.concurrent.ExecutorService exec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
             this.executor = exec;
 
             this.acceptThread = new Thread(() -> {
@@ -1517,15 +1509,7 @@ class RozeThreadHandle {
                 this.error = t;
             }
         };
-        Thread t = null;
-        try {
-            Object ofVirtual = Thread.class.getMethod("ofVirtual").invoke(null);
-            t = (Thread) ofVirtual.getClass().getMethod("start", Runnable.class).invoke(ofVirtual, runnable);
-        } catch (Throwable ignored) {
-            t = new Thread(runnable);
-            t.start();
-        }
-        this.thread = t;
+        this.thread = Thread.ofVirtual().name("roze-vthread-", 0).start(runnable);
     }
 
     public Object join() {
@@ -1749,14 +1733,7 @@ class RozeFuture {
                 cf.completeExceptionally(t);
             }
         };
-        try {
-            Object ofVirtual = Thread.class.getMethod("ofVirtual").invoke(null);
-            ofVirtual.getClass().getMethod("start", Runnable.class).invoke(ofVirtual, task);
-        } catch (Throwable fallback) {
-            Thread t = new Thread(task);
-            t.setDaemon(true);
-            t.start();
-        }
+        Thread.ofVirtual().name("roze-async-", 0).start(task);
         return new RozeFuture(cf);
     }
 
@@ -1840,16 +1817,7 @@ class RozeTaskGroup {
                     }
                 } catch (InterruptedException ignored) {}
             };
-            Thread t;
-            try {
-                Object ofVirtual = Thread.class.getMethod("ofVirtual").invoke(null);
-                t = (Thread) ofVirtual.getClass().getMethod("start", Runnable.class).invoke(ofVirtual, watcher);
-            } catch (Throwable fallback) {
-                t = new Thread(watcher);
-                t.setDaemon(true);
-                t.start();
-            }
-            this.timeoutThread = t;
+            this.timeoutThread = Thread.ofVirtual().name("roze-timeout-", 0).start(watcher);
         } else {
             this.timeoutThread = null;
         }
@@ -1913,14 +1881,7 @@ class RozeTaskGroup {
             }
         };
 
-        try {
-            Object ofVirtual = Thread.class.getMethod("ofVirtual").invoke(null);
-            ofVirtual.getClass().getMethod("start", Runnable.class).invoke(ofVirtual, runner);
-        } catch (Throwable fallback) {
-            Thread t = new Thread(runner);
-            t.setDaemon(true);
-            t.start();
-        }
+        Thread.ofVirtual().name("roze-taskgroup-", 0).start(runner);
         return sub;
     }
 
@@ -2020,14 +1981,7 @@ const CONCURRENCY_HELPER_METHODS: &str = r#"
                 cf.completeExceptionally(e);
             }
         };
-        try {
-            Object ofVirtual = Thread.class.getMethod("ofVirtual").invoke(null);
-            ofVirtual.getClass().getMethod("start", Runnable.class).invoke(ofVirtual, sleeper);
-        } catch (Throwable fallback) {
-            Thread t = new Thread(sleeper);
-            t.setDaemon(true);
-            t.start();
-        }
+        Thread.ofVirtual().name("roze-sleep-", 0).start(sleeper);
         return new RozeFuture(cf);
     }
 
@@ -2105,7 +2059,7 @@ const CONCURRENCY_HELPER_METHODS: &str = r#"
     }
 
     private static int __roze_thread_current_id() {
-        return (int) Thread.currentThread().getId();
+        return (int) Thread.currentThread().threadId();
     }
 
     private static RozeChannel __roze_channel_new(int capacity) {

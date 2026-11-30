@@ -5532,6 +5532,24 @@ fn native_standard_storage_buffer_pool_suite() {
     assert!(stdout.contains("STORAGE ENGINE 4KB BUFFER POOL & LRU-2 VERIFICATION COMPLETE!"));
 }
 
+#[test]
+fn native_spr03_virtual_threads_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr03_virtual_threads.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr03_virtual_threads.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr03_virtual_threads_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Virtual Thread / Fiber Spawn & Join:   ✅ PASSED"));
+    assert!(stdout.contains("Cooperative Non-Blocking Yield/Sleep:  ✅ PASSED"));
+    assert!(stdout.contains("Channel Producer/Consumer Handoff:     ✅ PASSED"));
+    assert!(stdout.contains("250-Task M:N Concurrency Batch:        ✅ PASSED"));
+    assert!(stdout.contains("Structured Concurrency Nursery Scope:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-03-T01 JAVA 25 VIRTUAL THREADS & GREEN THREAD SCHEDULER COMPLETE!"));
+}
+
 
 
 

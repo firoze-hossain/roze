@@ -52,7 +52,7 @@ Phase 8: 100% Self-Hosted Compiler & Universal Production Release (Sprints 29-32
 | **SPR-02-T02** | Phase 1, Sprint 02 | Storage Engine | Continuous Rotation & `wal_keep_segments` Retention | PostgreSQL `wal_keep_size` | P0 - Critical | **Completed** |
 | **SPR-02-T03** | Phase 1, Sprint 02 | Storage Engine | Sequential Crash Recovery & Log Replay Engine | InnoDB ARIES / SQLite WAL | P0 - Critical | **Completed** |
 | **SPR-02-T04** | Phase 1, Sprint 02 | Storage Engine | Memory-Mapped Page Buffer Pool & LRU-K Cache | InnoDB Buffer Pool / RocksDB | P0 - Critical | **Completed** |
-| **SPR-03-T01** | Phase 1, Sprint 03 | Concurrency | Java 25 Virtual Threads & Green Thread Scheduler | Java 25 Loom / Go goroutines | P0 - Critical | **Planned** |
+| **SPR-03-T01** | Phase 1, Sprint 03 | Concurrency | Java 25 Virtual Threads & Green Thread Scheduler | Java 25 Loom / Go goroutines | P0 - Critical | **Completed** |
 | **SPR-03-T02** | Phase 1, Sprint 03 | Async I/O | High-Throughput Epoll/KQueue Event Loop (`std.nio`)| Netty 4.2 / Tokio Event Loop | P0 - Critical | **Planned** |
 | **SPR-03-T03** | Phase 1, Sprint 03 | Concurrency | CSP Channel Messaging & Structured Concurrency | Go Channels / Kotlin Coroutines | P1 - High | **Planned** |
 | **SPR-04-T01** | Phase 1, Sprint 04 | Milestone Gate | **Gate G1: High-Performance Core & Storage Parity Gate** | Netty / RocksDB Concurrency | P0 - Critical | **Planned** |

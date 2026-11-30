@@ -32,44 +32,46 @@ pub fn class_name_from_path(path: &str) -> String {
     file_name.strip_suffix(".roze").unwrap_or(file_name).to_string()
 }
 
+pub const JVM_BUILD_DIR: &str = "target/roze-jvm";
+
 pub fn compile_to_java(program: TypedProgram, input_file: &str, classpath: Option<&str>) -> Result<()> {
     let class_name = class_name_from_path(input_file);
 
     let generator = jvm::JavaSourceGenerator::new(program, class_name.clone());
     let source_code = generator.generate()?;
 
-    // Write Java source file
-    let java_file = format!("{}.java", class_name);
+    // Write Java source file inside dedicated build directory to keep project root clean
+    fs::create_dir_all(JVM_BUILD_DIR)?;
+    let java_file = format!("{}/{}.java", JVM_BUILD_DIR, class_name);
     fs::write(&java_file, source_code)?;
 
     println!("📝 Generated Java source: {}", java_file);
 
-    // Compile with javac
+    // Compile with javac into dedicated output directory
     let mut cmd = Command::new("javac");
+    cmd.arg("-d").arg(JVM_BUILD_DIR);
     if let Some(cp) = classpath {
         cmd.arg("-cp").arg(cp);
     }
     let status = cmd.arg(&java_file).status()?;
 
     if status.success() {
-        println!("✅ Compiled to Java bytecode: {}.class", class_name);
+        println!("✅ Compiled to Java bytecode: {}/{}.class", JVM_BUILD_DIR, class_name);
         Ok(())
     } else {
         Err(anyhow!("Failed to compile Java source"))
     }
 }
 
-/// Builds the classpath argument for `java`: the current directory
-/// (where the compiled .class file lives) must always be included
-/// alongside anything the caller adds via `--classpath` (e.g. a JDBC
-/// driver jar) -- otherwise adding one would make `java` unable to find
-/// the compiled program itself. Uses the platform-correct separator
-/// (';' on Windows, ':' elsewhere).
+/// Builds the classpath argument for `java`: the dedicated JVM build
+/// directory (where the compiled .class files live) and current directory
+/// must always be included alongside anything the caller adds via `--classpath`
+/// (e.g. a JDBC driver jar). Uses the platform-correct separator.
 fn build_run_classpath(classpath: Option<&str>) -> String {
     let separator = if cfg!(windows) { ';' } else { ':' };
     match classpath {
-        Some(cp) => format!(".{}{}", separator, cp),
-        None => ".".to_string(),
+        Some(cp) => format!("{}{}{}{}{}", JVM_BUILD_DIR, separator, ".", separator, cp),
+        None => format!("{}{}.", JVM_BUILD_DIR, separator),
     }
 }
 
@@ -132,7 +134,8 @@ mod tests {
 
     #[test]
     fn run_classpath_is_just_current_dir_when_none_given() {
-        assert_eq!(build_run_classpath(None), ".");
+        let cp = build_run_classpath(None);
+        assert!(cp.starts_with(JVM_BUILD_DIR), "expected JVM build dir, got: {}", cp);
     }
 
     #[test]
@@ -140,7 +143,7 @@ mod tests {
         // Without this, adding --classpath for a JDBC driver would make
         // `java` unable to find the compiled program's own .class file.
         let cp = build_run_classpath(Some("driver.jar"));
-        assert!(cp.starts_with('.'), "expected current dir to still be included, got: {}", cp);
+        assert!(cp.starts_with(JVM_BUILD_DIR), "expected JVM build dir to be included, got: {}", cp);
         assert!(cp.contains("driver.jar"));
     }
 }

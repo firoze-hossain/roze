@@ -121,3 +121,178 @@ func task_group_timeout(ms: int, scope_fn: func(TaskGroup)) {
 func cancellation_token() -> CancellationToken {
     return cancel_token_new();
 }
+
+// ---- Java 25 Virtual Threads (Project Loom) & M:N Green Thread Scheduler (SPR-03-T01) ----
+
+func virtual_thread_spawn(worker: func() -> int) -> Fiber {
+    return fiber_spawn(worker);
+}
+
+func virtual_thread_join(vt: Fiber) -> int {
+    return fiber_join(vt);
+}
+
+func virtual_thread_yield() {
+    fiber_yield();
+}
+
+func virtual_thread_sleep(ms: int) {
+    fiber_sleep(ms);
+}
+
+func virtual_thread_id() -> int {
+    return fiber_id();
+}
+
+func virtual_thread_active_count() -> int {
+    return fiber_count();
+}
+
+class VirtualThreadBatchResult {
+    spawned_count: int,
+    completed_count: int,
+    accumulated_sum: int,
+}
+
+func virtual_thread_batch_run(count: int, worker: func() -> int) -> VirtualThreadBatchResult {
+    let ch = channel_new(count + 16);
+    let i = 0;
+    while i < count {
+        fiber_spawn(|| {
+            fiber_yield();
+            let v = worker();
+            send(ch, v);
+            return v;
+        });
+        i = i + 1;
+    }
+
+    let total = 0;
+    let completed = 0;
+    while completed < count {
+        let v: int = recv(ch);
+        total = total + v;
+        completed = completed + 1;
+    }
+    return new VirtualThreadBatchResult(count, completed, total);
+}
+
+class SchedulerDiagnostics {
+    vthread_spawn_join_ok: bool,
+    cooperative_yield_ok: bool,
+    channel_handoff_ok: bool,
+    high_concurrency_batch_ok: bool,
+    structured_nursery_ok: bool,
+    batch_tasks_completed: int,
+    all_passed: bool,
+}
+
+func _sched_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _sched_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func scheduler_run_diagnostics() -> SchedulerDiagnostics {
+    // 1. Direct Virtual Thread / Fiber spawn & join
+    let vt = virtual_thread_spawn(|| {
+        virtual_thread_sleep(2);
+        return 42;
+    });
+    let r1 = virtual_thread_join(vt);
+    let spawn_ok = (r1 == 42) && (virtual_thread_id() != 0);
+
+    // 2. Cooperative yield without blocking carrier threads
+    let y_ch = channel_new(4);
+    let y1 = virtual_thread_spawn(|| {
+        virtual_thread_yield();
+        send(y_ch, 100);
+        return 1;
+    });
+    let y2 = virtual_thread_spawn(|| {
+        let v: int = recv(y_ch);
+        return v + 50;
+    });
+    let yr2 = virtual_thread_join(y2);
+    let yr1 = virtual_thread_join(y1);
+    let yield_ok = (yr1 == 1) && (yr2 == 150);
+
+    // 3. Multi-producer / consumer channel handoff
+    let p_ch = channel_new(32);
+    let p1 = virtual_thread_spawn(|| {
+        let k = 0;
+        while k < 10 {
+            send(p_ch, k + 1);
+            k = k + 1;
+        }
+        return 10;
+    });
+    let c1 = virtual_thread_spawn(|| {
+        let s = 0;
+        let k = 0;
+        while k < 10 {
+            let val: int = recv(p_ch);
+            s = s + val;
+            k = k + 1;
+        }
+        return s;
+    });
+    let pr1 = virtual_thread_join(p1);
+    let cr1 = virtual_thread_join(c1);
+    let channel_ok = (pr1 == 10) && (cr1 == 55);
+
+    // 4. High-concurrency M:N batch (250 concurrent virtual threads / fibers)
+    let batch = virtual_thread_batch_run(250, || {
+        return 4;
+    });
+    let batch_ok = (batch.spawned_count == 250) &&
+                   (batch.completed_count == 250) &&
+                   (batch.accumulated_sum == 1000);
+
+    // 5. Structured concurrency nursery integration
+    let n_ch = channel_new(8);
+    let tg = nursery_new();
+    let ns1 = tg.fork(|| {
+        virtual_thread_yield();
+        send(n_ch, 7);
+        return 7;
+    });
+    let ns2 = tg.fork(|| {
+        virtual_thread_yield();
+        send(n_ch, 13);
+        return 13;
+    });
+    tg.join();
+    let nv1: int = ns1.get();
+    let nv2: int = ns2.get();
+    let nursery_ok = (nv1 + nv2) == 20;
+
+    let all_ok = spawn_ok && yield_ok && channel_ok && batch_ok && nursery_ok;
+    return new SchedulerDiagnostics(
+        spawn_ok,
+        yield_ok,
+        channel_ok,
+        batch_ok,
+        nursery_ok,
+        batch.completed_count,
+        all_ok
+    );
+}
+
+func scheduler_print_report(diag: SchedulerDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZE CONCURRENCY — JAVA 25 VIRTUAL THREADS & M:N SCHEDULER (SPR-03-T01)");
+    println("================================================================================");
+    println("Virtual Thread / Fiber Spawn & Join:   " + _sched_status_str(diag.vthread_spawn_join_ok));
+    println("Cooperative Non-Blocking Yield/Sleep:  " + _sched_status_str(diag.cooperative_yield_ok));
+    println("Channel Producer/Consumer Handoff:     " + _sched_status_str(diag.channel_handoff_ok));
+    println("250-Task M:N Concurrency Batch:        " + _sched_status_str(diag.high_concurrency_batch_ok));
+    println("Structured Concurrency Nursery Scope:  " + _sched_status_str(diag.structured_nursery_ok));
+    println("Total Batch Tasks Completed:           " + to_string(diag.batch_tasks_completed));
+    println("Subsystem Status:                      " + _sched_overall_str(diag.all_passed));
+    println("================================================================================");
+}

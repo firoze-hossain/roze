@@ -280,7 +280,7 @@ s1_rows = [
     [
         ("SPR-03-T01", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Concurrency", "Java 25 Virtual Threads & Green Thread Scheduler",
         "M:N hybrid green thread scheduler mapped directly to Java 25 Virtual Threads (Project Loom) on JVM and lightweight fiber context switches on Cranelift native.",
-        "Java 25 Project Loom & Go goroutines runtime", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Java 25 Project Loom & Go goroutines runtime", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-03-T02", 3), ("Phase 1: Core & Storage", 3), ("Sprint 03 (W05-W06)", 3), "Async I/O", "High-Throughput Epoll/KQueue Event Loop (std.nio)",

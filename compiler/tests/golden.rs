@@ -2677,6 +2677,19 @@ fn standard_storage_buffer_pool_suite() {
     assert!(stdout.contains("STORAGE ENGINE 4KB BUFFER POOL & LRU-2 VERIFICATION COMPLETE!"));
 }
 
+#[test]
+fn spr03_virtual_threads_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr03_virtual_threads.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Virtual Thread / Fiber Spawn & Join:   ✅ PASSED"));
+    assert!(stdout.contains("Cooperative Non-Blocking Yield/Sleep:  ✅ PASSED"));
+    assert!(stdout.contains("Channel Producer/Consumer Handoff:     ✅ PASSED"));
+    assert!(stdout.contains("250-Task M:N Concurrency Batch:        ✅ PASSED"));
+    assert!(stdout.contains("Structured Concurrency Nursery Scope:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-03-T01 JAVA 25 VIRTUAL THREADS & GREEN THREAD SCHEDULER COMPLETE!"));
+}
+
 
 
 

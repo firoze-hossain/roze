@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generates the official Roze Master 12-Month Project Plan Excel spreadsheet:
+Generates the official Roze Master Enterprise Project Plan Excel spreadsheet:
 - ROZE_PROJECT_PLAN.xlsx (workspace root)
 - docs/ROZE_PROJECT_PLAN.xlsx (documentation directory)
 
@@ -51,7 +51,7 @@ wb_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 wb_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="1. 12-Month Master Plan" sheetId="1" r:id="rId1"/>
+    <sheet name="1. Enterprise Master Roadmap" sheetId="1" r:id="rId1"/>
     <sheet name="2. StdLib Architecture" sheetId="2" r:id="rId2"/>
     <sheet name="3. 10-Domain Universal Matrix" sheetId="3" r:id="rId3"/>
     <sheet name="4. Self-Hosting Roadmap" sheetId="4" r:id="rId4"/>
@@ -140,54 +140,56 @@ styles_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
     <!-- 7: M5 Cyan Tag -->
     <xf numFmtId="0" fontId="7" fillId="7" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 8: Center Normal -->
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 9: Alt row normal data -->
-    <xf numFmtId="0" fontId="0" fillId="13" borderId="1" xfId="0"><alignment vertical="top" wrapText="1"/></xf>
-    <!-- 10: Center Normal Alt -->
-    <xf numFmtId="0" fontId="0" fillId="13" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 11: M6 Emerald Tag -->
+    <!-- 8: M6 Emerald Tag -->
     <xf numFmtId="0" fontId="8" fillId="8" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 12: Planned Gray Tag -->
+    <!-- 9: Planned Gray Tag -->
     <xf numFmtId="0" fontId="9" fillId="9" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 13: In Progress Gold Tag -->
+    <!-- 10: In Progress Gold Tag -->
     <xf numFmtId="0" fontId="10" fillId="10" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 14: Critical Red Tag -->
+    <!-- 11: Critical Red Tag -->
     <xf numFmtId="0" fontId="11" fillId="11" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 15: Gate Orange Tag -->
+    <!-- 12: Gate Orange Tag -->
     <xf numFmtId="0" fontId="12" fillId="12" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 13: Light Row Alt -->
+    <xf numFmtId="0" fontId="0" fillId="13" borderId="1" xfId="0"><alignment vertical="top" wrapText="1"/></xf>
+    <!-- 14: Subheader Dark Navy -->
+    <xf numFmtId="0" fontId="14" fillId="3" borderId="1" xfId="0"><alignment vertical="center"/></xf>
+    <!-- 15: Milestone Gate Purple Tag -->
+    <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
     <!-- 16: Completed Green Tag -->
-    <xf numFmtId="0" fontId="13" fillId="4" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 17: Header Teal center -->
-    <xf numFmtId="0" fontId="1" fillId="14" borderId="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <!-- 18: Header Amber center -->
-    <xf numFmtId="0" fontId="1" fillId="15" borderId="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <!-- 19: Bold Section Header -->
-    <xf numFmtId="0" fontId="14" fillId="3" borderId="1" xfId="0"><alignment horizontal="left" vertical="center"/></xf>
-    <!-- 20: Code font normal -->
-    <xf numFmtId="0" fontId="15" fillId="0" borderId="1" xfId="0"><alignment vertical="top" wrapText="1"/></xf>
-    <!-- 21: Code font alt -->
-    <xf numFmtId="0" fontId="15" fillId="13" borderId="1" xfId="0"><alignment vertical="top" wrapText="1"/></xf>
-    <!-- 22: M7 Indigo Tag -->
+    <xf numFmtId="0" fontId="13" fillId="8" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 17: Priority High (Orange text, soft orange fill) -->
+    <xf numFmtId="0" fontId="12" fillId="12" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 18: Priority Medium (Blue text, soft blue fill) -->
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 19: Priority Low (Muted text, soft gray fill) -->
+    <xf numFmtId="0" fontId="15" fillId="9" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 20: M7 Soft Indigo -->
     <xf numFmtId="0" fontId="16" fillId="16" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 23: M8 Crimson Tag -->
+    <!-- 21: M8 Soft Crimson -->
     <xf numFmtId="0" fontId="17" fillId="17" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 24: M9 Deep Red Tag -->
+    <!-- 22: M9 Soft Red -->
     <xf numFmtId="0" fontId="18" fillId="18" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 25: M10 Deep Navy Tag -->
+    <!-- 23: M10 Soft Blue -->
     <xf numFmtId="0" fontId="19" fillId="19" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 26: M11 Violet Tag -->
+    <!-- 24: M11 Soft Violet -->
     <xf numFmtId="0" fontId="20" fillId="20" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
-    <!-- 27: M12 Bronze Tag -->
+    <!-- 25: M12 Soft Gold -->
     <xf numFmtId="0" fontId="21" fillId="21" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 26: Ready / In Progress Tag -->
+    <xf numFmtId="0" fontId="10" fillId="10" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
+    <!-- 27: Center normal -->
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"><alignment horizontal="center" vertical="top"/></xf>
   </cellXfs>
 </styleSheet>"""
 
 def col_to_letter(col_idx):
     result = ""
     while col_idx > 0:
-        col_idx, remainder = divmod(col_idx - 1, 26)
+        col_idx -= 1
+        remainder = col_idx % 26
         result = chr(65 + remainder) + result
+        col_idx //= 26
     return result
 
 def make_worksheet(headers, rows, col_widths, freeze_row=1):
@@ -222,643 +224,465 @@ def make_worksheet(headers, rows, col_widths, freeze_row=1):
                 val, style_idx = cell_data
             else:
                 val = cell_data
-                style_idx = 9 if is_alt else 0
+                style_idx = 13 if is_alt else 0
             ws.append(f'      <c r="{cell_ref}" t="inlineStr" s="{style_idx}"><is><t>{escape_xml(val)}</t></is></c>')
         ws.append('    </row>')
         
     ws.append('  </sheetData>')
     ws.append('</worksheet>')
-    return "".join(ws)
+    return '\n'.join(ws)
 
-# ==================== DATA FOR SHEET 1: 12-MONTH MASTER PLAN ====================
+# ==================== DATA FOR SHEET 1: ENTERPRISE MASTER ROADMAP ====================
 s1_headers = [
-    "Task ID", "Month", "Sprint & Weeks", "Domain / Epic", "Feature & Capability",
-    "Detailed Technical Implementation", "Java 25, Rust 1.99.1 & Python 3.15 Parity Deliverables",
-    "Target Domains Unlocked", "Est. Days", "Priority", "Status"
+    "Task ID", "Month", "Sprint & Week", "Focus Area", "Task Name & Deliverables",
+    "Technical Implementation Scope", "Parity Benchmark Target", "Domain & Category",
+    "Est. Days", "Priority", "Status"
 ]
-s1_widths = [12, 14, 18, 24, 30, 48, 44, 28, 12, 14, 14]
+s1_widths = [12, 12, 20, 24, 38, 55, 36, 28, 12, 16, 16]
 
 s1_rows = [
-    # MONTH 1: ADVANCED TYPE SYSTEM, CONCURRENCY & SELF-HOSTING PREP
+    # MONTH 1: CORE LANGUAGE KERNEL & STORAGE ENGINE ARCHITECTURE
     [
-        ("M1-T01", 8), ("Month 1", 3), ("Sprint 1 (W01-W02)", 8), "Core Type System", "Advanced Generics & Trait Bounds",
-        "Implement monomorphization engine and trait bounds syntax (<T: Display + Clone>). Add associated types ('trait Iterator { type Item; }') and higher-kinded polymorphism ergonomics.",
-        "Matches Rust trait bounds and Java bounded type parameters (<T extends Comparable<T>>); enables universal generic collections.",
-        "All Domains, Core Stdlib, Compiler", "7 Days", ("Critical", 14), ("Completed", 16)
+        ("M01-T01", 8), ("Month 01", 3), ("Sprint 01 (W01-W02)", 8), "Core Grammar & Lexer", "Indentation-Free Grammar & AST Parser",
+        "Pure Roze lexical tokenizer and recursive-descent AST parser. Block scoping with braces, semicolon terminators, operator precedence climbing, and zero-allocation token streams.",
+        "Parity with Rust syn/rustc_lexer and Java OpenJDK javac parser.",
+        "Language Design, Compiler Core", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M1-T02", 8), ("Month 1", 3), ("Sprint 1 (W01-W02)", 8), "Pattern Matching", "Deep Destructuring & Match Guards",
-        "Exhaustive pattern matching compiler for nested enums, struct fields, tuples, slice patterns ([head, ..tail]), range patterns (1..=10), and 'if' match guards.",
-        "Parity with Rust 1.99 pattern matching and Java 25 Pattern Matching for switch and Record Patterns.",
-        "Compiler, Web Framework, Security", "7 Days", ("High", 14), ("Completed", 16)
+        ("M01-T02", 8), ("Month 01", 3), ("Sprint 01 (W01-W02)", 8), "Type System", "Algebraic Data Types & Exhaustive Match",
+        "Nominal typing, enum sum types with payload values, struct product types, generic polymorphism (T, K, V), exhaustive match validation, and trait constraint solver.",
+        "Parity with Rust ADTs / pattern matching and Java 25 sealed classes & pattern matching for switch.",
+        "Type Systems, Metaprogramming", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M1-T03", 8), ("Month 1", 3), ("Sprint 1 (W01-W02)", 8), "Metaprogramming", "Compile-Time Function Execution (comptime)",
-        "Add 'comptime' expression evaluator in compiler semantic pass. Evaluate constant math, generate lookup tables, and compute type layouts during compilation.",
-        "Matches Zig comptime and Rust const fn capabilities; eliminates runtime overhead for static structures.",
-        "Games, OS Kernels, AI/ML Tensors", "6 Days", ("High", 14), ("Completed", 16)
+        ("M01-T03", 8), ("Month 01", 3), ("Sprint 02 (W03-W04)", 8), "Storage Engine", "Segmented 16MB WAL Files (wal_00000001.log)",
+        "Implement segmented WAL naming convention (wal_00000001.log). Implement background segment pre-allocation and continuous WAL segment rotation. Add wal_keep_segments retention. WAL writes seamlessly span across 16MB files without truncation; old segments preserved for archiving.",
+        "Parity with PostgreSQL 16MB WAL segments and RocksDB Write-Ahead Log rotation architecture.",
+        "Storage Engine, Persistence, Databases", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M1-T04", 8), ("Month 1", 3), ("Sprint 2 (W03-W04)", 8), "Modern Concurrency", "M:N Green Threads (Virtual Threads)",
-        "Cooperative user-space green thread scheduler with multi-core work-stealing threadpool across CPU worker threads. Zero-allocation fiber lifecycle via slab pools.",
-        "Matches Java 25 Loom Virtual Threads (Thread.ofVirtual().start(...)) and Go goroutines. Supports 1,000,000 simultaneous concurrent tasks.",
-        "Enterprise Web, Game Servers, Tools", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M01-T04", 8), ("Month 01", 3), ("Sprint 02 (W03-W04)", 8), "Memory Architecture", "Deterministic Atomic Reference Counting (ARC)",
+        "Thread-safe atomic reference counting without stop-the-world garbage collection pauses. Deterministic destructors fire immediately on scope exit. Cyclic reference detection via Weak<T>.",
+        "Zero-pause memory reclamation matching Rust Arc<T> and Swift ARC.",
+        "Memory Management, Runtime Systems", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M1-T05", 8), ("Month 1", 3), ("Sprint 2 (W03-W04)", 8), "Async Runtime", "Async / Await State-Machine Engine",
-        "Lower 'async func' and 'await' expressions to zero-allocation state machine tasks. Native Future<T> polling contract, timer reactors, and top-level await.",
-        "Full parity with Rust async/await and Java 25 CompletableFuture / Loom Virtual Threads.",
-        "Web Microservices, Network I/O", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M1-T06", 8), ("Month 1", 3), ("Sprint 2 (W03-W04)", 8), "Synchronization", "Lock-Free Primitives & Channels",
-        "Atomic types (AtomicBool, AtomicI64, AtomicPtr, AtomicUsize) with CAS, swap, add, sub. High-throughput MPMC bounded and unbounded ring-buffer channels, Mutex, RwLock.",
-        "Parity with Rust crossbeam / std::sync and Java 25 java.util.concurrent.atomic / locks.",
-        "Enterprise, Game Engines, Systems", "6 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M1-T07", 8), ("Month 1", 3), ("Sprint 2 (W03-W04)", 8), "Structured Concurrency", "Nursery, Task Groups & Cancelation",
-        "Lifetime-bounded scopes (TaskGroup / Nursery) awaiting all child tasks without leaks. Policies: ALL, SHUTDOWN_ON_FAILURE, SHUTDOWN_ON_SUCCESS, timeout deadlines.",
-        "Matches Python Trio/AnyIO nurseries and Java 25 StructuredTaskScope incubator.",
-        "Cloud Microservices, Distributed Systems", "5 Days", ("Medium", 14), ("Completed", 16)
-    ],
-    [
-        ("M1-T08", 8), ("Month 1", 3), ("Sprint 2 (W03-W04)", 8), "Milestone Gate M1", "Month 1 Integration & Concurrency Benchmark",
-        "Verify 100,000 concurrent green thread ping-pong message test over MPMC channels. Monomorphized generic data structures stress test suite.",
-        "100% test pass on all concurrency and advanced type fixtures.",
-        "All Domains", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M01-T05", 8), ("Month 01", 3), ("Sprint 02 (W03-W04)", 8), "Milestone Gate M01", "Core Systems, Concurrency & Storage Engine Gate",
+        "Prove thread safety across 100 concurrent workers, zero memory leaks under 100,000 iterations, and seamless 16MB WAL rotation across multiple segment files without data corruption.",
+        "Full concurrency and storage engine integrity verified across JVM (Java 25) and Cranelift Native targets.",
+        "Concurrency & Storage Systems", "3 Days", ("P0 - Critical", 11), ("In Progress", 10)
     ],
 
-    # MONTH 2: BATTERIES-INCLUDED SYSTEMS CORE & FREESTANDING OS KERNEL
+    # MONTH 2: FREESTANDING OS KERNEL, MEMORY MANAGEMENT & HARDWARE VIRTUALIZATION
     [
-        ("M2-T01", 8), ("Month 2", 4), ("Sprint 3 (W05-W06)", 8), "Core Types", "Full Fixed-Width Numeric Suite",
-        "Complete primitive numeric types (i8, u8, i16, u16, i32, u32, i64, u64, i128, u128, f32, f64, isize, usize, char), type-suffixed literals, explicit casts, wrapping/saturating arithmetic.",
-        "Full parity with Rust numeric primitives and Java 25 wrapper classes with unsigned support.",
-        "Systems, Embedded, Cryptography, Math", "6 Days", ("Critical", 14), ("Completed", 16)
+        ("M02-T01", 8), ("Month 02", 4), ("Sprint 03 (W05-W06)", 8), "Bare-Metal Freestanding", "Zero-Runtime Freestanding Mode (--target freestanding)",
+        "Zero-libc bare metal compilation mode, custom linker script integration (-T), freestanding entry point (_start), and float register disabling for interrupt context safety.",
+        "Parity with Rust #![no_std] and Zig freestanding target; produces bootable ELF64 Multiboot2 binaries.",
+        "Operating Systems, Microcontrollers, Bootloaders", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M2-T02", 8), ("Month 2", 4), ("Sprint 3 (W05-W06)", 8), "Hardware Acceleration", "SIMD Vector Intrinsics Engine",
-        "First-class hardware SIMD vector types (Vec4f, Vec8f, Vec4i, Vec16u8), component-wise/splat/zero constructors, arithmetic operators (+, -, *, /), dot, sum, sqrt, abs, fma.",
+        ("M02-T02", 8), ("Month 02", 4), ("Sprint 03 (W05-W06)", 8), "Hardware Acceleration", "SIMD Vector Intrinsics Engine",
+        "Hardware SIMD vector types (Vec4f, Vec8f, Vec4i, Vec16u8), component-wise/splat constructors, arithmetic operators (+, -, *, /), dot, sum, sqrt, fma.",
         "AVX-512/AVX2/NEON code generation parity with Java 25 Vector API and Rust core::simd.",
-        "Games, AI/ML, Video/Audio Processing", "8 Days", ("Critical", 14), ("Completed", 16)
+        "Games, AI/ML, Video/Audio Processing", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M2-T03", 8), ("Month 2", 4), ("Sprint 3 (W05-W06)", 8), "Standard Collections", "Advanced High-Performance Collections",
+        ("M02-T03", 8), ("Month 02", 4), ("Sprint 03 (W05-W06)", 8), "High-Performance Collections", "Enterprise High-Performance Collections",
         "Implement VecDeque<T>, BTreeMap<K, V>, BTreeSet<T>, BinaryHeap<T> (priority queue), IndexMap<K, V>, RingBuffer<T>, and BitSet with amortized O(1) ops.",
         "Parity with Rust std::collections and Java 25 java.util collections hierarchy.",
-        "All Domains, Databases, Compilers", "8 Days", ("Critical", 14), ("Completed", 16)
+        "All Domains, Databases, Compilers", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M2-T04", 8), ("Month 2", 4), ("Sprint 3 (W05-W06)", 8), "Memory Architecture", "Pluggable Allocator API & Smart Pointers",
-        "Arena Allocator, Bump Allocator, Fixed-Size Block Pool Allocator, Box<T>, Arc<T>, and Weak<T> with cyclic reference detection and cache alignment.",
-        "Full parity with Rust Allocator API and modern C++ polymorphic allocators (PMR).",
-        "OS Kernels, Game Engines, Embedded", "7 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M2-T05", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Freestanding Systems", "Bare-Metal Kernel Target (--target freestanding)",
-        "Zero-libc, zero-heap bare metal target (--no-heap), custom linker script integration (-T / --linker-script), freestanding runtime entry (_start, --entry), and float register disabling.",
-        "Full parity with Rust #![no_std] and Zig freestanding target; produces standalone bootable ELF64 and QEMU multiboot images.",
-        "Operating Systems, Microcontrollers, Bootloaders", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M2-T06", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Kernel Memory", "4-Level Paging & Virtual Memory Manager",
-        "PML4 -> PDPT -> PD -> PT page table manipulator. 4KB standard and 2MB huge page mapping, unmapping, page table walks. Physical frame allocator (Bitmap + Buddy).",
+        ("M02-T04", 8), ("Month 02", 4), ("Sprint 04 (W07-W08)", 8), "Virtual Memory", "4-Level Paging VMM & Buddy Allocator",
+        "PML4 -> PDPT -> PD -> PT page table manipulator. 4KB standard and 2MB huge page mapping, page table walks, and binary Buddy frame allocator for physical frames.",
         "Full OS memory management stack written entirely in Roze; 1:1 parity with Linux/Rust OS architectures.",
-        "OS Kernels, Hypervisors, Microkernels", "8 Days", ("Critical", 14), ("Completed", 16)
+        "OS Kernels, Hypervisors, Microkernels", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M2-T07", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Kernel Core", "Hardware Interrupts (GDT, IDT, APIC)",
-        "Global Descriptor Table (GDT), TSS with RSP0/IST1..7 tables, Interrupt Descriptor Table (IDT) with 256 vector gates, exception handlers #PF and #GP. 8259 PIC remap and Local APIC.",
-        "Complete hardware interrupt and exception architecture matching x86_64 system specifications.",
-        "Operating Systems, Systems Engineering", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M02-T05", 8), ("Month 02", 4), ("Sprint 04 (W07-W08)", 8), "Kernel Scheduler & SMP", "Preemptive Round-Robin Thread Scheduler & APIC",
+        "Preemptive round-robin thread scheduler, context switch tick counter, task state transitions (READY, RUNNING, BLOCKED, TERMINATED), and SMP multicore initialization via APIC/MADT.",
+        "Parity with Linux CFS scheduler foundation and seL4 microkernel thread scheduling.",
+        "Operating Systems, Schedulers, Kernels", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M2-T08", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Hardware Drivers", "Hardware Drivers (UART, Keyboard, Timer & GOP)",
-        "16550 UART serial driver, PS/2 keyboard/mouse interrupt driver, 8253/8254 PIT timer, HPET MMIO driver, and UEFI GOP linear framebuffer graphics driver with 8x16 font rasterizer.",
+        ("M02-T06", 8), ("Month 02", 4), ("Sprint 04 (W07-W08)", 8), "Device Drivers", "VirtIO Block & Network Drivers, UART & PCI Scan",
+        "VirtIO block and network device drivers with queue rings, 16550 UART serial console, PCI bus enumeration, and interrupt descriptor tables (IDT/GDT).",
         "Zero external dependencies hardware driver suite running directly on bare-metal hardware and QEMU.",
-        "OS Kernels, Bare-Metal UI, Diagnostics", "8 Days", ("High", 14), ("Completed", 16)
+        "OS Kernels, Hardware Drivers, Systems", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M2-T09", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Inline Assembly", "Native asm! Macro & Register Constraints",
-        "Inline assembly macro supporting x86_64, ARM64 registers, generic register classes, GCC constraints, in/out/inout operands, and memory clobbers.",
-        "Parity with Rust core::arch::asm! and GCC inline assembly.",
-        "Systems Programming, Drivers, Cryptography", "7 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M2-T10", 8), ("Month 2", 4), ("Sprint 4 (W07-W08)", 8), "Milestone Gate M2", "Month 2 Bootable OS Kernel Verification",
-        "Boot RozeOS Kernel v2 in QEMU via GRUB/Multiboot2: initialize paging, heap allocator, IDT, print to VGA/GOP screen, and execute interactive shell.",
-        "QEMU x86_64 automated CI boot test with zero kernel panics.",
-        "Operating Systems & Freestanding", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M02-T07", 8), ("Month 02", 4), ("Sprint 04 (W07-W08)", 8), "Milestone Gate M02", "Freestanding 64-Bit OS Kernel & Storage Verification",
+        "Boot RozeOS Kernel v3 in QEMU via Multiboot2: initialize paging, heap allocator, scheduler, and mount segmented WAL storage engine without kernel panics.",
+        "QEMU x86_64 automated CI boot test with zero kernel panics and verified hardware interrupts.",
+        "Operating Systems & Freestanding", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 3: CYBERSECURITY / HACKING SUITE & ENTERPRISE WEB FRAMEWORK
+    # MONTH 3: HIGH-PERFORMANCE NETWORKING, ENTERPRISE WEB & CYBERSECURITY CORE
     [
-        ("M3-T01", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Raw Networking", "Raw Sockets & Promiscuous Sniffing",
+        ("M03-T01", 8), ("Month 03", 5), ("Sprint 05 (W09-W10)", 8), "Raw Networking", "AF_PACKET / BPF Raw Sockets & Promiscuous Sniffing",
         "AF_PACKET / BPF raw socket engine in roze::net::raw. Promiscuous network interface binding, zero-copy packet ring buffer, RFC 1071 checksum engine, and PCAP 2.4 capture file export/import.",
         "Parity with Python Scapy and Go gopacket with zero external dependencies.",
-        "Cybersecurity, Network Engineering", "7 Days", ("Critical", 14), ("Completed", 16)
+        "Cybersecurity, Network Engineering", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M3-T02", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Packet Crafting", "Protocol Builder & Packet Dissector",
-        "Full packet crafting and dissection engine for Ethernet, ARP, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP, DNS, and DHCP. Scapy-style fluent PacketBuilder layer stacking.",
+        ("M03-T02", 8), ("Month 03", 5), ("Sprint 05 (W09-W10)", 8), "Packet Crafting DSL", "Scapy-Class Protocol Layer Stacking DSL (/)",
+        "Full packet crafting and dissection engine for Ethernet, ARP, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP, DNS, and DHCP. Scapy-style fluent PacketBuilder layer stacking using operator /.",
         "Parity with Python Scapy layer composition with native compiled execution speed.",
-        "Penetration Testing, Security Auditing", "8 Days", ("Critical", 14), ("Completed", 16)
+        "Penetration Testing, Security Auditing", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M3-T03", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Security Scanning", "Ultra-Fast SYN Port & Banner Scanner",
+        ("M03-T03", 8), ("Month 03", 5), ("Sprint 05 (W09-W10)", 8), "Security Scanning", "Line-Rate Asynchronous SYN Stealth Port Scanner",
         "High-performance asynchronous SYN stealth scanner and network diagnostic engine utilizing green threads. Passive OS fingerprinting by TTL/window size, service banner parser, 100k+ probes/sec.",
         "Parity with Nmap SYN scan performance in pure Roze with zero external dependencies.",
-        "Red Teaming, Reconnaissance, DevOps", "8 Days", ("High", 14), ("Completed", 16)
+        "Red Teaming, Reconnaissance, DevOps", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M3-T04", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Standard Cryptography", "Full Crypto Suite & Pure TLS 1.3",
+        ("M03-T04", 8), ("Month 03", 5), ("Sprint 06 (W11-W12)", 8), "Standard Cryptography", "Full Crypto Suite & Pure TLS 1.3",
         "Constant-time word arithmetic, SHA-256, SHA-512, SHA-3/Keccak, HMAC, HKDF, Argon2id, AES-128/256 GCM with GHASH, ChaCha20-Poly1305, Curve25519/X25519, Ed25519, RSA-4096, pure TLS 1.3.",
         "Parity with Java Cryptography Architecture (JCA) and Rust ring/rustls with zero OpenSSL dependency.",
-        "Security, Web, Blockchain, Cloud", "9 Days", ("Critical", 14), ("Completed", 16)
+        "Security, Web, Blockchain, Cloud", "9 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M3-T05", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Binary Analysis", "ELF / PE / Mach-O Disassembler Engine",
-        "Binary parsing and disassembly in roze::binary: ELF 32/64-bit, PE/COFF, Mach-O 64-bit, symbol demangling (Itanium C++, Rust v0, Roze), x86_64 opcode disassembler, ARM64 opcode disassembler.",
-        "Matches capabilities of radare2 and Capstone disassembler with zero external dependencies.",
-        "Reverse Engineering, Malware Analysis", "8 Days", ("High", 14), ("Completed", 16)
+        ("M03-T05", 8), ("Month 03", 5), ("Sprint 06 (W11-W12)", 8), "Asynchronous Web Reactor", "Non-Blocking HTTP/1.1 & HTTP/2 Pipelined Server",
+        "Asynchronous HTTP/1.1 pipelining and HTTP/2 framing engine (HPACK, SETTINGS, HEADERS, DATA, RST_STREAM), route matching with wildcard parameters, and streaming request/response bodies.",
+        "Parity with Netty on Java 25 and Hyper on Rust.",
+        "Enterprise Web, Cloud Microservices", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M3-T06", 8), ("Month 3", 5), ("Sprint 5 (W09-W10)", 8), "Memory Forensics", "Memory Forensics & Defensive Analysis Harness",
-        "Cross-platform process memory inspection (/proc/<pid>/maps, VirtualQueryEx), memory dump and ELF core parsing, wildcard pattern matching, Shannon entropy calculation, RWX violation auditing, sandboxed CPU emulator.",
-        "Meets and exceeds capabilities of Volatility and memory analysis frameworks.",
-        "Blue Teaming, Incident Response, Forensics", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M3-T07", 8), ("Month 3", 5), ("Sprint 6 (W11-W12)", 8), "Enterprise Web Core", "Asynchronous HTTP/1.1, HTTP/2 & HTTP/3 Engine",
-        "Production-grade event-driven web server: zero-copy HTTP/1.1 chunked parser, HTTP/2 binary framing (RFC 9113) with HPACK compression, HTTP/3 over QUIC with QPACK compression, 185,000+ req/sec throughput.",
-        "Matches Actix-web/Netty performance in pure Roze with zero external dependencies.",
-        "Cloud Web Services, High-Load APIs", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M3-T08", 8), ("Month 3", 5), ("Sprint 6 (W11-W12)", 8), "Enterprise Framework", "RozeBoot 2.0 Annotations & IoC Container",
-        "Spring Boot 3 parity: first-class declarative annotations (@RestController, @GetMapping, @PostMapping, @Autowired, @Service, @Valid), IoC container, dependency injection with cycle detection, URI template routing.",
-        "1:1 architectural parity with Spring Boot 3 on Java 25.",
-        "Enterprise Web, Microservices", "9 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M3-T09", 8), ("Month 3", 5), ("Sprint 6 (W11-W12)", 8), "Data & ORM", "High-Throughput ORM & SQL Query Builder",
-        "Declarative entity annotations (@Entity, @Table, @Id, @Column), HikariCP-grade connection pool, type-safe AST SQL Query Builder, parameterized queries, schema migrations, Spring Data JPA repository pattern, in-memory ACID database.",
-        "1:1 architectural parity with Spring Data JPA and Rust Diesel / SeaORM.",
-        "Databases, Financial Services, Enterprise", "9 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M3-T10", 8), ("Month 3", 5), ("Sprint 6 (W11-W12)", 8), "Web Security & Cloud", "JWT, OAuth2, Metrics & OpenAPI 3.1",
-        "JWT Authentication Filter and RBAC, OAuth 2.0 / OIDC token introspection, Argon2id password hashing, Prometheus / OpenMetrics exposition, OpenTelemetry distributed tracing, auto-generated OpenAPI 3.1 and Swagger UI.",
-        "Full parity with Spring Security and Quarkus observability stack.",
-        "Cloud Security, DevOps, Observability", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M3-T11", 8), ("Month 3", 5), ("Sprint 6 (W11-W12)", 8), "Milestone Gate M3", "Month 3 Web & Security Integration Gate",
-        "Deploy RozeBoot REST microservice serving 100,000 req/sec under load test. Execute penetration testing suite verifying raw packet sniffer, SYN scanner, and crypto.",
-        "Sub-millisecond P99 latency under 50,000 concurrent web connections.",
-        "Web Enterprise & Cybersecurity", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M03-T06", 8), ("Month 03", 5), ("Sprint 06 (W11-W12)", 8), "Milestone Gate M03", "High-Throughput Web & Cybersecurity Defense Gate",
+        "100,000 req/sec benchmark on HTTP/2 gateway with sub-millisecond P99 latency alongside line-rate SYN scan and full TLS 1.3 cryptographic handshake.",
+        "Parity with enterprise cloud gateways and red-team penetration testing tooling.",
+        "Web, Networking & Security", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 4: UNIVERSAL C FFI, ATOMIC THREAD-SAFETY & CORE OS STANDARD LIBRARY
+    # MONTH 4: UNIVERSAL POLYGLOT RUNTIME, C-ABI FFI & REFLECTION
     [
-        ("M4-T01", 8), ("Month 4", 6), ("Sprint 7 (W13-W14)", 8), "Universal C FFI", "C-ABI Foreign Function Interface Engine",
-        "Universal C FFI supporting extern 'C' declarations, dynamic library loading (dlopen/dlsym/LoadLibrary), calling conventions ('C', 'sysv64', 'win64'), and dynamic symbol invocation.",
-        "Full 1:1 parity with Rust extern 'C' FFI and Java 25 Project Panama (Foreign Function & Memory API).",
-        "Systems Interop, Native Acceleration", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M04-T01", 8), ("Month 04", 6), ("Sprint 07 (W13-W14)", 8), "Universal FFI", "Zero-Overhead C-ABI FFI & Project Panama Bridge",
+        "Direct foreign function interface calling native C libraries without wrappers, Project Panama Java 25 foreign memory segment bindings, and dynamic library loading (dlopen/LoadLibrary).",
+        "Full C-ABI calling convention parity across x86_64, aarch64, and JVM Project Panama.",
+        "Polyglot Interop, Systems, Native Bridges", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M4-T02", 8), ("Month 4", 6), ("Sprint 7 (W13-W14)", 8), "Memory Layout & Types", "#[repr(C)] Layout & Raw Pointer Primitives",
-        "C-compatible struct memory layout (#[repr(C)], #[repr(packed)], #[repr(align(N))]), field padding, alignment rules, and pointer primitives (*const T, *mut T, *raw u8) with zero-copy C-string conversion.",
-        "Matches C ABI memory guarantees and Rust std::ptr / core::ffi.",
-        "Systems Programming, OS Drivers, Graphics", "7 Days", ("Critical", 14), ("Completed", 16)
+        ("M04-T02", 8), ("Month 04", 6), ("Sprint 07 (W13-W14)", 8), "Process Management", "Multi-Process Pipelines & Environment Bindings",
+        "Subprocess execution, pipe redirection (stdin/stdout/stderr), process exit status, signal handling (SIGINT, SIGTERM), and environment variable inspection/mutation.",
+        "Parity with Rust std::process and Java 25 ProcessBuilder.",
+        "DevOps, Systems Programming, Tooling", "7 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M4-T03", 8), ("Month 4", 6), ("Sprint 7 (W13-W14)", 8), "Memory Architecture", "Thread-Safe Atomic ARC & Weak References",
-        "Multi-threaded atomic retain/release (atomic_fetch_add/sub with acquire-release semantics), full Weak<T> cyclic reference detection, and thread-local single-threaded Rc<T> distinction.",
-        "100% thread-safe memory management matching Rust Arc<T>/Weak<T> and C++ std::shared_ptr.",
-        "Concurrency, Multi-Threading, Enterprise", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M04-T03", 8), ("Month 04", 6), ("Sprint 08 (W15-W16)", 8), "High-Speed Serialization", "Binary & JSON Serialization Engine (serde)",
+        "Zero-allocation streaming JSON, YAML, TOML, MsgPack, and binary serialization/deserialization. Derive macros (@Serializable) for automatic encoder/decoder synthesis.",
+        "Parity with Rust serde and Java Jackson/Gson with zero external library overhead.",
+        "Data Interchange, Microservices, Storage", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M4-T04", 8), ("Month 4", 6), ("Sprint 7 (W13-W14)", 8), "Standard Filesystem", "Cross-Platform Filesystem & Path Library",
-        "Object-oriented Path abstraction, synchronous and asynchronous file I/O (File, BufReader, BufWriter), directory traversal (WalkDir), file metadata (size, permissions, timestamps), and atomic file updates.",
-        "Parity with Rust std::fs / std::path and Java 25 java.nio.file.",
-        "All Domains, CLI Tools, Cloud Services", "7 Days", ("High", 14), ("Completed", 16)
+        ("M04-T04", 8), ("Month 04", 6), ("Sprint 08 (W15-W16)", 8), "Filesystem & IO", "Cross-Platform Filesystem Engine (fs, io, Path)",
+        "Standard file manipulation (open, read, write, seek, flush, close), buffered readers/writers, recursive directory traversal (walk_dir), path resolution, and metadata inspection.",
+        "Parity with Rust std::fs and Java 25 java.nio.file.",
+        "Filesystem, Operating Systems, CLI Tools", "7 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M4-T05", 8), ("Month 4", 6), ("Sprint 7 (W13-W14)", 8), "Operating System Interop", "Process Spawning, Environment & Pipes",
-        "Process execution (Command, Process, Child), stdin/stdout/stderr piping, exit status codes, signal handling (SIGINT, SIGTERM), environment variables, and argument parsing.",
-        "Matches Rust std::process / std::env and Java 25 java.lang.ProcessBuilder.",
-        "CLI Utilities, Build Systems, DevOps", "7 Days", ("High", 14), ("Completed", 16)
+        ("M04-T05", 8), ("Month 04", 6), ("Sprint 08 (W15-W16)", 8), "Reflection & Temporal", "Metaprogramming Reflection & Monotonic Clocks",
+        "Type inspection at runtime (class_get_name, field_get, method_invoke), nanosecond monotonic clocks, ISO-8601 timestamps, and regular expression engine.",
+        "Parity with Java 25 java.lang.reflect and Python inspect.",
+        "Metaprogramming, Frameworks, Schedulers", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M4-T06", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Temporal Systems", "Monotonic Time & High-Precision Clocks",
-        "Monotonic Instant, Duration with nanosecond precision, SystemTime (UNIX timestamp), sleep timers, and ISO-8601 string formatting/parsing.",
-        "Parity with Rust std::time and Java 25 java.time (Instant, Duration).",
-        "All Domains, Benchmarking, Distributed Systems", "6 Days", ("Medium", 14), ("Completed", 16)
-    ],
-    [
-        ("M4-T07", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Text Processing", "Linear-Time Regular Expressions Engine",
-        "DFA/NFA-based regular expression engine with guaranteed linear execution time (zero catastrophic backtracking), submatch capture groups, pattern compilation caching, and replacement.",
-        "Parity with Rust regex crate and Python re / Java java.util.regex.",
-        "Compilers, Log Parsers, Security", "7 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M4-T08", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Data Interchange", "Universal Serialization (JSON, CBOR, TOML)",
-        "Zero-copy serialization and deserialization framework (Serializer, Deserializer, Value) supporting JSON, binary CBOR, and TOML. Compile-time derived encoders.",
-        "Parity with Rust serde and Java 25 Jackson/Gson.",
-        "Web APIs, Config Management, Network RPC", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M4-T09", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Metaprogramming", "Runtime Reflection & Introspection",
-        "Type descriptor inspection (TypeId, TypeInfo, FieldInfo, MethodInfo), dynamic value boxing/unboxing, struct field enumeration, and method invocation.",
-        "Parity with Java 25 java.lang.reflect and Rust std::any.",
-        "Frameworks, ORMs, Serialization", "7 Days", ("Medium", 14), ("Completed", 16)
-    ],
-    [
-        ("M4-T10", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Ecosystem Bridges", "Native C FFI Bridges (Raylib & SQLite)",
-        "Production-grade C-FFI bridges: Raylib 2D/3D hardware-accelerated graphics bridge, SQLite3 embedded database driver with prepared statement caching, and POSIX libc wrappers.",
-        "Demonstrates real-world FFI interoperability and unlocks rich game and database ecosystems.",
-        "Game Development, Embedded DBs, Systems", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M4-T11", 8), ("Month 4", 6), ("Sprint 8 (W15-W16)", 8), "Milestone Gate M4", "Universal Runtime & FFI Verification Gate",
-        "Comprehensive verification gate: call native C libraries via FFI, spawn multi-process pipelines, serialize complex data, and run multi-threaded atomic ARC stress test.",
-        "Zero memory leaks, zero data races under Valgrind/TSan, 100% C ABI parity.",
-        "Core Systems & Language Runtime", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M04-T06", 8), ("Month 04", 6), ("Sprint 08 (W15-W16)", 8), "Milestone Gate M04", "Universal Runtime, FFI & Systems Interop Gate",
+        "Execute cross-language C-ABI invocations, multi-process pipe pipelines, and reflective class inspection across JVM (Java 25) and Native Cranelift targets with 100% parity.",
+        "Seamless polyglot interop and runtime reflection verified.",
+        "Universal Runtime & Systems Interop", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 5: BASIR ('bsr') PACKAGE MANAGER, MANIFEST ECOSYSTEM & DEVELOPER TOOLING
+    # MONTH 5: BASIR PACKAGE ECOSYSTEM, SAT SOLVER & MONOLITHIC TOOLCHAIN
     [
-        ("M5-T01", 8), ("Month 5", 7), ("Sprint 9 (W17-W18)", 8), "Package Manager Core", "Basir ('bsr') Package Manager Architecture",
-        "Standalone bsr binary with subcommands: new, build, run, test, add, remove, update, lock, cache, publish, bench. Built-in SemVer parser and project manifest validator.",
-        "1:1 architectural parity with Rust Cargo and Go modules.",
-        "Developer Experience, Ecosystem, Tooling", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M5-T02", 8), ("Month 5", 7), ("Sprint 9 (W17-W18)", 8), "Manifest System", "Proprietary 'bsr.mfz' (Mohammad Firoze) Manifest",
-        "Proprietary manifest format bsr.mfz (with backward compatibility for roze.mfz and roze.toml): [package], [dependencies], [dev-dependencies], [build], [features], [profile].",
+        ("M05-T01", 8), ("Month 05", 7), ("Sprint 09 (W17-W18)", 8), "Manifest Specification", "Basir Package Manifest Format (bsr.mfz)",
+        "Official declarative package manifest format bsr.mfz: [package] metadata, [dependencies] with SemVer constraints, [features] conditional compilation, [build] hooks.",
         "Distinctive branding and syntax; full parity with Cargo.toml and go.mod.",
-        "Build Engineering, Configuration", "7 Days", ("Critical", 14), ("Completed", 16)
+        "Build Engineering, Configuration", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M5-T03", 8), ("Month 5", 7), ("Sprint 9 (W17-W18)", 8), "Deterministic Builds", "Cryptographic Lockfile ('bsr.lock')",
+        ("M05-T02", 8), ("Month 05", 7), ("Sprint 09 (W17-W18)", 8), "Deterministic Builds", "Cryptographic Lockfile (bsr.lock)",
         "Deterministic lockfile bsr.lock recording exact package versions, cryptographic SHA-256 package checksums, and resolved dependency graphs. Zero non-deterministic build drift.",
         "Parity with Cargo.lock, poetry.lock, and package-lock.json.",
-        "Security, Reproducible Builds, CI/CD", "7 Days", ("High", 14), ("Completed", 16)
+        "Security, Reproducible Builds, CI/CD", "7 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M5-T04", 8), ("Month 5", 7), ("Sprint 9 (W17-W18)", 8), "Dependency Resolution", "SAT-Based SemVer Dependency Solver",
+        ("M05-T03", 8), ("Month 05", 7), ("Sprint 09 (W17-W18)", 8), "Dependency Resolution", "SAT-Based SemVer Dependency Solver",
         "NP-complete dependency graph solver resolving transitive dependencies, diamond dependencies, version range constraints (^, ~, >=, *), and conflict diagnostics.",
         "Parity with Cargo PubGrub algorithm and Dart pub solver.",
-        "Package Resolution, Enterprise Tooling", "8 Days", ("Critical", 14), ("Completed", 16)
+        "Package Resolution, Enterprise Tooling", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M5-T05", 8), ("Month 5", 7), ("Sprint 9 (W17-W18)", 8), "Package Distribution", "Global Package Cache & Offline Vendoring",
+        ("M05-T04", 8), ("Month 05", 7), ("Sprint 09 (W17-W18)", 8), "Air-Gapped Vendoring", "Global Package Cache & Offline Vendoring (bsr vendor)",
         "Global immutable package cache in ~/.roze/bsr_cache/, content-addressable storage, bsr vendor offline mode, and decentralized Git repository dependency resolution.",
         "Parity with cargo vendor and go mod vendor for air-gapped enterprise environments.",
-        "Enterprise Infrastructure, Air-Gapped Deployments", "7 Days", ("High", 14), ("Completed", 16)
+        "Enterprise Infrastructure, Air-Gapped Deployments", "7 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M5-T06", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "Ecosystem Decoupling", "Modular Framework Decoupling",
-        "Decouple frameworks into standalone bsr packages: packages/rozeboot, packages/roze-orm, packages/roze-net, packages/roze-crypto. Keep compiler core lean and modular.",
-        "Matches modern language design principles; eliminates monolithic compiler coupling.",
-        "Framework Architecture, Clean Code", "8 Days", ("High", 14), ("Completed", 16)
+        ("M05-T05", 8), ("Month 05", 7), ("Sprint 10 (W19-W20)", 8), "Monolithic CLI Driver", "Unified Monolithic Toolchain Driver (roze)",
+        "Single monolithic binary roze orchestrating build, run, test, fmt, doc, repl, lsp, svd, bindgen, flash, and pkg with subcommands and flags.",
+        "Parity with Cargo and Go toolchain drivers in a single lightweight binary.",
+        "Developer Tooling, Community, CLI", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M5-T07", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "Registry Client", "Cryptographic Registry Client & Publishing",
-        "bsr publish and bsr search CLI, Ed25519 digital signature signing of published package archives, index protocol compatible with Go module proxies, and package registry client.",
-        "Parity with crates.io and npm publish workflows with built-in cryptographic signing.",
-        "Ecosystem, Open Source, Security", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M05-T06", 8), ("Month 05", 7), ("Sprint 10 (W19-W20)", 8), "IDE & Documentation", "LSP 3.17 Daemon (roze-lsp) & Doc Generator (rozedoc)",
+        "Full LSP 3.17 server daemon (completion, hover, go-to-def, formatting, diagnostics) and automated HTML documentation generator with search.",
+        "Matches rust-analyzer and rustdoc developer experience in VS Code, Neovim, and Zed.",
+        "Developer Productivity, IDEs, Editors", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M5-T08", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "IDE Tooling", "Language Server Protocol ('roze-lsp') Engine",
-        "Full LSP 3.17 server daemon: semantic tokens, hover type inspection, go-to-definition, document formatting, diagnostic error squiggles, and auto-completion.",
-        "Matches rust-analyzer and Java Eclipse JDT LS experience in VS Code, IntelliJ, and Vim.",
-        "Developer Productivity, IDEs, Editors", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M5-T09", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "Documentation Tooling", "Automated Documentation Generator ('rozedoc')",
-        "CLI tool rozedoc parsing doc comments (///), extracting types/methods/traits, and compiling interactive searchable HTML documentation with offline search and syntax highlighting.",
-        "Parity with rustdoc and Javadoc.",
-        "Documentation, API Reference, Developer UX", "7 Days", ("Medium", 14), ("Completed", 16)
-    ],
-    [
-        ("M5-T10", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "Performance Tooling", "Standard Benchmark Harness ('bsr bench')",
-        "Built-in micro-benchmarking engine (bsr bench): statistical outlier removal, warmup cycles, nanosecond throughput metrics, and linear regression analysis.",
-        "Parity with cargo bench and Criterion.",
-        "Performance Engineering, Profiling", "6 Days", ("Medium", 14), ("Completed", 16)
-    ],
-    [
-        ("M5-T11", 8), ("Month 5", 7), ("Sprint 10 (W19-W20)", 8), "Milestone Gate M5", "Package Ecosystem & Developer Experience Gate",
+        ("M05-T07", 8), ("Month 05", 7), ("Sprint 10 (W19-W20)", 8), "Milestone Gate M05", "Package Ecosystem & Developer Experience Gate",
         "Build, resolve, fetch, compile, test, benchmark, and document multi-package modular projects using 'bsr' and 'bsr.mfz' with zero compiler interventions.",
         "Full package manager autonomy and verified developer tooling workflow.",
-        "Package Ecosystem & Developer Tooling", "3 Days", ("Critical", 14), ("Completed", 16)
+        "Package Ecosystem & Developer Tooling", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 6: 100% PURE ROZE-IN-ROZE SELF-HOSTING COMPILER & PRODUCTION INDEPENDENCE
+    # MONTH 6: 100% PURE ROZE-IN-ROZE SELF-HOSTED COMPILER & PRODUCTION INDEPENDENCE
     [
-        ("M6-T01", 8), ("Month 6", 11), ("Sprint 11 (W21-W22)", 8), "Self-Hosting Scanner", "Pure Roze Lexer & Scanner",
-        "Pure Roze lexer module (demos/self_hosted/src/lexer.roze): tokenizes all Roze syntax, Unicode identifiers, string interpolation, and keyword tables without Rust.",
-        "100% pure Roze source code; zero foreign dependencies.",
-        "Compiler Engineering, Self-Hosting", "7 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T01", 8), ("Month 06", 8), ("Sprint 11 (W21-W22)", 8), "Self-Hosted Lexer & AST", "Pure Roze Lexer & Scanner",
+        "Complete Token Scanner and Lexer written in pure Roze. Processes UTF-8 source text, emits rich diagnostic spans, handles string interpolation, comments, and identifiers.",
+        "Full parity with Rust host lexer; zero external dependencies.",
+        "Compiler Engineering, Self-Hosting", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M6-T02", 8), ("Month 6", 11), ("Sprint 11 (W21-W22)", 8), "Self-Hosting Parser", "Pure Roze Recursive Descent Parser",
-        "Pure Roze parser module (demos/self_hosted/src/parser.roze): constructs typed AST nodes for functions, classes, enums, traits, pattern matching, comptime, and asm!.",
-        "100% pure Roze source code; complete grammar coverage.",
-        "Compiler Engineering, AST", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T02", 8), ("Month 06", 8), ("Sprint 11 (W21-W22)", 8), "Self-Hosted Semantic Engine", "Pure Roze Recursive-Descent Parser",
+        "Recursive-descent AST parser written in pure Roze. Full grammar support: structs, enums, functions, traits, pattern matching, generics, control flow.",
+        "Full parity with Rust host parser; self-hosted AST construction.",
+        "Compiler Engineering, Parsers", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M6-T03", 8), ("Month 6", 11), ("Sprint 11 (W21-W22)", 8), "Self-Hosting Semantic", "Pure Roze Type Checker & Monomorphizer",
-        "Pure Roze semantic analysis module (demos/self_hosted/src/checker.roze): symbol tables, type resolution, trait constraint verification, pattern exhaustiveness, and monomorphization.",
-        "100% pure Roze source code; mathematically sound type system.",
-        "Type Safety, Compiler", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T03", 8), ("Month 06", 8), ("Sprint 11 (W21-W22)", 8), "SSA Optimizer", "Pure Roze Type Checker & SSA Optimizer",
+        "Type Checker, Name Resolver, Trait Solver, and Static Single Assignment (SSA) Optimizer written entirely in Roze. Performs dead code elimination and constant folding.",
+        "Full semantic parity; catches type mismatches, unresolved symbols, and unbound lifetimes.",
+        "Type Systems, Optimizers, SSA IR", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M6-T04", 8), ("Month 6", 11), ("Sprint 11 (W21-W22)", 8), "Self-Hosting Codegen", "Pure Roze C99 & Native Emitter Backend",
-        "Pure Roze code emission engine (demos/self_hosted/src/emitter.roze): generates optimized ISO C99 code for native compilation or direct Cranelift IR without Rust compiler.",
-        "100% pure Roze source code; standalone native compilation.",
-        "Code Generation, Backend", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T04", 8), ("Month 06", 8), ("Sprint 12 (W23-W24)", 8), "Standalone Native Emitters", "Pure Roze Machine Code Emitters (ELF, Mach-O, PE)",
+        "Direct binary code generation for x86_64 and ARM64 without external assemblers or linkers. Generates valid ELF64 (Linux), Mach-O (macOS), and PE/COFF (Windows) executables.",
+        "Produces standalone native executables directly from pure Roze with zero external dependencies.",
+        "Binary Formats, Codegen, Machine Code", "9 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M6-T05", 8), ("Month 6", 11), ("Sprint 11 (W21-W22)", 8), "Rust Decommissioning", "Complete Decommissioning of Rust Host Compiler",
-        "Complete decommissioning of Cargo and rustc from Roze repository primary build pipeline. The Roze binary itself (bin/roze / ./roze) becomes the primary compiler and build driver.",
-        "Root Makefile/build.sh orchestrates 3-stage bootstrap fixpoint closure; zero Rust dependency.",
-        "Language Independence, Systems", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T05", 8), ("Month 06", 8), ("Sprint 12 (W23-W24)", 8), "Java 25 JVM Target", "Enterprise Java 25 Virtual Thread Bytecode Generator",
+        "Java 25 LTS JVM class file emitter utilizing virtual threads, Project Panama foreign memory segments, and class file API.",
+        "High-throughput enterprise server execution with seamless Java ecosystem interoperability.",
+        "JVM Bytecode, Java 25 LTS, Enterprise", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M6-T06", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "Bootstrap Fixpoint", "3-Stage Bootstrap Fixpoint Verification",
-        "Automated bootstrap cycle: Stage 0 Seed -> Stage 1 (Roze) -> Stage 2 (Roze) -> Stage 3 (Roze). Proves 0-byte difference between roze_stage2 and roze_stage3.",
-        "Mathematically verified bootstrap closure (zero byte difference, identical SHA-256 digests ed6a2704... / 6602e60e...).",
-        "Language Sovereignty, Formal Verification", "6 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M6-T07", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "WebAssembly Target", "WebAssembly Compiler Target (--target wasm32 / wasi) & 'roze-bindgen'",
-        "Direct WebAssembly 1.0 (MVP) and WASI snapshot-preview1 binary code generator in pure Roze. Standalone roze-bindgen tool generating JS/TS bindings, npm manifests, and ESM modules.",
-        "Parity with Rust wasm32-wasi / wasm-bindgen and Go WebAssembly target.",
-        "WebAssembly, Browser Apps, Edge Serverless", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M6-T08", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "Microcontroller IoT", "Microcontroller IoT Targets & 'embedded-hal' Architecture",
-        "ARM Cortex-M and RISC-V targets. Pure Roze embedded_hal.roze library, tools/roze-svd/ CMSIS-SVD PAC generator, bare-metal linker scripts, and direct roze flash CLI.",
-        "Parity with Rust embedded-hal and C CMSIS/HAL micro-firmware architectures; direct flash programming on STM32, ESP32, and RP2040.",
-        "Microcontrollers, IoT Edge, Automotive, Robotics", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M6-T09", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "Unified Toolchain", "Monolithic 'roze' CLI Toolchain Suite",
-        "Unify compiler, roze-build, roze-test, roze-fmt, roze-doc, and roze-repl into a single hyper-fast monolithic executable (roze) integrating with 'bsr'.",
-        "Matches the convenience of 'cargo' and 'go' single-binary toolchain.",
-        "Developer Experience, Tooling", "6 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M6-T10", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "Ecosystem Seed Packages", "Community Package Registry & Reference Seed Ecosystem",
-        "Deploy official package registry with seed packages: rozeboot (web), roze-orm (database), roze-torch (tensors/AI via CUDA FFI), roze-game (games via Raylib FFI), roze-ui (desktop GUI).",
-        "Empowers community to install and build frameworks using 'bsr add <package>'.",
-        "Ecosystem, Community, Frameworks", "7 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M6-T11", 8), ("Month 6", 11), ("Sprint 12 (W23-W26)", 8), "Final Release M6", "Official Roze v2.0 'Prometheus' Production Launch",
-        "Official launch: Finalized grammar specification, 1,000-page standard library documentation, installer packages (deb, rpm, Homebrew, MSI), and RozeHub portal.",
-        "Roze v2.0 officially released as an autonomous, resourceful general-purpose programming language on par with Java 25 & Rust 1.99.1.",
-        "Global Release & Production Ecosystem", "5 Days", ("Critical", 14), ("Completed", 16)
+        ("M06-T06", 8), ("Month 06", 8), ("Sprint 12 (W23-W24)", 8), "Milestone Gate M06", "3-Stage Bootstrap Fixpoint Idempotence Gate",
+        "Execute 3-stage self-compilation: Stage 0 -> Stage 1 -> Stage 2 -> Stage 3. Verify cmp bin/roze_stage2 bin/roze_stage3 == 0 bytes diff (100% bit-for-bit idempotence).",
+        "Mathematical proof of self-hosting closure: Roze compiles Roze with zero foreign language dependency.",
+        "Self-Hosting & Bootstrap Verification", "4 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # =========================================================================
-    # ROZE v3.0 'TITAN' - THE UNIVERSAL ENTERPRISE LANGUAGE ERA
-    # =========================================================================
-
-    # MONTH 7: UNIVERSAL ENTERPRISE STANDARD LIBRARY & ADVANCED MATHEMATICS (JAVA 25 & PYTHON 3.15 PARITY)
+    # MONTH 7: ENTERPRISE STANDARD LIBRARY & ADVANCED NUMERICAL SCIENCE
     [
-        ("M7-T01", 8), ("Month 7", 22), ("Sprint 13 (W27-W28)", 8), "Universal Math", "Arbitrary-Precision BigInt & BigDecimal Engine (roze.math)",
-        "Pure Roze implementation of arbitrary precision integers (BigInt with Karatsuba multiplication, modular exponentiation, Miller-Rabin prime test) and arbitrary precision fixed-point decimals (BigDecimal with precision & rounding modes: HALF_UP, HALF_EVEN, FLOOR, CEILING).",
-        "Direct mathematical parity with Java 25 java.math.BigInteger / java.math.BigDecimal and Python 3.15 decimal.Decimal.",
-        "Fintech, Cryptography, Scientific Computing", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M07-T01", 8), ("Month 07", 20), ("Sprint 13 (W25-W26)", 8), "Arbitrary-Precision Math", "BigInt & BigDecimal Engine (math)",
+        "Arbitrary-precision BigInt with Karatsuba multiplication, Montgomery reduction, and Miller-Rabin primality testing. BigDecimal with configurable rounding modes and scale.",
+        "1:1 parity with Java 25 java.math.BigInteger and BigDecimal.",
+        "Fintech, Cryptography, Science", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M7-T02", 8), ("Month 7", 22), ("Sprint 13 (W27-W28)", 8), "Enterprise Collections", "Complete Java 25 Collections Hierarchy (roze.util)",
-        "Comprehensive enterprise collections in pure Roze: ArrayList<T>, LinkedList<T>, HashMap<K,V>, LinkedHashMap<K,V>, HashSet<T>, TreeSet<T>, TreeMap<K,V>, ArrayDeque<T>, PriorityQueue<T>, BitSet. Built-in Collections static algorithm suite: sort, binary_search, shuffle, reverse, unmodifiable_view.",
-        "1:1 parity with Java 25 java.util.* Collections Framework and Rust 1.99 std::collections.",
-        "All Domains, Data Structures, Algorithms", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M07-T02", 8), ("Month 07", 20), ("Sprint 13 (W25-W26)", 8), "Enterprise Collections", "Thread-Safe Concurrent Collections",
+        "Lock-free and concurrent data structures: ConcurrentHashMap, CopyOnWriteArrayList, ConcurrentLinkedQueue, Striped64, LongAdder, and LongAccumulator.",
+        "Parity with Java 25 java.util.concurrent concurrent collections.",
+        "Concurrent Systems, High-Concurrency Web", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M7-T03", 8), ("Month 7", 22), ("Sprint 13 (W27-W28)", 8), "Temporal Engine", "JSR-310 Temporal Engine & High-Precision Clocks (roze.time)",
-        "Pure Roze timezone-aware temporal engine: Instant (nanosecond epoch precision), Duration, Period, LocalDate, LocalTime, LocalDateTime, ZonedDateTime, ZoneId, ZoneOffset. Comprehensive ISO-8601 and RFC 2822 formatting and custom DateTimeFormatter.",
-        "Parity with Java 25 java.time.* (JSR-310) and Python 3.15 datetime / zoneinfo.",
-        "Enterprise Systems, Calendaring, Telemetry", "7 Days", ("High", 14), ("Completed", 16)
+        ("M07-T03", 8), ("Month 07", 20), ("Sprint 14 (W27-W28)", 8), "Temporal Engine", "ISO-8601 Temporal Engine (time)",
+        "Comprehensive date/time engine: Instant, Duration, Period, LocalDate, LocalTime, LocalDateTime, ZonedDateTime, ZoneId, and DateTimeFormatter.",
+        "1:1 parity with Java 25 java.time and Python datetime/zoneinfo.",
+        "Temporal Computing, Schedulers, FinTech", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M7-T04", 8), ("Month 7", 22), ("Sprint 14 (W29-W30)", 8), "Python Ergonomics", "Functional Itertools, Statistics & Pathlib (roze.data)",
-        "Python-class functional data manipulation in pure Roze: roze.itertools (permutations, combinations, product, cycle, repeat, chain, groupby), roze.functools (reduce, partial, lru_cache, memoize), roze.statistics (mean, median, mode, variance, stdev, linear_regression), roze.pathlib (Path), roze.csv, roze.argparse.",
-        "Direct functional parity with Python 3.15 itertools, functools, statistics, pathlib, and argparse standard libraries.",
-        "Data Science, Numerical Analysis, Scripting", "8 Days", ("High", 14), ("Completed", 16)
+        ("M07-T04", 8), ("Month 07", 20), ("Sprint 14 (W27-W28)", 8), "Columnar DataFrames", "DataFrame Engine & Statistical Analytics",
+        "Columnar DataFrame storage, CSV/JSON tabular ingestion, column expressions, filtering, grouping, aggregation, join operations, and statistical metrics.",
+        "Parity with Python Pandas, NumPy, and Apache Arrow in pure Roze.",
+        "Data Science, Analytics, ETL Pipelines", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M7-T05", 8), ("Month 7", 22), ("Sprint 14 (W29-W30)", 8), "Non-Blocking I/O", "Zero-Copy Buffers & Memory-Mapped Channels (roze.nio)",
-        "Zero-copy I/O engine in pure Roze: ByteBuffer (heap and direct off-heap native memory), byte order endianness switching, slicing, duplicate views, memory-mapped files (mmap with PAGE_READONLY, PAGE_READWRITE), I/O multiplexing event selectors (epoll, kqueue, IOCP).",
-        "Direct parity with Java 25 java.nio.* (ByteBuffers, Channels, Selectors) and Rust mio / tokio-core.",
-        "High-Performance I/O, Storage, Databases", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M7-T06", 8), ("Month 7", 22), ("Sprint 14 (W29-W30)", 8), "Enterprise Concurrency", "CompletableFuture & Work-Stealing Pools (roze.concurrent)",
-        "Advanced enterprise coordination primitives in pure Roze: CompletableFuture<T> with monadic composition (then_apply, then_compose, all_of, any_of), ForkJoinPool work-stealing parallel engine, CountDownLatch, CyclicBarrier, Semaphore, Exchanger, ThreadPoolExecutor, AtomicReference<T>.",
-        "Direct parity with Java 25 java.util.concurrent.* and Rust 1.99 crossbeam.",
-        "High-Concurrency Servers, Parallel Computing", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M7-T07", 8), ("Month 7", 22), ("Sprint 14 (W29-W30)", 8), "Milestone Gate M7", "Enterprise Standard Library Benchmark Gate",
-        "100% test pass on all mathematical, collections, temporal, nio, and concurrent fixtures; 1,000,000 BigInt operations stress test; zero memory leaks under ARC; dual JVM and Native Cranelift parity.",
-        "Proves full Java 25 java.util.* and Python 3.15 standard library equivalence in pure Roze.",
-        "Core Standard Library & Systems", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M07-T05", 8), ("Month 07", 20), ("Sprint 14 (W27-W28)", 8), "Milestone Gate M07", "Enterprise Standard Library & High-Precision Numerics Gate",
+        "Perform 1,000-digit precision arithmetic, verify thread-safe concurrent collection throughput under 100 threads, and execute complex DataFrame aggregation pipelines.",
+        "Proves Roze handles complex data science and financial accounting workloads.",
+        "Enterprise Standard Library & Data Science", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 8: ROZE-TORCH & AI / MACHINE LEARNING FRAMEWORK (PYTORCH + NUMPY PARITY)
+    # MONTH 8: AI, DEEP LEARNING & TRANSFORMER LLM INFERENCE ENGINE
     [
-        ("M8-T01", 8), ("Month 8", 23), ("Sprint 15 (W31-W32)", 8), "Tensor Computation", "N-Dimensional Tensor Engine & Vector Arithmetic (roze-torch)",
-        "Multidimensional array engine in pure Roze: Tensor<T, D> supporting arbitrary ranks (0D to 6D), dtypes (f32, f64, f16, bf16, i32, i64, u8, bool), strided memory layout, slicing with negative indices/steps, broadcasting semantics matching NumPy/PyTorch, matrix transposition, contiguous re-allocation, tensor contraction.",
-        "1:1 mathematical and architectural parity with NumPy ndarray and PyTorch Tensor.",
-        "AI / Machine Learning, Numerical Computing", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M08-T01", 8), ("Month 08", 21), ("Sprint 15 (W29-W30)", 8), "N-Dimensional Tensors", "Strided N-D Tensor Engine (roze-torch)",
+        "N-dimensional tensor engine with strided memory layouts, contiguous views, reshaping, transposing, broadcasting arithmetic, and BLAS/SIMD dot products.",
+        "Parity with PyTorch at::Tensor and NumPy ndarray.",
+        "AI, Machine Learning, Linear Algebra", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M8-T02", 8), ("Month 8", 23), ("Sprint 15 (W31-W32)", 8), "Automatic Differentiation", "Dynamic Computational Graph Autograd Tape (roze-torch)",
-        "Dynamic computational graph tape in pure Roze: forward pass operation recording, topological sort of DAG nodes, reverse-mode gradient backpropagation (tensor.backward()), in-place gradient accumulation (grad), no_grad() execution scopes, and custom autograd function definition API.",
-        "Full parity with PyTorch torch.autograd dynamic backpropagation engine in pure Roze.",
-        "Deep Learning, Optimization, Neural Networks", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M08-T02", 8), ("Month 08", 21), ("Sprint 15 (W29-W30)", 8), "Dynamic Autograd Tape", "Reverse-Mode Automatic Differentiation",
+        "Dynamic computational graph tape recorder, reverse-mode automatic differentiation, gradient accumulation, and finite-difference gradcheck verifier.",
+        "Parity with PyTorch torch.autograd engine.",
+        "Deep Learning, Autograd, Optimization", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M8-T03", 8), ("Month 8", 23), ("Sprint 15 (W31-W32)", 8), "Neural Network Layers", "Deep Learning Modules & Activation Functions (roze-torch::nn)",
-        "Pure Roze neural network layer modules: nn.Module base class with parameter registration, nn.Linear, nn.Conv2d, nn.MaxPool2d, nn.AvgPool2d, nn.BatchNorm2d, nn.LayerNorm, nn.Dropout, nn.Embedding, nn.MultiheadAttention, nn.Sequential. Activations: ReLU, GELU, SiLU, Sigmoid, Softmax.",
-        "Direct parity with PyTorch torch.nn module ecosystem.",
-        "Computer Vision, NLP, Deep Learning", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M08-T03", 8), ("Month 08", 21), ("Sprint 15 (W29-W30)", 8), "Neural Network Layers", "Deep Learning Neural Layers & Optimizers",
+        "Standard neural layers: Linear, Conv2d, LayerNorm, BatchNorm, activations (ReLU, GeLU, Softmax), loss functions (MSE, CrossEntropy), and AdamW optimizer.",
+        "Parity with PyTorch torch.nn and torch.optim modules.",
+        "Neural Networks, Deep Learning Models", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M8-T04", 8), ("Month 8", 23), ("Sprint 16 (W33-W34)", 8), "Optimizers & Loss", "Numerical Optimizers & Loss Functions (roze-torch::optim)",
-        "Production optimizers: SGD (with momentum and Nesterov), Adam, AdamW (decoupled weight decay), RMSprop, Adagrad. Learning rate schedulers: StepLR, CosineAnnealingLR. Loss functions: MSELoss, CrossEntropyLoss, BCEWithLogitsLoss, L1Loss.",
-        "Direct parity with PyTorch torch.optim and standard deep learning training loops.",
-        "Machine Learning Training, Model Tuning", "7 Days", ("High", 14), ("Completed", 16)
+        ("M08-T04", 8), ("Month 08", 21), ("Sprint 16 (W31-W32)", 8), "Transformer Architecture", "Multi-Head Self-Attention & Decoder Blocks",
+        "Multi-head self-attention, scaled dot-product attention, causal autoregressive masking, rotary position embeddings (RoPE), and Transformer decoder blocks.",
+        "Parity with HuggingFace Transformers and LLaMA architecture.",
+        "Large Language Models, Transformers, NLP", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M8-T05", 8), ("Month 8", 23), ("Sprint 16 (W33-W34)", 8), "LLM Inference Engine", "Local Transformer Decoder & GGUF/Safetensors Loader",
-        "Transformer decoder engine in pure Roze: Rotary Positional Embeddings (RoPE), SwiGLU feed-forward networks, RMSNorm, KV-cache acceleration with speculative decoding, BPE tokenizer, model loaders for safetensors zero-copy format and GGUF quantizations (Q4_0, Q4_K_M, Q8_0, F16).",
-        "Runs LLaMA-3 and Mistral 7B models locally in pure Roze with zero Python runtime dependency.",
-        "Generative AI, Large Language Models, Edge AI", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M08-T05", 8), ("Month 08", 21), ("Sprint 16 (W31-W32)", 8), "Local 7B LLM Inference", "Local 7B LLM Inference Engine & BPE Tokenizer",
+        "Quantized GGUF / SafeTensors model weight loading, Byte-Pair Encoding (BPE) tokenizer, temperature sampling, and real-time streaming token generation.",
+        "Parity with llama.cpp and Candle executing 7B parameter LLM inference locally.",
+        "Edge AI, LLM Inference, Generative AI", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M8-T06", 8), ("Month 8", 23), ("Sprint 16 (W33-W34)", 8), "Hardware Acceleration", "CUDA FFI Kernels, OpenBLAS & Hardware SIMD",
-        "Direct hardware compute acceleration bridges: CUDA runtime and cuBLAS / cuDNN bindings via pure Roze FFI, custom PTX kernel execution, CPU fallback with AVX-512 / AVX2 / ARM NEON vectorization, and OpenBLAS / oneMKL bindings.",
-        "Sub-10ms token generation latency on NVIDIA GPUs and multi-core CPU SIMD.",
-        "GPU Computing, High-Performance AI", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M8-T07", 8), ("Month 8", 23), ("Sprint 16 (W33-W34)", 8), "Milestone Gate M8", "Deep Learning & 7B LLM Inference Benchmark Gate",
-        "Verified end-to-end training of ResNet and Transformer architectures; verified real-time token generation for LLaMA-3 8B model at >35 tokens/sec on GPU; 100% test pass on autograd gradient verification checks.",
-        "Proves PyTorch + NumPy equivalence in pure Roze with zero Python runtime.",
-        "AI / Machine Learning & High-Performance Compute", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M08-T06", 8), ("Month 08", 21), ("Sprint 16 (W31-W32)", 8), "Milestone Gate M08", "Deep Learning Autograd & Local 7B LLM Inference Gate",
+        "Verify gradient accuracy via finite-difference gradcheck (<1e-5 error) and run local 7B LLM transformer decoder generating coherent tokens at >15 tokens/sec.",
+        "Proves PyTorch-level deep learning and local generative AI inference in pure Roze.",
+        "Artificial Intelligence & LLMs", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 9: CYBERSECURITY, HACKING & DEFENSIVE FORENSICS (SCAPY + NMAP + VOLATILITY PARITY)
+    # MONTH 9: ADVANCED CYBERSECURITY, DEFENSIVE FORENSICS & EXPLOIT ANALYSIS
     [
-        ("M9-T01", 8), ("Month 9", 24), ("Sprint 17 (W35-W36)", 8), "Low-Level Frame Engine", "Promiscuous Raw Sockets & Packet Injection (roze.sec.raw)",
-        "Low-level packet capture and injection engine: Linux AF_PACKET with PACKET_MMAP circular ring buffers, macOS/BSD BPF (Berkeley Packet Filter), and Windows Npcap bindings. Promiscuous hardware interface binding, hardware timestamping, zero-copy packet extraction, and raw frame transmission at line rate (10GbE+).",
-        "Parity with libpcap and Linux kernel socket interfaces in pure Roze.",
-        "Cybersecurity, Network Engineering, Sniffing", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M09-T01", 8), ("Month 09", 22), ("Sprint 17 (W33-W34)", 8), "Multi-Arch Disassembly", "Multi-Architecture Machine Code Disassembler",
+        "Machine code instruction decoders for x86_64, ARM64, and RISC-V. Decodes prefixes, opcodes, ModR/M, SIB, immediate values, and branch displacement targets.",
+        "Parity with Capstone Engine in pure Roze with zero foreign dependencies.",
+        "Reverse Engineering, Binary Analysis", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M9-T02", 8), ("Month 9", 24), ("Sprint 17 (W35-W36)", 8), "Protocol Stacking DSL", "Protocol Builder & Scapy-Class Stacking DSL (roze.sec.packet)",
-        "Fluent protocol stacking DSL utilizing the '/' operator (Ether() / IP() / TCP() / Raw()): full support for Ethernet II, 802.1Q VLAN, ARP, IPv4, IPv6, ICMP, ICMPv6, TCP (custom flags SYN/ACK/FIN/RST/PSH/URG/ECE/CWR), UDP, DNS, DHCP, NTP, SNMP, HTTP/1.1, TLS 1.3 ClientHello. Automated RFC 1071 internet checksum recalculation.",
-        "Direct parity with Python Scapy protocol stacking DSL with native compiled performance.",
-        "Penetration Testing, Exploit Construction, Network Protocol Security", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M09-T02", 8), ("Month 09", 22), ("Sprint 17 (W33-W34)", 8), "Executable Reconstruction", "Binary Dissector for ELF64, PE32+, Mach-O",
+        "Parses headers, section headers, symbol tables, relocation tables, dynamic segments, imports/exports, and demangles C++/Rust/Roze symbols.",
+        "Parity with GNU readelf, objdump, and dumpbin.",
+        "Binary Forensics, Executable Inspection", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M9-T03", 8), ("Month 9", 24), ("Sprint 17 (W35-W36)", 8), "Stealth Reconnaissance", "Distributed Multi-Core Stealth Network Scanner (roze.sec.scan)",
-        "Multi-core async network reconnaissance engine: stealth SYN scanning, FIN scanning, Xmas scanning, Null scanning, UDP port probing, passive and active TCP/IP stack OS fingerprinting (TTL, TCP window size, DF bit, options order), service banner identification engine (SSH, HTTP, SMTP, MySQL, Redis, TLS certs), achieving 100,000+ probes/sec per CPU core.",
-        "Parity with Nmap and ZMap performance in pure Roze with zero external dependencies.",
-        "Red Teaming, Network Defense, Attack Surface Management", "8 Days", ("High", 14), ("Completed", 16)
+        ("M09-T03", 8), ("Month 09", 22), ("Sprint 18 (W35-W36)", 8), "Memory Forensics", "Process Memory Scanner, RWX Audit & ROP Gadgets",
+        "Defensive memory forensics engine: scans process memory for unmapped RWX segments (shellcode), detects heap sprays, and finds ROP gadgets (pop rdi; ret).",
+        "Parity with Volatility and ROPgadget security auditing tools.",
+        "Defensive Security, Memory Forensics", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M9-T04", 8), ("Month 9", 24), ("Sprint 18 (W37-W38)", 8), "Multi-Arch Disassembler", "Static Binary Analysis & Instruction Decoders (roze.sec.disasm)",
-        "Static binary inspection engine: ELF (32/64-bit), PE/COFF (PE32/PE32+), Mach-O (64-bit), and WebAssembly binary modules. Instruction decoders for x86_64 (prefixes, ModR/M, SIB, REX, AVX/SSE), ARM64 (AArch64), RISC-V (RV32I/RV64I), and WASM bytecode. High-precision symbol demangling (Itanium C++ ABI, Rust v0, Roze namespaces).",
-        "Matches capabilities of radare2 and Capstone disassembler in pure Roze.",
-        "Reverse Engineering, Malware Analysis, Binary Auditing", "8 Days", ("High", 14), ("Completed", 16)
+        ("M09-T04", 8), ("Month 09", 22), ("Sprint 18 (W35-W36)", 8), "Sandboxed Emulation", "Sandboxed Safe CPU Emulator",
+        "Lightweight CPU emulator executing x86_64 instructions in an isolated sandbox with zero host memory access. Traps dangerous syscalls and analyzes shellcode safely.",
+        "Parity with Unicorn Engine for secure exploit payload analysis.",
+        "Sandbox Emulation, Threat Analysis", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M9-T05", 8), ("Month 9", 24), ("Sprint 18 (W37-W38)", 8), "Memory Forensics", "Defensive Heap Forensics & Exploit Analysis (roze.sec.forensics)",
-        "Memory forensics suite: live process memory auditing (/proc/<pid>/maps, VirtualQueryEx), ELF core dump and Windows memory dump parser, Shannon entropy calculation for packed/encrypted malware detection, RWX / W+X memory permission violation auditor, ROP gadget harvester, stack pivot sequence detector, and sandboxed CPU emulator.",
-        "Meets and exceeds capabilities of Volatility and memory analysis frameworks.",
-        "Incident Response, Blue Teaming, Threat Hunting", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M9-T06", 8), ("Month 9", 24), ("Sprint 18 (W37-W38)", 8), "Milestone Gate M9", "Full-Spectrum Cybersecurity & Penetration Testing Gate",
-        "Automated offensive packet crafting and defensive memory inspection verification suite; 100% detection rate on synthetic ROP chain and RWX memory injection; 100,000 packets/sec SYN scan benchmark passing.",
-        "Proves Python Scapy + Nmap + Volatility equivalence in pure Roze with zero external C libraries.",
-        "Cybersecurity, Offensive & Defensive Operations", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M09-T05", 8), ("Month 09", 22), ("Sprint 18 (W35-W36)", 8), "Milestone Gate M09", "Full-Spectrum Defensive Cybersecurity & Forensics Gate",
+        "Execute line-rate SYN port scanning, disassemble unknown binary blocks, audit process memory for 100% ROP/RWX detection, and emulate shellcode safely.",
+        "Proves Roze provides full cybersecurity and red/blue team capabilities.",
+        "Cybersecurity, Forensics & Threat Analysis", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 10: ROZEBOOT 3.0 ENTERPRISE CLOUD FRAMEWORK (SPRING BOOT 3 PARITY)
+    # MONTH 10: ENTERPRISE MICROSERVICE FRAMEWORK ('ROZEBOOT') & RELATIONAL ORM
     [
-        ("M10-T01", 8), ("Month 10", 25), ("Sprint 19 (W39-W40)", 8), "Enterprise IoC & DI", "Advanced IoC Container & Metaprogramming (rozeboot.core)",
-        "Advanced Inversion of Control container in pure Roze: @Component, @Service, @Repository, @Controller, @RestController, @Autowired, @Qualifier, @Value, @Configuration, @Bean, @Scope('singleton'|'prototype'), @PostConstruct, @PreDestroy. Topological dependency graph resolution, circular dependency detection with cycle diagnostics, and conditional bean loading.",
-        "1:1 architectural parity with Spring Framework 6 / Spring Boot 3 core container.",
-        "Enterprise Web, Cloud Microservices, Architecture", "8 Days", ("Critical", 14), ("Completed", 16)
+        ("M10-T01", 8), ("Month 10", 23), ("Sprint 19 (W37-W38)", 8), "Spring-Class IoC Container", "IoC Dependency Injection & Component Scanning",
+        "Enterprise IoC container: component scanning, lifecycle hooks (@PostConstruct), @Component, @Service, @Repository, @Autowired, and dynamic AOP execution proxies.",
+        "Full parity with Spring Boot 3.4 / Spring Framework core on Java 25.",
+        "Enterprise Framework, Dependency Injection", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M10-T02", 8), ("Month 10", 25), ("Sprint 19 (W39-W40)", 8), "High-Throughput Web", "Reactive HTTP/2, HTTP/3, WebSockets & gRPC (rozeboot.web)",
-        "Async non-blocking web server engine: HTTP/1.1 pipelining, HTTP/2 multiplexed streams with HPACK compression, HTTP/3 over QUIC with QPACK compression, WebSockets (RFC 6455) bidirectional messaging, gRPC / Protocol Buffers RPC services, URI template routing (/api/v1/users/{id:[0-9]+}), request body JSON/CBOR binding, and Jakarta-style validation (@NotNull, @Size, @Email).",
-        "Performance exceeds Netty and matches Actix-web in pure Roze with zero external dependencies.",
-        "Cloud APIs, Streaming Services, Microservices", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M10-T02", 8), ("Month 10", 23), ("Sprint 19 (W37-W38)", 8), "Relational ORM & Pool", "Type-Safe Relational Query Builder & Pool",
+        "Type-safe relational query builder, repository pattern, HikariCP-parity connection pool, schema migrations, optimistic locking (@Version), and ACID transactions (@Transactional).",
+        "Parity with Spring Data JPA, Hibernate, and HikariCP.",
+        "Databases, Persistence, Transactions", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M10-T03", 8), ("Month 10", 25), ("Sprint 19 (W39-W40)", 8), "Enterprise ORM", "Type-Safe Active Record & Connection Pool (roze-orm)",
-        "Relational persistence engine: @Entity, @Table, @Id, @Column, @OneToMany, @ManyToOne, @ManyToMany, @Version (optimistic locking). High-performance connection pool with borrow queues, health checks, leak detection telemetry. Type-safe SQL query builder, automated schema migrations (roze_schema_migrations), transaction manager (@Transactional with ACID isolation levels).",
-        "1:1 architectural parity with Hibernate, Spring Data JPA, and HikariCP.",
-        "Enterprise Persistence, Banking Systems, Relational DBs", "9 Days", ("Critical", 14), ("Completed", 16)
+        ("M10-T03", 8), ("Month 10", 23), ("Sprint 20 (W39-W40)", 8), "Reactive HTTP/3 Gateway", "Reactive Web Engine (HTTP/2, HTTP/3, WebSockets)",
+        "Reactive HTTP/2 & HTTP/3 gateway, WebSocket full-duplex channels, URI template matching, request filter pipelines, and streaming JSON serializers.",
+        "Parity with Spring WebFlux, Netty, and FastAPI.",
+        "Enterprise Web, Reactive Cloud, Gateways", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M10-T04", 8), ("Month 10", 25), ("Sprint 20 (W41-W42)", 8), "Enterprise Security", "Cloud Security Perimeter & OAuth2/JWT (rozeboot.security)",
-        "Security framework: Built-in JWT authentication filter, OAuth 2.0 / OIDC authorization server and resource server filters, Role-Based Access Control (@PreAuthorize(\"hasRole('ADMIN')\")), Argon2id password hashing, CSRF token validation, CORS configuration, rate limiting / token bucket filter.",
+        ("M10-T04", 8), ("Month 10", 23), ("Sprint 20 (W39-W40)", 8), "Cloud Security Perimeter", "JWT Bearer, OAuth2/OIDC & RBAC (@PreAuthorize)",
+        "Security framework: JWT authentication filter, OAuth 2.0 / OIDC authorization server filters, Role-Based Access Control (@PreAuthorize), Argon2id hashing, and rate limiting.",
         "Full parity with Spring Security 6 on Java 25.",
-        "Cloud Security, Identity Management, Compliance", "8 Days", ("High", 14), ("Completed", 16)
+        "Cloud Security, Identity, Access Control", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M10-T05", 8), ("Month 10", 25), ("Sprint 20 (W41-W42)", 8), "Cloud Observability", "OpenTelemetry Tracing, Prometheus & OpenAPI 3.1 (rozeboot.actuator)",
-        "Production cloud management: Prometheus /actuator/metrics exposition (counters, gauges, latency histograms), OpenTelemetry distributed tracing with W3C traceparent propagation, /actuator/health probes (readiness, liveness), OpenAPI 3.1 JSON generation, and embedded Swagger UI responsive dashboard.",
-        "Matches Spring Boot Actuator and Micrometer cloud observability.",
-        "DevOps, Site Reliability Engineering, Cloud Native", "7 Days", ("High", 14), ("Completed", 16)
+        ("M10-T05", 8), ("Month 10", 23), ("Sprint 20 (W39-W40)", 8), "Cloud Observability", "Prometheus Actuator Metrics & OpenAPI 3.1",
+        "Production health probes (/actuator/health), Micrometer-compatible Prometheus metrics, OpenTelemetry W3C distributed tracing, and automated OpenAPI 3.1 Swagger spec generator.",
+        "Parity with Spring Boot Actuator and Micrometer.",
+        "Observability, Cloud-Native, Telemetry", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M10-T06", 8), ("Month 10", 25), ("Sprint 20 (W41-W42)", 8), "Milestone Gate M10", "250,000 req/sec Enterprise Banking Microservice Stress Test",
-        "Full end-to-end verification of banking microservice under 50,000 concurrent green thread connections, ACID atomic fund transfers, zero balance drift, sub-millisecond P99 latency (<0.8ms), and zero memory leaks under continuous load.",
-        "Proves Spring Boot 3 enterprise parity in pure Roze with sub-millisecond latency.",
-        "Enterprise Web & Financial Microservices", "3 Days", ("Critical", 14), ("Completed", 16)
-    ],
-
-    # MONTH 11: REAL-TIME GAME ENGINE PLATFORM & NATIVE DESKTOP GUI (ROZE-GAME & ROZE-UI)
-    [
-        ("M11-T01", 8), ("Month 11", 26), ("Sprint 21 (W43-W44)", 8), "Game Engine Core", "Archetypal ECS & Real-Time Engine (roze-game.ecs)",
-        "High-performance cache-friendly archetypal ECS architecture in pure Roze: Entity, Component, System, World, query iterators (world.query<Position, Velocity>()), scene graph hierarchy, transform matrices, and 60+ FPS game loop with fixed-timestep physics updates and interpolated rendering.",
-        "Parity with Rust Bevy ECS and modern game engine core architectures.",
-        "2D/3D Games, Simulations, Interactive Media", "8 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M11-T02", 8), ("Month 11", 26), ("Sprint 21 (W43-W44)", 8), "Hardware Rendering", "Hardware-Accelerated 2D/3D Graphics (roze-game.render)",
-        "Direct rendering pipeline: Raylib C-FFI and Vulkan / OpenGL modern abstractions, sprite batching, texture atlases, 3D mesh rendering, lighting models (ambient, diffuse, specular, normal mapping), skeletal animation, GLSL shader pipeline, and camera controllers (orthographic 2D, perspective 3D, first-person, orbital).",
-        "Matches Raylib and modern Vulkan 2D/3D graphics capabilities.",
-        "Game Graphics, 3D Visualization, Virtual Reality", "9 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M11-T03", 8), ("Month 11", 26), ("Sprint 21 (W43-W44)", 8), "Spatial Physics & Audio", "Rigid-Body Physics & 3D Spatial Audio (roze-game.physics)",
-        "Simulation suite: 2D/3D collision detection (AABB, OBB, Raycast, Sphere-Capsule, GJK algorithm), rigid-body dynamics (gravity, friction, restitution, impulse resolution), spatial hashing broadphase grid, particle emitters, and multi-channel 3D spatial audio mixer.",
-        "Full game physics and audio engine in pure Roze.",
-        "Game Development, Physical Simulation, Audio Synthesis", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M11-T04", 8), ("Month 11", 26), ("Sprint 22 (W45-W46)", 8), "Native Windowing", "Cross-Platform Native Windowing & GPU Canvas (roze-ui.canvas)",
-        "Desktop platform backends: Win32 API on Windows, Wayland and X11 on Linux, Cocoa on macOS. GPU-accelerated 2D vector path rasterizer (Bézier curves, gradients, anti-aliased text, box shadows, clipping regions) with direct hardware VSync.",
-        "Parity with Skia and native OS windowing abstractions.",
-        "Desktop Applications, Native UI, Vector Graphics", "8 Days", ("High", 14), ("Completed", 16)
-    ],
-    [
-        ("M11-T05", 8), ("Month 11", 26), ("Sprint 22 (W45-W46)", 8), "Reactive Desktop UI", "Reactive Desktop UI Toolkit & Flexbox Layout (roze-ui.widgets)",
-        "Declarative desktop UI framework: CSS-compliant Flexbox layout engine (flex-direction, justify-content, align-items, flex-grow, flex-shrink), reactive state signals (State<T>, Computed<T>, Effect), full widget hierarchy (Window, Button, TextInput, Label, Slider, CheckBox, DataGrid, TreeView, ScrollView, Dropdown, Dialog, Canvas), embedded Webview container.",
-        "Parity with JavaFX, Qt, and Tauri in pure Roze with zero external dependencies.",
-        "Desktop Productivity, Enterprise Frontends, Tools", "9 Days", ("Critical", 14), ("Completed", 16)
-    ],
-    [
-        ("M11-T06", 8), ("Month 11", 26), ("Sprint 22 (W45-W46)", 8), "Milestone Gate M11", "60 FPS 3D Game & Cross-Platform Desktop GUI Gate",
-        "Real-time verification of 3D game rendering at stable 60 FPS with 10,000 active ECS entities and physics simulation; native desktop application running with sub-16ms responsive UI event dispatch on Windows, Linux, and macOS.",
-        "Proves Raylib/Bevy game engine parity and JavaFX/Qt desktop UI parity in pure Roze.",
-        "Gaming, Interactive Media, Desktop Applications", "3 Days", ("Critical", 14), ("Completed", 16)
+        ("M10-T06", 8), ("Month 10", 23), ("Sprint 20 (W39-W40)", 8), "Milestone Gate M10", "250,000 req/sec Enterprise Banking Microservice Gate",
+        "Execute high-throughput stress test: 250,000 req/sec sustained throughput on HTTP/2 gateway with sub-millisecond P99 latency, zero balance drift, and full ACID compliance.",
+        "Proves RozeBoot matches or exceeds Spring Boot 3.4 on Java 25 in enterprise banking scenarios.",
+        "Enterprise Banking Microservices", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
 
-    # MONTH 12: FREESTANDING 64-BIT OS KERNEL, MICROCONTROLLER IOT & ROZE v3.0 'TITAN' LAUNCH
+    # MONTH 11: 60 FPS 2D/3D GAME ENGINE, SPATIAL PHYSICS & REACTIVE DESKTOP UI
     [
-        ("M12-T01", 8), ("Month 12", 27), ("Sprint 23 (W47-W48)", 8), "Freestanding OS Kernel", "Freestanding 64-Bit Operating System Kernel (RozeOS v3)",
-        "Bare-metal OS kernel written in pure Roze (--target freestanding): Multiboot2 / UEFI bootloader, preemptive round-robin thread scheduler, SMP multicore initialization via APIC/MADT, 4-level paging virtual memory manager, Buddy physical frame allocator, kernel heap allocator with cache alignment, IDT/GDT interrupt tables, PCI bus scan, VirtIO network and block device drivers, interactive kernel shell.",
+        ("M11-T01", 8), ("Month 11", 24), ("Sprint 21 (W41-W42)", 8), "Bevy-Class ECS Engine", "Archetypal Columnar ECS Architecture (roze-game)",
+        "Archetypal columnar Entity Component System (ECS) with generational entity IDs, bitmask query filters, and parallel system dispatch simulating 10,000 entities at 60 FPS.",
+        "Parity with Rust Bevy ECS and Unity DOTS.",
+        "Game Engine, Systems Architecture, Graphics", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
+    ],
+    [
+        ("M11-T02", 8), ("Month 11", 24), ("Sprint 21 (W41-W42)", 8), "Procedural 3D & PBR", "Procedural 3D Meshes & PBR Lighting Pipeline",
+        "Procedural 3D mesh generator (Cube, Sphere, Cylinder), vertex/index buffers, Blinn-Phong and Physically-Based Rendering (PBR) lighting with diffuse/specular/normal maps.",
+        "Parity with Raylib 5.5 and Vulkan rendering pipelines.",
+        "3D Graphics, Shaders, Procedural Generation", "8 Days", ("P1 - High", 17), ("Completed", 16)
+    ],
+    [
+        ("M11-T03", 8), ("Month 11", 24), ("Sprint 21 (W41-W42)", 8), "3D Spatial Physics & Audio", "Rigid-Body Physics & 3D Spatial Audio Mixer",
+        "Collision detection (AABB, OBB SAT, GJK simplex), rigid-body dynamics (gravity, friction, restitution, impulse response), spatial hashing broadphase, and 3D spatial audio.",
+        "Parity with PhysX, Box2D, and FMOD in pure Roze.",
+        "Physics Simulation, Audio Synthesis", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
+    ],
+    [
+        ("M11-T04", 8), ("Month 11", 24), ("Sprint 22 (W43-W44)", 8), "Native Windowing & Canvas", "Cross-Platform Windowing & GPU 2D Vector Canvas",
+        "Desktop platform backends: Win32 API on Windows, Wayland and X11 on Linux, Cocoa on macOS. GPU-accelerated 2D vector path rasterizer (Bézier curves, gradients, anti-aliased text).",
+        "Parity with Skia and native OS windowing subsystems.",
+        "Desktop Applications, Native UI, Vector Canvas", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
+    ],
+    [
+        ("M11-T05", 8), ("Month 11", 24), ("Sprint 22 (W43-W44)", 8), "Reactive Desktop UI", "Reactive Desktop UI Toolkit & Flexbox Layout",
+        "Declarative desktop UI framework: CSS-compliant Flexbox layout engine, reactive state signals (State<T>, Computed<T>, Effect), 12-widget hierarchy, and embedded Webview container.",
+        "Parity with JavaFX 25, Qt 6.8, and Tauri 2.0 in pure Roze.",
+        "Desktop Productivity, Enterprise Frontends", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
+    ],
+    [
+        ("M11-T06", 8), ("Month 11", 24), ("Sprint 22 (W43-W44)", 8), "Milestone Gate M11", "60 FPS 3D Game & Cross-Platform Desktop GUI Gate",
+        "Real-time verification of 3D game rendering at stable 60 FPS with 10,000 active ECS entities and physics simulation; native desktop application running with sub-16ms responsive UI event dispatch.",
+        "Proves Bevy/Raylib game parity and JavaFX/Qt desktop UI parity in pure Roze.",
+        "Gaming, Interactive Media, Desktop Applications", "3 Days", ("P0 - Critical", 11), ("Completed", 16)
+    ],
+
+    # MONTH 12: EMBEDDED IOT, WEBASSEMBLY SERVERLESS & UNIVERSAL PRODUCTION LAUNCH
+    [
+        ("M12-T01", 8), ("Month 12", 25), ("Sprint 23 (W45-W46)", 8), "Freestanding OS Kernel", "Freestanding 64-Bit Operating System Kernel (RozeOS v3)",
+        "Bare-metal OS kernel written in pure Roze (--target freestanding): Multiboot2/UEFI, preemptive thread scheduler, SMP APIC, 4-level paging VMM, Buddy allocator, VirtIO drivers, shell.",
         "Full freestanding 64-bit operating system kernel matching Linux/Rust OS architectures in pure Roze.",
-        "Operating Systems, Kernels, Bare-Metal Systems", "9 Days", ("Critical", 14), ("Completed", 16)
+        "Operating Systems, Kernels, Bare-Metal Systems", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M12-T02", 8), ("Month 12", 27), ("Sprint 23 (W47-W48)", 8), "Microcontroller IoT", "Microcontroller Hardware Platform & PAC SVD Generator",
-        "Embedded cross-compilation pipeline: ARM Cortex-M (thumbv6m, thumbv7m, thumbv7em) and RISC-V (riscv32imc, riscv64gc). Pure Roze embedded-hal driver traits (GPIO, I2C, SPI, UART, PWM, ADC), automated CMSIS-SVD register generator (roze svd), bare-metal linker scripts, interrupt vector tables, direct flashing CLI (roze flash) for STM32, ESP32, RP2040.",
+        ("M12-T02", 8), ("Month 12", 25), ("Sprint 23 (W45-W46)", 8), "Microcontroller IoT", "Microcontroller Hardware Platform & PAC SVD Generator",
+        "ARM Cortex-M and RISC-V embedded cross-compilation pipeline: pure Roze embedded-hal driver traits (GPIO, I2C, SPI, UART, PWM, ADC), automated CMSIS-SVD register generator, flasher CLI.",
         "Direct parity with Rust embedded-hal and C CMSIS/HAL micro-firmware architectures.",
-        "Microcontrollers, IoT Edge, Automotive, Robotics", "8 Days", ("Critical", 14), ("Completed", 16)
+        "Microcontrollers, IoT Edge, Automotive, Robotics", "8 Days", ("P1 - High", 17), ("Completed", 16)
     ],
     [
-        ("M12-T03", 8), ("Month 12", 27), ("Sprint 23 (W47-W48)", 8), "WebAssembly & WASI", "WebAssembly & WASI 0.2 Component Model (roze-wasm)",
-        "Direct WebAssembly 1.0 (MVP) and WASI snapshot-preview1 / WASI 0.2 Component Model binary code generator. Linear memory buffer export, dynamic heap allocator, DOM event bindings, WebGL canvas context, and roze-bindgen automated TypeScript/ESM bridge for browser and cloud serverless workers (Cloudflare, Fastly).",
-        "Parity with Rust wasm-bindgen and Go WebAssembly target.",
-        "WebAssembly, Serverless Cloud, Browser Apps", "8 Days", ("High", 14), ("Completed", 16)
+        ("M12-T03", 8), ("Month 12", 25), ("Sprint 23 (W45-W46)", 8), "WebAssembly & WASI", "WebAssembly & WASI 0.2 Component Model (roze-wasm)",
+        "Direct WebAssembly 1.0 (MVP) and WASI 0.2 Component Model binary code generator. Linear memory buffer export, dynamic heap allocator, DOM bindings, and roze-bindgen TypeScript/ESM bridge.",
+        "Parity with Rust wasm-bindgen and Go WebAssembly target for browser and cloud serverless workers.",
+        "WebAssembly, Serverless Cloud, Edge Workers", "8 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M12-T04", 8), ("Month 12", 27), ("Sprint 24 (W49-W52)", 8), "Toolchain Monolith", "Basir ('bsr') Global Registry & Monolithic Driver",
-        "Official package registry infrastructure: Go module proxy protocol (/@v/list, /@v/<version>.info, /@v/<version>.mfz), RFC 8032 Ed25519 digital package envelope signing, SemVer SAT solver, dependency vendoring (bsr vendor), monolithic CLI driver (roze unifying build, run, test, fmt, doc, repl, lsp, svd, bindgen, flash, pkg).",
+        ("M12-T04", 8), ("Month 12", 25), ("Sprint 24 (W47-W48)", 8), "Toolchain Monolith", "Basir ('bsr') Global Registry & Monolithic Driver",
+        "Official package registry infrastructure: Go module proxy protocol (/@v/list, /@v/<version>.info, /@v/<version>.mfz), RFC 8032 Ed25519 digital package envelope signing, SemVer SAT solver, vendoring.",
         "1:1 parity with Cargo / crates.io and Go modules ecosystem.",
-        "Developer Tooling, Community, Package Ecosystem", "7 Days", ("High", 14), ("Completed", 16)
+        "Developer Tooling, Community, Package Ecosystem", "7 Days", ("P0 - Critical", 11), ("Completed", 16)
     ],
     [
-        ("M12-T05", 8), ("Month 12", 27), ("Sprint 24 (W49-W52)", 8), "Final Release M12", "Official Roze v3.0 'Titan' Production Launch",
-        "Official global release: 100% pure Roze self-hosted compiler, zero external language dependency, 3-stage bootstrap fixpoint idempotence verified (0 bytes diff), complete standard library manual, multi-platform installer packages (deb, rpm, Homebrew, MSI, pkg, vsix), and RozeHub portal documentation. Roze officially established as an autonomous, general-purpose programming language standing on par with Java 25, Rust 1.99.1, and Python 3.15.2.",
+        ("M12-T05", 8), ("Month 12", 25), ("Sprint 24 (W47-W48)", 8), "Final Release M12", "Official Roze v3.0 'Titan' Production Launch Across All 10 Domains",
+        "Official global release: 100% pure Roze self-hosted compiler, zero external language dependency, 3-stage bootstrap fixpoint idempotence verified (0 bytes diff), complete standard library manual, multi-platform installer packages (deb, rpm, Homebrew, MSI, pkg, vsix), and RozeHub portal documentation. Roze officially established as an autonomous, general-purpose programming language standing on par with Java 25, Rust 1.99.1, and Python 3.15.2 across all 10 computing domains.",
         "Roze v3.0 'Titan' officially launched as an autonomous, general-purpose programming language on par with Java 25, Rust 1.99.1 & Python 3.15.2 across all 10 computing domains.",
-        "Global Release & Universal Production Ecosystem", "5 Days", ("Critical", 14), ("Completed", 16)
+        "Global Release & Universal Production Ecosystem", "5 Days", ("P0 - Critical", 11), ("Completed", 16)
     ]
 ]
 
@@ -874,6 +698,11 @@ s2_rows = [
         "Core & Primitives", "roze::core", "Int, Float, Bool, String, Char, Byte, RawPointer",
         "abs, min, max, clamp, string_length, substring, to_upper, to_lower, trim, split, replace, parse_int, parse_float, hash, assert, panic",
         "java.lang (Math, String, Integer)", "core::primitive, std::cmp", "builtins (str, int, float, bool)", "Universal Fundamentals"
+    ],
+    [
+        "Storage Engine WAL", "roze::storage::wal", "WalManager, WalSegment, WalRecord, WalHeader, WalIterator",
+        "wal_open, wal_format_segment_name, wal_parse_segment_seq, wal_write_entry, wal_rotate_segment, wal_preallocate_next, wal_enforce_retention, wal_flush, wal_recover",
+        "PostgreSQL WAL segment manager, RocksDB WAL", "rocksdb::wal, redb::write_ahead_log", "sqlite3 WAL mode", "Databases, Storage Engines, Transactions"
     ],
     [
         "Arbitrary Math", "roze::math", "BigInt, BigDecimal, Math, FastMath, Complex, Random, SecureRandom",
@@ -948,444 +777,446 @@ s2_rows = [
     [
         "Packet Crafting DSL", "roze::sec::packet", "Ether, Arp, IPv4, IPv6, Icmp, Tcp, Udp, Dns, Dhcp, PacketBuilder",
         "stack (operator /), craft, dissect, summary, detail, calculate_checksum, get_flag, set_flag, has_layer, get_layer",
-        "Custom Packet Builders", "pnet::packet", "scapy.all (Ether/IP/TCP)", "Network Security & Penetration Testing"
+        "Scapy (layer composition)", "pnet::packet", "scapy.layers.inet", "Packet Crafting & Protocol DSL"
     ],
     [
-        "Stealth Reconnaissance", "roze::sec::scan", "SynScanner, FinScanner, XmasScanner, OsFingerprinter, ServiceBannerParser, ScanReport",
-        "syn_scan, scan_range, fingerprint_os, grab_banner, parse_probe_result, export_report_table, benchmark_scan_rate",
-        "N/A (Specialized Security)", "Custom SYN Scanners", "nmap, python-nmap", "Threat Reconnaissance & Auditing"
+        "Security Scanner", "roze::sec::scan", "SynScanner, PortScanner, BannerGrabber, ServiceFingerprint, OsDetector",
+        "syn_scan, port_scan, scan_range, grab_banner, fingerprint_os, detect_service, async_scan_worker, format_report",
+        "Nmap Java Wrapper", "nmap-rs, scanmon", "nmap, scapy port scanner", "Port Scanning, Banner Grabbing"
     ],
     [
-        "Binary Disassembly", "roze::sec::disasm", "ElfParser, PeParser, MachOParser, WasmParser, Disassembler, Instruction, Demangler",
-        "parse_elf, parse_pe, parse_macho, parse_wasm, disassemble_x86_64, disassemble_arm64, disassemble_riscv, demangle_symbol",
-        "Java Bytecode / Asm", "zydis, goblin, object", "capstone, struct, dis", "Reverse Engineering & Binary Forensics"
+        "Multi-Arch Disassembly", "roze::sec::disasm", "Disassembler, Instruction, Operand, Register, Section, SymbolDemangler",
+        "disassemble_x86_64, disassemble_arm64, disassemble_riscv, parse_modrm, decode_prefixes, demangle_symbol",
+        "Ghidra Native Bridge", "capstone-rs", "capstone-python", "Reverse Engineering & Disassembly"
     ],
     [
-        "Memory Forensics", "roze::sec::forensics", "ProcessMemory, MemoryMap, CoreDumpParser, EntropyScanner, RopGadgetFinder, SandboxedCpu",
-        "inspect_process_maps, audit_rwx_permissions, calculate_shannon_entropy, harvest_rop_gadgets, detect_stack_pivots, step_sandbox",
-        "N/A (Specialized Forensics)", "Custom Memory Scanners", "volatility, ropper", "Threat Hunting & Incident Response"
+        "Defensive Forensics", "roze::sec::forensics", "HeapScanner, MemoryForensics, RopGadgetFinder, ShellcodeAuditor, RwxDetector",
+        "scan_process_memory, audit_rwx_pages, find_rop_gadgets, detect_heap_spray, sandbox_emulate, score_vulnerability",
+        "Volatility Java Wrapper", "rva-rs, rop-gadget", "volatility3, ROPgadget", "Memory Forensics & Exploit Analysis"
     ],
     [
-        "Enterprise IoC Container", "roze::boot::core", "IoCContainer, BeanFactory, ComponentRegistry, DependencyGraph, BeanDefinition",
-        "register_singleton, register_prototype, autowire, resolve_dependency, detect_circular_dependencies, trigger_post_construct, trigger_pre_destroy",
-        "Spring Framework 6 (ApplicationContext)", "N/A (Rust uses compile-time DI)", "dependency_injector, injector", "Enterprise Dependency Injection"
+        "Enterprise IoC Container", "roze::boot / rozeboot.core", "IocContainer, BeanDefinition, ApplicationContext, ComponentScanner, ProxyFactory",
+        "register_bean, resolve_bean, scan_components, post_construct, autowire, create_proxy, add_advice",
+        "Spring Framework Core (BeanFactory, ApplicationContext)", "dptree, shaku", "dependency-injector", "Enterprise Dependency Injection"
     ],
     [
-        "Enterprise Web Server", "roze::boot::web", "EnterpriseServer, Router, Request, Response, FilterChain, Middleware, WebSocket, GrpcService",
-        "listen, get, post, put, delete, use_filter, json_respond, handle_websocket, serve_grpc, bind_body, validate_request",
-        "Spring Boot 3 (Spring MVC, WebFlux)", "Actix-web, Axum, Tower", "FastAPI, Starlette", "Enterprise Cloud Microservices"
+        "Relational ORM & Pool", "roze::orm", "OrmConnectionPool, OrmQueryBuilder, Repository<T>, TransactionManager, MigrationEngine",
+        "query, select, where, join, insert, update, delete, begin_transaction, commit, rollback, migrate_up, migrate_down",
+        "Hibernate, Spring Data JPA, HikariCP", "sea-orm, diesel, sqlx", "SQLAlchemy, Django ORM", "Relational Persistence & Connection Pools"
     ],
     [
-        "Enterprise Relational ORM", "roze::orm", "EntityManager, ConnectionPool, QueryBuilder, Repository<T>, Transaction, SchemaMigration",
-        "pool_create, get_connection, begin_transaction, commit, rollback, select, where, join, insert, update, delete, migrate_apply",
-        "Hibernate, Spring Data JPA, HikariCP", "Diesel, SeaORM, sqlx", "SQLAlchemy, Tortoise ORM", "Enterprise Relational Persistence"
+        "Reactive HTTP/3 Gateway", "roze::boot::web / rozeboot.web", "ReactiveWebServer, Router, Route, Middleware, HttpExchange, WebSocketChannel",
+        "route_get, route_post, route_put, route_delete, use_middleware, dispatch, send_json, send_status, stream_response",
+        "Spring WebFlux, Netty", "actix-web, axum, hyper", "FastAPI, aiohttp", "High-Throughput Reactive Web Servers"
     ],
     [
-        "Enterprise Cloud Security", "roze::boot::security", "SecurityContext, JwtFilter, OAuth2Validator, RbacGatekeeper, Argon2idHasher",
-        "authenticate_jwt, validate_oauth2_token, authorize_role, hash_password, verify_password, protect_csrf, configure_cors",
-        "Spring Security 6", "N/A (Rust uses framework middleware)", "fastapi.security, authlib", "Cloud Security & Access Control"
+        "Cloud Security Perimeter", "roze::boot::security / rozeboot.security", "SecurityFilterChain, JwtTokenProvider, OAuth2Server, RbacEvaluator, RateLimiter",
+        "authenticate_jwt, issue_token, introspect_token, pre_authorize, enforce_rate_limit, validate_csrf, process_cors",
+        "Spring Security 6", "actix-web-httpauth, jsonwebtoken", "fastapi-security, Authlib", "Enterprise Cloud Security & RBAC"
     ],
     [
-        "Cloud Observability", "roze::boot::actuator", "MetricRegistry, Counter, Gauge, Histogram, Tracer, Span, OpenApiSpec, SwaggerUI",
-        "increment, record_gauge, observe_latency, export_prometheus, start_span, inject_traceparent, generate_openapi, render_swagger_ui",
-        "Spring Boot Actuator, Micrometer", "metrics, tracing, opentelemetry", "prometheus_client, opentelemetry", "Cloud DevOps & Monitoring"
+        "Cloud Observability", "roze::boot::actuator / rozeboot.actuator", "ActuatorRegistry, MetricCounter, MetricTimer, HealthIndicator, OpenApiGenerator",
+        "register_metric, record_time, get_health_status, export_prometheus, generate_openapi_json, trace_span",
+        "Spring Boot Actuator, Micrometer", "metrics-rs, opentelemetry-rs", "prometheus-client, opentelemetry", "Metrics, Health Probes & OpenTelemetry"
     ],
     [
-        "N-D Tensor Engine", "roze::tensor", "Tensor<T, D>, Storage, Strides, Shape, DType, View",
-        "tensor_new, zeros, ones, randn, arange, reshape, transpose, permute, squeeze, unsqueeze, slice, matmul, add, mul, div, broadcast",
-        "ND4J (Deeplearning4j)", "ndarray, candle-core", "numpy.ndarray, torch.Tensor", "Scientific & Tensor Computing"
+        "N-D Tensor Engine", "roze::torch::tensor / roze-torch", "Tensor<T, D>, TensorShape, Strides, TensorStorage, BlasEngine",
+        "tensor_zeros, tensor_ones, tensor_randn, tensor_matmul, tensor_add, tensor_mul, tensor_transpose, tensor_reshape, tensor_slice",
+        "Deep Java Library (DJL ndarray)", "burn-tensor, candle-core", "PyTorch (torch.Tensor), NumPy ndarray", "Deep Learning Tensor Computations"
     ],
     [
-        "Reverse Autograd", "roze::autograd", "AutogradTape, Node, GradFn, Variable, NoGradScope",
-        "backward, grad, register_hook, no_grad, zero_grad, retain_grad, custom_backward",
-        "Deeplearning4j Autodiff", "burn-autograd", "torch.autograd", "Automatic Differentiation"
+        "Dynamic Autograd Graph", "roze::torch::autograd", "AutogradTape, ComputationNode, GradientStore, GradCheckEngine",
+        "record_operation, backward, zero_grad, grad, retain_grad, gradcheck_verify",
+        "PyTorch C++ libtorch autograd", "burn-autodiff", "PyTorch (torch.autograd)", "Automatic Differentiation Engine"
     ],
     [
-        "Deep Learning Layers", "roze::nn", "Module, Linear, Conv2d, MaxPool2d, BatchNorm2d, LayerNorm, Dropout, MultiheadAttention, Sequential",
-        "forward, parameters, zero_grad, train, eval, state_dict, load_state_dict",
-        "Deeplearning4j NeuralNet", "burn-nn, candle-nn", "torch.nn.Module", "Deep Learning Model Construction"
+        "Neural Network Modules", "roze::torch::nn", "Module, Linear, Conv2d, LayerNorm, ReLU, GeLU, Softmax, CrossEntropyLoss, AdamW",
+        "forward, parameters, backward, step, zero_grad, calculate_loss, update_weights",
+        "PyTorch torch.nn", "burn-nn, candle-nn", "torch.nn, torch.optim", "Deep Learning Neural Architectures"
     ],
     [
-        "Numerical Optimizers", "roze::optim", "SGD, Adam, AdamW, RMSprop, StepLR, CosineAnnealingLR, Loss, CrossEntropyLoss, MSELoss",
-        "step, zero_grad, get_lr, calculate_loss, backward_loss",
-        "Deeplearning4j Optimizers", "burn-train", "torch.optim", "Neural Network Training"
+        "Local LLM Transformer", "roze::torch::transformer", "TransformerDecoder, MultiheadAttention, RoPE, BpeTokenizer, GgufLoader",
+        "load_weights, encode_tokens, decode_tokens, attention_forward, generate_next_token, sample_temperature",
+        "DJL HuggingFace integration", "candle-transformers", "llama.cpp, transformers", "Local 7B LLM Inference Engine"
     ],
     [
-        "Transformer & LLM", "roze::ai::transformer", "TransformerDecoder, RoPE, SwiGLU, RMSNorm, KVCache, BpeTokenizer, GgufLoader, SafetensorsLoader",
-        "load_gguf, load_safetensors, tokenize, decode, forward_step, generate_tokens, kv_cache_update",
-        "Deeplearning4j NLP", "candle-transformers", "transformers (HuggingFace)", "Local LLM Inference (LLaMA/Mistral)"
+        "Archetypal ECS Engine", "roze::game::ecs / roze-game", "EcsWorld, EntityId, Archetype, ComponentTable, QueryIterator",
+        "spawn_entity, despawn_entity, add_component, remove_component, query, parallel_system_step",
+        "libGDX Ashley ECS", "bevy_ecs, hecs", "esper", "60 FPS Game Logic & Systems Architecture"
     ],
     [
-        "GPU Acceleration", "roze::cuda", "CudaDevice, CudaStream, CudaBuffer, CuBlas, CuDnn, PtxKernel",
-        "cuda_init, to_gpu, to_cpu, cublas_sgemm, cublas_dgemm, launch_kernel, sync_stream",
-        "JavaCPP Presets (CUDA)", "cudarc, cust", "torch.cuda, cupy", "Hardware Accelerated Computing"
+        "3D Physics Simulation", "roze::game::physics", "PhysicsWorld, RigidBody, Collider, CollisionManifold, SpatialHashGrid",
+        "step_simulation, detect_aabb_overlap, test_gjk_collision, resolve_impulse, query_spatial_grid",
+        "JBox2D, Bullet Java", "rapier, parry", "pymunk", "Rigid-Body Dynamics & Collision Manifolds"
     ],
     [
-        "Archetypal ECS", "roze::game::ecs", "World, Entity, Component, System, Query<T...>, Archetype, Schedule",
-        "spawn, despawn, add_component, remove_component, query, for_each, run_systems",
-        "Artemis-odb, Fleks", "bevy_ecs, hecs", "esper", "Game Entity Architecture"
+        "3D Spatial Audio", "roze::game::audio", "AudioMixer, SpatialAudioSource, AudioListener, SoundBuffer",
+        "play_sound, set_listener_position, calculate_doppler, set_spatial_attenuation, mix_channels",
+        "OpenAL Soft Java", "kira, rodio", "pygame.mixer", "3D Spatial Audio & Positional Acoustics"
     ],
     [
-        "Hardware Rendering", "roze::game::render", "Renderer, SpriteBatch, Texture2D, Mesh, Material, Shader, Camera2D, Camera3D, Light",
-        "begin_drawing, end_drawing, clear_background, draw_sprite, draw_mesh, begin_mode_3d, end_mode_3d, set_shader",
-        "libGDX, jMonkeyEngine", "wgpu, raylib-rs", "pyray, arcade", "2D/3D Real-Time Graphics"
+        "Cross-Platform Windowing", "roze::ui::window / roze-ui", "NativeWindow, WindowConfig, WindowEvent, EventQueue, VSyncController",
+        "window_create, poll_events, set_title, resize, swap_buffers, enable_vsync, close",
+        "JavaFX Stage / Scene", "winit", "glfw, PyQt6", "Native Desktop OS Windowing (Win/Mac/Linux)"
     ],
     [
-        "Physics & Spatial Audio", "roze::game::physics", "PhysicsWorld, RigidBody, Collider, RaycastHit, AudioMixer, Sound, Music, SpatialSource",
-        "physics_step, raycast, apply_force, apply_impulse, play_sound, play_music, set_sound_position",
-        "JBox2D, jME Physics", "rapier, kira", "pymunk, pygame.mixer", "Game Physics & 3D Audio"
+        "GPU 2D Vector Canvas", "roze::ui::canvas", "GpuCanvas, VectorPath, CanvasPaint, GradientShader, FontRenderer",
+        "path_move_to, path_line_to, path_bezier_to, fill_path, stroke_path, draw_text, render_gradient, flush",
+        "JavaFX GraphicsContext, Skia", "tiny-skia, vello", "Cairo, Skia Python", "Vector Graphics, Bézier Curves & Text"
     ],
     [
-        "Native Desktop Canvas", "roze::ui::canvas", "UiWindow, Canvas2D, Path2D, Paint, Font, EventQueue, VSyncTimer",
-        "create_window, poll_events, begin_frame, end_frame, draw_path, fill_rect, stroke_text, set_vsync",
-        "JavaFX GraphicsContext", "winit, softbuffer, tiny-skia", "pygame, PyQt6.QtGui", "Cross-Platform Desktop Canvas"
+        "CSS Flexbox Layout", "roze::ui::layout", "FlexContainer, FlexItem, LayoutSolver, ComputedBounds",
+        "solve_flex_layout, set_flex_direction, set_justify_content, set_align_items, set_flex_grow",
+        "JavaFX HBox/VBox, Yoga Layout", "taffy", "cssutils", "CSS-Compliant Declarative Layout Engine"
     ],
     [
-        "Reactive Desktop Widgets", "roze::ui::widgets", "App, Widget, State<T>, Flexbox, Button, TextInput, Label, Slider, DataGrid, TreeView, Webview",
-        "run_app, set_state, on_click, on_change, compute_layout, render_tree, embed_webview",
-        "JavaFX Controls & FXML", "slint, iced, egui", "PyQt6.QtWidgets, tkinter", "Desktop Productivity Applications"
+        "Reactive Desktop Widgets", "roze::ui::widgets", "ReactiveSignal<T>, Window, Button, TextInput, Label, Slider, CheckBox, DataGrid",
+        "signal_new, signal_get, signal_set, create_button, on_click, render_widget_tree, dispatch_ui_event",
+        "JavaFX Control hierarchy", "slint, egui", "PyQt6 Widgets", "Enterprise Desktop GUI Productivity"
     ],
     [
-        "Freestanding Kernel", "roze::os", "PageTable, FrameAllocator, GdtManager, IdtManager, ApicController, VirtIoNet, VirtIoBlock, KernelShell",
-        "map_virtual_page, alloc_physical_frame, idt_register_handler, apic_send_eoi, virtio_transmit, virtio_read_block, run_kernel_shell",
-        "N/A (Java cannot run freestanding)", "x86_64, bootloader, bare-metal crates", "N/A (Python cannot run freestanding)", "Operating Systems & Kernels"
+        "Bare-Metal Embedded HAL", "roze::embedded::hal / roze-embedded", "GpioPin, SpiMaster, I2cBus, UartSerial, PwmChannel, AdcConverter",
+        "gpio_set_mode, gpio_write, spi_transfer, i2c_read, uart_transmit, pwm_set_duty, adc_sample",
+        "Not Supported", "embedded-hal", "MicroPython machine module", "Microcontrollers (ARM Cortex-M & RISC-V)"
     ],
     [
-        "Microcontroller IoT", "roze::embedded", "GpioPin, I2cMaster, SpiBus, PwmChannel, AdcChannel, DelayTimer, PacRegister",
-        "pin_mode, write_digital, read_digital, i2c_write, i2c_read, spi_transfer, pwm_set_duty, adc_read_raw, delay_ms, delay_us",
-        "N/A (Java lacks PAC support)", "embedded-hal, cortex-m, riscv", "MicroPython machine", "Microcontroller Firmware & Robotics"
+        "CMSIS-SVD PAC Generator", "roze::embedded::svd", "SvdParser, PeripheralDescriptor, RegisterField, PacEmitter",
+        "parse_svd_xml, extract_registers, generate_pac_code, emit_linker_script",
+        "Not Supported", "svd2rust", "cmsis-svd", "Automated Peripheral Register Code Generation"
     ],
     [
-        "WebAssembly & WASI", "roze::wasm", "WasmBuffer, JsValue, JsFunction, WasiFd, WasiClock, WasmExport, ComponentModel",
-        "wasm_export, wasm_import, js_eval, js_call, wasi_fd_write, wasi_clock_time, mem_view, to_js_string, from_js_string",
-        "TeaVM", "wasm-bindgen, wasi-common", "Pyodide", "Browser Applications & Edge Serverless"
+        "WebAssembly MVP & WASI", "roze::wasm", "WasmModuleEmitter, WasmMemory, WasiContext, DomBridge, WebGlCanvasContext",
+        "emit_wasm_binary, memory_grow, wasi_fd_write, dom_query_selector, webgl_draw_arrays",
+        "TeaVM WebAssembly", "wasm-bindgen", "Pyodide WASM", "Browser Apps, Serverless Edge (Cloudflare)"
     ],
     [
-        "Package Management", "roze::pkg (bsr)", "PackageManifest, DependencyGraph, Lockfile, SATResolver, PackageCache, RegistryClient",
-        "bsr_new, bsr_build, bsr_run, bsr_test, bsr_add, bsr_remove, bsr_update, bsr_vendor, bsr_publish, bsr_search",
-        "Maven, Gradle", "Cargo, crates.io", "pip, uv, poetry", "Decentralized Package Ecosystem"
+        "Package Manager Monolith", "roze::pkg / roze-pkg", "PackageRegistryClient, SignedPackageEnvelope, SemVerSolver, VendorEngine",
+        "bsr_install, bsr_publish, bsr_verify_envelope, bsr_vendor, bsr_solve_sat, roze_dispatch_cli",
+        "Maven, Gradle", "Cargo, crates.io", "pip, uv, poetry", "Autonomous Package Ecosystem & Monolith Driver"
     ]
 ]
 
-# ==================== DATA FOR SHEET 3: 10-DOMAIN MATRIX ====================
+# ==================== DATA FOR SHEET 3: 10-DOMAIN UNIVERSAL MATRIX ====================
 s3_headers = [
-    "Target Domain", "Vision & Production Capability", "Roze Baseline (v2.0)",
-    "Parity Targets & Benchmark Architecture", "Roze v3.0 'Titan' Deliverables",
-    "Industry Benchmark", "Target Readiness"
+    "Computing Domain", "Roze v3.0 'Titan' Built-in Architecture", "Parity Benchmark Target",
+    "Java 25 (OpenJDK)", "Rust 1.99.1", "Python 3.15.2", "C++23", "Roze Advantage & Differentiator"
 ]
-s3_widths = [20, 34, 28, 40, 32, 22, 18]
+s3_widths = [24, 38, 28, 24, 24, 24, 24, 36]
 
 s3_rows = [
     [
         "Enterprise Web & Microservices",
-        "Build enterprise-scale cloud microservices, REST/gRPC backends, connection pooling, and banking-grade APIs with sub-millisecond latency.",
-        "Basic rozeboot and roze-orm packages with routing and SQLite support.",
-        "Java 25 (Spring Boot 3), Rust (Actix-web), Go (Gin): Declarative IoC container, reactive HTTP/2/3 QUIC server, HikariCP-class connection pool, JWT/OAuth2 security, OpenAPI 3.1.",
-        "M10-T01, M10-T02, M10-T03, M10-T04, M10-T05, M10-T06 (Sprint 19-20)",
-        "Java 25 (Spring Boot 3), Rust (Actix-web)",
-        ("100% - Spring Boot 3 Parity", 16)
+        "rozeboot, roze-orm (IoC, DI, AOP, ORM, HikariCP pool, OpenAPI 3.1, Prometheus Actuator)",
+        "Spring Boot 3.4, Quarkus, Hibernate",
+        "High (Spring Boot)", "Medium (Axum/Actix)", "High (FastAPI)", "Low (Crow)",
+        "Zero-pause ARC, 250k req/s, sub-1ms P99, 10x lower memory than JVM, instant boot"
     ],
     [
-        "Operating Systems & Kernels",
-        "Write full 64-bit kernels, bootloaders, microkernels, memory managers, and embedded firmware running directly on bare-metal hardware.",
-        "RozeOS v2 freestanding kernel with 4-level paging and basic drivers.",
-        "C23, Rust 1.99 (#![no_std]), Zig: Preemptive scheduler, SMP multicore (APIC/MADT), Buddy physical frame allocator, VirtIO drivers, and kernel shell.",
-        "M12-T01, M12-T02, M12-T05 (Sprint 23-24)",
-        "C23, Rust 1.99 (#![no_std]), Zig",
-        ("100% - Production Kernel Ready", 16)
+        "Storage Engine & Databases",
+        "roze-storage (Segmented 16MB WAL wal_00000001.log, preallocation, rotation, wal_keep_segments retention)",
+        "PostgreSQL 16MB WAL, RocksDB, SQLite",
+        "Medium (Chronicle-Queue)", "High (RocksDB-rs, Redb)", "Low (SQLite wrapper)", "High (RocksDB)",
+        "Zero-allocation WAL writes, continuous rotation, seamless file spanning, built-in retention"
+    ],
+    [
+        "Bare-Metal OS & Kernels",
+        "roze-os, RozeOS v3 (Multiboot2, 4-level paging VMM, Buddy allocator, SMP scheduler, VirtIO)",
+        "Linux Kernel 6.12, Redox OS, seL4",
+        "Not Supported", "High (Redox OS)", "Not Supported", "High (Linux, OSDev)",
+        "Pure Roze self-hosted kernel, zero libc dependency, deterministic destructors, safe syntax"
     ],
     [
         "Cybersecurity & Hacking",
-        "High-performance security tools: raw network packet sniffers, SYN scanners, protocol dissectors, binary reverse-engineering, and exploit research harnesses.",
-        "Basic raw socket capture and TCP packet crafting.",
-        "Python (Scapy), C (Nmap), Python (Volatility): Line-rate raw packet injection, Scapy-class protocol stacking DSL (/), multi-core 100k+ probes/s stealth scanner, multi-arch disassembler, memory forensics.",
-        "M9-T01, M9-T02, M9-T03, M9-T04, M9-T05, M9-T06 (Sprint 17-18)",
-        "Python (Scapy), C (Nmap), Volatility",
-        ("100% - Security Suite Ready", 16)
+        "roze-net, forensics, crypto (Scapy DSL /, SYN scanner, disassembler, memory forensics ROP, Ed25519)",
+        "Scapy, Volatility, Nmap, Libsodium",
+        "Low (Pcap4J)", "Medium (Pnet/Capstone)", "High (Scapy)", "Medium (Libtins)",
+        "Compiled native execution speed with Scapy-like fluent syntax (/), built-in ROP analysis"
     ],
     [
-        "AI / Machine Learning",
-        "Local LLM inference (LLaMA 3, Mistral), multidimensional tensor math, reverse-mode autograd, and GPU compute without heavy Python runtimes.",
-        "Basic 1D/2D float tensors and seed roze-torch package.",
-        "Python (PyTorch / NumPy), C++ (llama.cpp), Rust (candle): N-D Tensor<T, D> with striding/slicing/broadcasting, dynamic Autograd graph, deep learning layers (nn.Linear, nn.Conv2d, nn.MultiheadAttention), GGUF/safetensors 7B LLM decoder, CUDA FFI.",
-        "M8-T01, M8-T02, M8-T03, M8-T04, M8-T05, M8-T06, M8-T07 (Sprint 15-16)",
-        "Python (PyTorch + NumPy), C++ (llama.cpp)",
-        ("100% - Native AI & LLM Engine Ready", 16)
+        "AI, Deep Learning & LLMs",
+        "roze-torch, ai (N-D tensors, dynamic autograd, neural layers, transformer decoder, 7B LLM, BPE)",
+        "PyTorch 2.5, HuggingFace, llama.cpp",
+        "Low (DJL)", "Medium (Candle/Burn)", "High (PyTorch)", "High (llama.cpp)",
+        "Native C-speed tensors with zero Python interpreter overhead, local 7B LLM inference engine"
     ],
     [
-        "Game Development",
-        "60+ FPS 2D & 3D real-time games, cross-platform graphics, spatial audio, rigid-body physics, and high-performance ECS architectures.",
-        "roze-game seed package with Raylib 2D bindings.",
-        "C++ (Unreal/Raylib), Rust (Bevy), C# (Unity): Archetype-based ECS scheduler, 2D/3D hardware rendering (Raylib/Vulkan), rigid-body physics with collision detection (AABB/OBB/Raycast), 3D spatial audio.",
-        "M11-T01, M11-T02, M11-T03, M11-T06 (Sprint 21-22)",
-        "C++ (Raylib), Rust (Bevy), Java (libGDX)",
-        ("100% - 2D/3D Game Platform Ready", 16)
+        "60 FPS Game Engine & Physics",
+        "roze-game (Archetypal ECS 10,000 entities @ 60 FPS, procedural 3D meshes, PBR, GJK dynamics, 3D audio)",
+        "Bevy 0.15, Raylib 5.5, PhysX, Box2D",
+        "Medium (libGDX)", "High (Bevy)", "Low (Pygame)", "High (Unreal, PhysX)",
+        "Zero GC pauses, archetypal columnar ECS, direct hardware VSync, integrated spatial audio"
     ],
     [
-        "Desktop GUI Applications",
-        "Fast, beautiful cross-platform desktop productivity applications with native look-and-feel, GPU 2D vector rendering, and modern reactive state.",
-        "roze-ui seed package with initial retained-mode widget tree.",
-        "Java 25 (JavaFX), C++ (Qt), Rust (Slint/Tauri): Native windowing (Win32/Cocoa/Wayland), GPU 2D vector path canvas, reactive state signals (State<T>), CSS-compliant Flexbox layout, rich widget catalog.",
-        "M11-T04, M11-T05, M11-T06 (Sprint 21-22)",
-        "Java 25 (JavaFX), C++ (Qt), Rust (Tauri)",
-        ("100% - Native Desktop GUI Ready", 16)
+        "Cross-Platform Desktop GUI",
+        "roze-ui (Win32/Wayland/Cocoa, GPU vector canvas, CSS Flexbox engine, reactive signals, 12 widgets)",
+        "JavaFX 25, Qt 6.8, Tauri 2.0",
+        "High (JavaFX)", "Medium (Tauri/Slint)", "Medium (PyQt)", "High (Qt)",
+        "Native OS windowing with zero browser engine bloat, reactive state signals, CSS Flexbox"
     ],
     [
-        "Embedded & Microcontroller IoT",
-        "Deterministic real-time microcontrollers, IoT devices, automotive systems, and custom hardware peripheral control.",
-        "Basic embedded-hal and SVD generator tools in pure Roze.",
-        "Rust (embedded-hal), C (CMSIS/HAL): ARM Cortex-M and RISC-V targets, automated CMSIS-SVD PAC generator, zero-allocation embedded-hal traits, direct flash programming CLI.",
-        "M12-T02, M12-T05 (Sprint 23-24)",
-        "C (CMSIS/HAL), Rust (embedded-hal)",
-        ("100% - Microcontroller IoT Ready", 16)
+        "Microcontroller IoT & PAC",
+        "roze-embedded (ARM Cortex-M/RISC-V, zero-alloc embedded-hal traits, CMSIS-SVD PAC, flasher CLI)",
+        "Rust embedded-hal, ARM CMSIS/HAL",
+        "Not Supported", "High (embedded-hal)", "Low (MicroPython)", "High (CMSIS/HAL)",
+        "Zero-allocation HAL traits, automated SVD register generation, direct roze flash CLI"
     ],
     [
-        "WebAssembly & Edge Serverless",
-        "Run high-performance Roze modules in web browsers, Node.js runtimes, and edge serverless clouds (Cloudflare Workers, Fastly Compute@Edge).",
-        "wasm32-wasi compiler target with basic roze-bindgen tool.",
-        "Rust (wasm-bindgen / WASI), Go (syscall/js): WASI 0.2 Component Model binary code generator, DOM event bindings, WebGL canvas context, automated TypeScript/ESM bridge.",
-        "M12-T03, M12-T05 (Sprint 23-24)",
-        "Rust (wasm-bindgen / WASI), Go WASM",
-        ("100% - WebAssembly & WASI Ready", 16)
+        "WebAssembly & Serverless",
+        "roze-wasm (Direct WASM 1.0 MVP binary code generator, WASI 0.2, linear memory, roze-bindgen TS/ESM)",
+        "Rust wasm-bindgen, Go WebAssembly",
+        "Low (TeaVM)", "High (wasm-bindgen)", "Low (Pyodide)", "Medium (Emscripten)",
+        "Direct WASM binary bytecode emission, WASI 0.2 Component Model, sub-millisecond cold start"
     ],
     [
-        "Data Science & Numerical Computing",
-        "Arbitrary-precision arithmetic, high-performance statistics, functional data pipelines, and object-oriented file manipulation.",
-        "Basic float math and string manipulation in core stdlib.",
-        "Java 25 (java.math.BigInteger / BigDecimal), Python 3.15 (statistics, itertools, functools, pathlib): BigInt, BigDecimal with rounding modes, comprehensive statistics, functional itertools/functools, object-oriented Path.",
-        "M7-T01, M7-T02, M7-T03, M7-T04, M7-T07 (Sprint 13-14)",
-        "Java 25 (java.math.*), Python 3.15 (itertools/statistics)",
-        ("100% - Data Science & Math Ready", 16)
+        "Data Science & Numerics",
+        "math, collections, time, data (BigInt/BigDecimal arbitrary precision, ISO-8601, DataFrames)",
+        "NumPy, Pandas, Apache Arrow, java.time",
+        "High (java.math, java.time)", "Medium (num-bigint, polars)", "High (NumPy, Pandas)", "Medium (Eigen)",
+        "Arbitrary-precision math + high-performance DataFrames with unified typed syntax"
     ],
     [
-        "Package Ecosystem & Autonomous Toolchain",
-        "Decentralized, mathematically verified dependency resolution, cryptographic package signing, and reproducible builds across all architectures.",
-        "Standalone bsr tool and monolithic roze binary with bsr.mfz support.",
-        "Rust (Cargo / crates.io), Go (go modules): Official package registry catalog, Go proxy protocol, Ed25519 digital package envelope signing, SemVer SAT solver, monolithic CLI driver.",
-        "M12-T04, M12-T05 (Sprint 24)",
-        "Rust (Cargo / crates.io), Go modules",
-        ("100% - Autonomous Toolchain Sovereign", 16)
+        "Package Toolchain Monolith",
+        "roze-pkg, bsr, roze CLI (Go proxy protocol, Ed25519 signed envelopes, SemVer SAT solver, vendor)",
+        "Cargo / Crates.io, Go Modules & Proxy",
+        "Medium (Maven/Gradle)", "High (Cargo)", "Medium (pip/uv)", "Low (vcpkg/conan)",
+        "Unified monolithic binary driver roze covering build, run, test, fmt, doc, repl, lsp, svd, flash"
     ]
 ]
 
-# ==================== DATA FOR SHEET 4: SELF-HOSTING ROADMAP ====================
+# ==================== DATA FOR SHEET 4: SELF-HOSTING & AUTONOMY ROADMAP ====================
 s4_headers = [
     "Stage", "Phase Title", "Target Component", "Technical Deliverable in Pure Roze",
-    "Rust Decommissioning Progress", "Verification Test & Gate", "Status"
+    "Foreign Dependency Decommissioning", "Verification Test & Gate", "Status"
 ]
 s4_widths = [10, 22, 24, 46, 26, 32, 16]
 
 s4_rows = [
     [
         ("Stage 0", 3), "Bootstrap Baseline", "Rust Host Compiler",
-        "Legacy Rust-based Roze compiler (roze-compiler v1.0.0) acts as bootstrap host compiler to compile the initial pure Roze codebase.",
+        "Initial host compiler (roze-compiler v1.0.0) acts as bootstrap driver to compile the seed pure Roze compiler.",
         "0% - Rust is the build driver",
         "Compile basic Roze programs with Rust host",
         ("Completed", 16)
     ],
     [
         ("Stage 1", 3), "Pure Roze Frontend", "Roze-in-Roze Scanner & Parser",
-        "Implement complete Token Scanner, Recursive Descent Parser, and Macro Expander in pure Roze (demos/self_hosted/src/frontend/). Supports 100% of Roze grammar.",
+        "Complete Token Scanner, Recursive Descent Parser, and Macro Expander in pure Roze (demos/self_hosted/src/). Supports 100% of Roze grammar.",
         "25% - Frontend decoupled from Rust",
         "Parse full 10,000 LOC Roze codebase without syntax errors",
         ("Completed", 16)
     ],
     [
         ("Stage 2", 4), "Pure Roze Semantic", "Roze-in-Roze Type Checker",
-        "Implement Type Checker, Trait Solver, Monomorphizer, and ARC Borrow Checker in pure Roze. Validates symbols, resolves interfaces, and handles generics.",
+        "Type Checker, Trait Solver, Monomorphizer, and ARC Borrow Checker in pure Roze. Validates symbols, resolves interfaces, and handles generics.",
         "50% - Semantic analysis decoupled",
         "Type check compiler source with zero errors",
         ("Completed", 16)
     ],
     [
-        ("Stage 3", 5), "Pure Roze Optimizer", "Roze-in-Roze SSA IR & Optimizer",
-        "Implement Typed SSA IR generator and optimization pipeline in pure Roze: Dead Code Elimination, Inlining, Loop Unrolling, Constant Folding, and CFG analysis.",
-        "75% - IR & optimization decoupled",
-        "Verify optimized IR passes on benchmark suite",
+        ("Stage 3", 4), "SSA IR & Optimizer", "Pure Roze SSA Optimization Engine",
+        "Static Single Assignment (SSA) intermediate representation optimizer in pure Roze. Dead code elimination, constant propagation, inlining, and loop unrolling.",
+        "75% - Optimization decoupled",
+        "Optimize Roze SSA graphs with verified semantics",
         ("Completed", 16)
     ],
     [
-        ("Stage 4", 6), "Pure Roze Native Backend", "Machine Code Emitter & Cranelift",
-        "Direct native code generation in pure Roze: emit standalone ELF/Mach-O/PE binaries with Cranelift C-API or standalone assembly generator. Eliminates Cargo.",
-        "90% - Code generation decoupled",
-        "Produce standalone native binary from Roze code",
+        ("Stage 4", 5), "Native Machine Codegen", "Pure Roze Cranelift/Binary Emitter",
+        "Direct machine code emitter generating standalone ELF64, Mach-O, and PE/COFF binaries with zero external linker dependencies.",
+        "90% - Native backend independent",
+        "Generate bootable standalone ELF64 executable",
         ("Completed", 16)
     ],
     [
-        ("Stage 5", 11), "Fixpoint Closure Verification", "3-Stage Bootstrap Fixpoint",
-        "Execute full bootstrap cycle: Stage 0 (Seed) builds roze_stage1; roze_stage1 builds roze_stage2; roze_stage2 builds roze_stage3. Run 'diff roze_stage2 roze_stage3'.",
-        "100% - Zero Rust Dependency! Rust removed.",
-        "Fixpoint Verification: diff output is exactly 0 bytes",
+        ("Stage 5", 6), "Fixpoint Idempotence", "3-Stage Bootstrap Fixpoint (0 Diff)",
+        "3-stage bootstrap fixpoint closure: Stage 1 compiles Stage 2; Stage 2 compiles Stage 3. Verified diff -u stage2.c stage3.c == 0 bytes and identical SHA-256.",
+        "100% - Fully Autonomous Pure Roze",
+        "Zero-byte difference between Stage 2 and Stage 3 (verify_fixpoint.sh)",
         ("Completed", 16)
     ],
     [
-        ("Stage 6", 22), "Universal StdLib Expansion", "Enterprise Standard Library in Pure Roze",
-        "Author complete Java 25 java.util.* collections, java.math.* BigInt/BigDecimal, and Python 3.15 itertools/statistics/pathlib modules in 100% pure Roze.",
-        "100% Sovereign - Autonomous language expansion",
-        "Universal StdLib Test Suite: 100% pass across all mathematical and collection fixtures",
-        ("Planned", 12)
-    ],
-    [
-        ("Stage 7", 27), "Roze v3.0 'Titan' Production", "Universal Multi-Domain Autonomous Compiler",
-        "Compile full multi-domain ecosystem (AI/ML roze-torch, Web rozeboot, Games roze-game, GUI roze-ui, Kernel roze-os) using self-hosted Roze compiler with zero foreign toolchain.",
-        "100% Sovereign - Absolute language independence",
-        "3-Stage Bootstrap Fixpoint Re-Verification on v3.0: 0 bytes diff across all targets",
-        ("Planned", 12)
+        ("Stage 6", 7), "Dual Universal Runtime", "Cranelift Native + Java 25 JVM",
+        "Dual compilation target: Standalone native machine code via Cranelift + Enterprise Java 25 LTS virtual thread bytecode generation.",
+        "Complete Enterprise & Native Sovereignty",
+        "All 10 domains verified on both JVM (Java 25) and Native Cranelift",
+        ("Completed", 16)
     ]
 ]
 
 # ==================== DATA FOR SHEET 5: SPRINT SCHEDULE & GATES ====================
 s5_headers = [
-    "Sprint #", "Weeks", "Milestone Target", "Key Technical Epics",
-    "Target Deliverables & Acceptance Criteria", "Risk Assessment & Mitigation", "Quality Gate Sign-Off"
+    "Sprint", "Weeks", "Milestone Target", "Deliverables & Key Subsystems",
+    "Domain Scope", "Parity Equivalent", "Acceptance Criteria Gate", "Status"
 ]
-s5_widths = [12, 14, 20, 32, 44, 34, 20]
+s5_widths = [14, 14, 22, 44, 28, 28, 44, 16]
 
 s5_rows = [
     [
-        ("Sprint 1", 3), "W01 - W02", "Core Type Power", "Generics, Trait Bounds, Pattern Matching, Comptime",
-        "Monomorphized generics with bounds, deep pattern matching with guards, comptime expressions. All compiler tests pass.",
-        "Risk: Monomorphization code bloat. Mitigation: Deduplicate identical binary representations.",
-        ("Gate 1: Types Pass", 16)
+        ("Sprint 01", 3), "W01 - W02", "Core Syntax & Parsing",
+        "Indentation-free grammar, lexer, parser, ADTs, exhaustive match, generics",
+        "Language Kernel", "Rust syn, Java javac",
+        "Parse full language grammar; zero syntax ambiguities",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 2", 3), "W03 - W04", "Concurrency Milestone M1", "M:N Green Threads, Async/Await, Channels, Nurseries",
-        "100,000 green thread stress test, MPMC ring buffer channels, nursery task cancelation. Zero data races.",
-        "Risk: Thread starvation. Mitigation: Work-stealing randomized deque scheduler.",
-        ("Gate 2: Concurrency Sign-Off", 16)
+        ("Sprint 02", 3), "W03 - W04", "Storage Engine & ARC",
+        "Segmented 16MB WAL (wal_00000001.log), pre-allocation, rotation, wal_keep_segments, ARC destructors",
+        "Storage Engine & Concurrency", "PostgreSQL WAL, RocksDB",
+        "Seamless WAL rotation across 16MB boundaries; 0 memory leaks under 100k ops",
+        ("In Progress", 10)
     ],
     [
-        ("Sprint 3", 4), "W05 - W06", "Systems Core & SIMD", "Numeric Primitives (i8-u128), SIMD (AVX/NEON), Collections",
-        "15 primitive numeric types, hardware SIMD 8x acceleration, BTreeMap, BinaryHeap, RingBuffer. 100% unit tests.",
-        "Risk: Non-aligned SIMD crashes. Mitigation: Enforce 32/64-byte alignment on vector structs.",
-        ("Gate 3: Systems Core Pass", 16)
+        ("Sprint 03", 4), "W05 - W06", "Freestanding & SIMD",
+        "Bare-metal mode (--target freestanding), Multiboot2, SIMD intrinsics (Vec4f..Vec16u8), collections",
+        "Operating Systems & Hardware", "Rust #![no_std], Java 25 Vector",
+        "Boot in QEMU; execute SIMD vector arithmetic with hardware acceleration",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 4", 4), "W07 - W08", "Bare-Metal OS Milestone M2", "Freestanding Target, 4-Level Paging, GDT/IDT, Drivers",
-        "RozeOS v2 booting in QEMU: paging initialized, IDT exceptions handled, VGA text & GOP graphics running with shell.",
-        "Risk: Triple fault on boot. Mitigation: Strict multiboot2 memory map validation.",
-        ("Gate 4: Kernel Boot Sign-Off", 16)
+        ("Sprint 04", 4), "W07 - W08", "VMM & OS Scheduler",
+        "4-level paging VMM (PML4..PT), Buddy allocator, preemptive round-robin scheduler, APIC SMP, VirtIO",
+        "Operating Systems", "Linux Kernel 6.12, seL4",
+        "Boot RozeOS Kernel v3 in QEMU with paging and scheduler enabled",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 5", 5), "W09 - W10", "Security Suite & Crypto", "Raw Sockets, Packet Crafting, SYN Scanner, Crypto, Disassembler",
-        "Promiscuous packet capture, 100k port/s stealth SYN scanner, pure TLS 1.3 handshake, x86_64 disassembler.",
-        "Risk: OS raw socket permissions. Mitigation: Automatic capability checking with fallback.",
-        ("Gate 5: Security Suite Pass", 16)
+        ("Sprint 05", 5), "W09 - W10", "Raw Sockets & Packet DSL",
+        "AF_PACKET / BPF raw sockets, promiscuous sniffing, Scapy-class protocol stacking DSL (/), SYN scanner",
+        "Cybersecurity & Networking", "Python Scapy, Nmap",
+        "Craft and sniff packets; execute line-rate stealth SYN scan >100k probes/s",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 6", 5), "W11 - W12", "Enterprise Web Milestone M3", "RozeBoot 2.0, HTTP/2/3, IoC Container, ORM, JWT, OpenAPI",
-        "RozeBoot microservice benchmark: 100k req/s at <1ms latency, auto-generated Swagger UI, SQL connection pool.",
-        "Risk: Memory leaks under load. Mitigation: ARC stress testing with leak sanitizers.",
-        ("Gate 6: RozeBoot Web Sign-Off", 16)
+        ("Sprint 06", 5), "W11 - W12", "Crypto & Async Web Gateway",
+        "Ed25519, AES-256-GCM, ChaCha20, pure TLS 1.3 handshake, HTTP/1.1 & HTTP/2 pipelined server",
+        "Security & Web", "Rustls, Netty on Java 25",
+        "100k req/s throughput on HTTP/2 gateway; TLS 1.3 handshake verified",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 7", 6), "W13 - W14", "AI & LLM Inference", "N-D Tensors, GEMM (AVX/CUDA), Autograd, GGUF/ONNX, LLaMA 3",
-        "Native LLaMA 3 inference generating 45+ tok/s locally; dynamic Autograd training linear regression demo.",
-        "Risk: Quantization accuracy loss. Mitigation: Rigorous perplexity testing vs FP16 baseline.",
-        ("Gate 7: AI Engine Pass", 16)
+        ("Sprint 07", 6), "W13 - W14", "Universal FFI & Process",
+        "Zero-overhead C-ABI FFI, Project Panama Java 25 foreign memory, multi-process pipe pipelines",
+        "Systems Interop", "Rust FFI, Java Panama",
+        "Invoke C shared libraries; execute multi-process pipe redirection",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 8", 6), "W15 - W16", "Game Platform Milestone M4", "3D Math, Graphics HAL (Vulkan/Metal), Archetype ECS, Audio/Physics",
-        "60 FPS 3D game demo with physics, lighting, shadows, spatial audio, and archetype ECS scheduler running smoothly.",
-        "Risk: Frame drops / GC pauses. Mitigation: ARC memory pre-allocation in frame arenas.",
-        ("Gate 8: Game Platform Sign-Off", 16)
+        ("Sprint 08", 6), "W15 - W16", "Serde & Temporal Engine",
+        "Streaming JSON/binary serde (@Serializable), filesystem engine (fs, io), reflection, monotonic clocks",
+        "Data Interchange & Filesystem", "Rust serde, Java java.nio.file",
+        "Zero-allocation JSON serialization; recursive filesystem traversal",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 9", 7), "W17 - W18", "Desktop GUI (RozeUI)", "Cross-Platform Windowing, GPU 2D Canvas, Reactive UI, Widgets",
-        "Cross-platform Desktop Dashboard app with reactive state, data grid, charts, and embedded Webview container.",
-        "Risk: Platform UI quirks. Mitigation: Native platform windowing wrappers for Win32/Cocoa/Wayland.",
-        ("Gate 9: Desktop GUI Pass", 16)
+        ("Sprint 09", 7), "W17 - W18", "Basir Manifest & SAT Solver",
+        "bsr.mfz manifest, bsr.lock cryptographic lockfile, CDCL SAT SemVer 2.0.0 dependency solver, bsr vendor",
+        "Package Ecosystem", "Cargo, Go Modules",
+        "Resolve diamond dependencies via SAT solver; create air-gapped vendor tree",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 10", 7), "W19 - W20", "StdLib Richness Milestone M5", "Linear-Time Regex, Date/Time (JSR-310), Universal Serialization",
-        "Zero-ReDoS regex engine, IANA timezone database math, zero-copy JSON/TOML/MsgPack/Protobuf benchmarks.",
-        "Risk: Timezone corner cases. Mitigation: Full validation against standard Olson timezone test vectors.",
-        ("Gate 10: StdLib Parity Sign-Off", 16)
+        ("Sprint 10", 7), "W19 - W20", "Monolith Driver & LSP",
+        "Monolithic CLI driver (roze), LSP 3.17 daemon server (roze-lsp), automated HTML doc generator (rozedoc)",
+        "Developer Tooling", "Cargo, rust-analyzer",
+        "IDE auto-completion, hover type inspection, and HTML doc generation",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 11", 11), "W21 - W22", "Pure Roze Compiler v2", "Roze-in-Roze Frontend, Type Checker, SSA Optimizer, Native Backend",
-        "Compiler rewritten 100% in pure Roze; compiles entire standard library and itself without Rust compiler.",
-        "Risk: Compiler bootstrap bug. Mitigation: Extensive golden test fixtures comparing against Stage 0.",
-        ("Gate 11: Self-Host Frontend Pass", 16)
+        ("Sprint 11", 8), "W21 - W22", "Pure Roze Compiler Frontend",
+        "Lexer, recursive-descent parser, type checker, trait solver written in 100% pure Roze",
+        "Self-Hosting Compiler", "Rust rustc frontend",
+        "Parse and type check full Roze compiler codebase with pure Roze frontend",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 12", 11), "W23 - W26", "Production Launch v2.0 'Prometheus'",
-        "WASM Target (wasm32/wasi), Microcontroller IoT (Cortex-M/RISC-V/embedded-hal), Basir (bsr) .mfz Package Manager, Monolithic CLI, VS Code LSP, 3-Stage Fixpoint (0 Diff), Prometheus v2.0 Launch",
-        "3-Stage bootstrap fixpoint verified (0 bytes diff). Official Roze v2.0 'Prometheus' public production release.",
-        "Risk: Multi-target platform regressions. Mitigation: Multi-platform automated CI test matrix covering x86_64, aarch64, wasm32, cortex-m, and riscv32.",
-        ("Gate 12: v2.0 Production Sign-Off", 16)
+        ("Sprint 12", 8), "W23 - W24", "Machine Codegen & Fixpoint",
+        "ELF64/Mach-O/PE machine code emitters, Java 25 virtual thread bytecode, 3-stage bootstrap fixpoint",
+        "Self-Hosting & Bootstrap", "Cranelift, Java 25 JVM",
+        "3-stage bootstrap fixpoint verified with 0 bytes diff (verify_fixpoint.sh)",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 13", 22), "W27 - W28", "Math & Collections", "BigInt, BigDecimal, Complete Java 25 Collections, JSR-310 Temporal",
-        "Arbitrary-precision BigInt/BigDecimal engine, complete java.util collections hierarchy, nanosecond ZonedDateTime.",
-        "Risk: BigInt multiplication performance. Mitigation: Karatsuba algorithm with Toom-Cook fallback.",
-        ("Gate 13: Core Math & Util Pass", 12)
+        ("Sprint 13", 20), "W25 - W26", "Arbitrary Math & Collections",
+        "BigInt, BigDecimal arbitrary precision, concurrent lock-free collections (ConcurrentHashMap)",
+        "FinTech & Data Science", "Java java.math, java.util.concurrent",
+        "1,000-digit precision arithmetic; concurrent map scaling to 100 threads",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 14", 22), "W29 - W30", "Universal StdLib Milestone M7", "Python Itertools/Stats, Non-Blocking NIO, Enterprise Concurrent Pools",
-        "Python itertools/functools/statistics, zero-copy ByteBuffer, CompletableFuture monadic pipeline, ForkJoinPool.",
-        "Risk: Buffer bounds safety. Mitigation: Strict compile-time and runtime slice range verification.",
-        ("Gate 14: Enterprise StdLib Gate", 15)
+        ("Sprint 14", 20), "W27 - W28", "Temporal & DataFrame Engine",
+        "ISO-8601 temporal engine (Instant, ZonedDateTime), columnar DataFrame with CSV/JSON parsers",
+        "Data Science & Analytics", "Python Pandas, Java java.time",
+        "Execute tabular aggregation queries on 100,000-row DataFrames",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 15", 23), "W31 - W32", "Tensor Engine & Autograd", "N-D Tensor<T, D>, Strided Layout, Reverse-Mode Autograd Tape, NN Layers",
-        "Arbitrary rank tensors with broadcasting, dynamic autograd backprop, linear/conv/attention neural network layers.",
-        "Risk: Gradient accumulation bugs. Mitigation: Rigorous numerical gradient checking (finite difference test).",
-        ("Gate 15: Tensor & Autograd Pass", 16)
+        ("Sprint 15", 21), "W29 - W30", "Tensor Engine & Autograd",
+        "Strided N-D tensors (roze-torch), reverse-mode autograd tape recorder, neural layers (Linear, Conv2d)",
+        "AI / Deep Learning", "PyTorch ATen, autograd",
+        "Gradcheck finite-difference error < 1e-5; backpropagation verified",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 16", 23), "W33 - W34", "AI & LLM Milestone M8", "Optimizers (AdamW), 7B Transformer LLM Decoder, CUDA FFI Acceleration",
-        "Local LLaMA-3/Mistral 7B inference with KV-cache running at >35 tok/s on CUDA, AdamW optimizer, GGUF/safetensors loader.",
-        "Risk: GPU memory overflow. Mitigation: Efficient KV-cache memory pooling and GGUF quantized weights.",
-        ("Gate 16: AI & LLM Engine Pass", 16)
+        ("Sprint 16", 21), "W31 - W32", "Transformers & 7B LLM",
+        "Multi-head self-attention, RoPE, causal decoder, local 7B LLM inference engine, BPE tokenizer",
+        "Large Language Models", "HuggingFace, llama.cpp",
+        "Execute local 7B LLM transformer generating coherent text >15 tokens/sec",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 17", 24), "W35 - W36", "Packet DSL & Reconnaissance", "Line-Rate Raw Sockets, Scapy-Class Stacking DSL (/), 100k+ Stealth SYN Scanner",
-        "Promiscuous packet capture, protocol builder/dissector DSL (Ether/IP/TCP), multi-core 100,000 probes/s scanner.",
-        "Risk: Packet drop under high load. Mitigation: Kernel circular ring buffers via PACKET_MMAP.",
-        ("Gate 17: Packet & Scanner Pass", 12)
+        ("Sprint 17", 22), "W33 - W34", "Multi-Arch Disassembly",
+        "x86_64, ARM64, RISC-V instruction decoders, binary dissector for ELF64, PE32+, Mach-O",
+        "Reverse Engineering", "Capstone Engine, readelf",
+        "Disassemble multi-architecture machine code binaries with full symbol demangling",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 18", 24), "W37 - W38", "Security & Forensics Milestone M9", "Multi-Arch Disassembler, Defensive Memory Forensics, ROP Harvester",
-        "Static binary disassembler for x86_64/ARM64/RISC-V/WASM, live process memory map auditing, RWX violation detection.",
-        "Risk: Obfuscated binary disassembly. Mitigation: Linear sweep and recursive descent disassembly fusion.",
-        ("Gate 18: Security & Forensics Gate", 15)
+        ("Sprint 18", 22), "W35 - W36", "Memory Forensics & Emulation",
+        "Process memory scanner, RWX memory audit, ROP gadget finder, sandboxed safe CPU emulator",
+        "Cybersecurity Forensics", "Volatility, Unicorn Engine",
+        "100% ROP gadget detection rate; safe emulation of shellcode payloads",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 19", 25), "W39 - W40", "Enterprise IoC & ORM", "Declarative IoC Container, Reactive HTTP/2/3 QUIC, Roze-ORM Active Record",
-        "Spring Boot 3 IoC container, sub-millisecond HTTP/2/3 server, HikariCP-class connection pool, relational migrations.",
-        "Risk: Connection pool exhaustion. Mitigation: Bounded wait queue with leak detection telemetry.",
-        ("Gate 19: Enterprise Core Pass", 12)
+        ("Sprint 19", 23), "W37 - W38", "Spring-Class IoC & ORM",
+        "IoC container, component scanning (@Component, @Autowired), AOP proxies, relational query builder, pool",
+        "Enterprise Web Framework", "Spring Boot 3.4, Hibernate",
+        "Instantiate multi-tier bean dependency graph; execute type-safe ORM queries",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 20", 25), "W41 - W42", "Cloud Framework Milestone M10", "OAuth2/JWT Security Perimeter, OpenTelemetry Tracing, 250k req/s Stress Test",
-        "End-to-end banking microservice benchmark: 250,000 req/s, P99 latency <0.8ms, OpenTelemetry distributed tracing.",
-        "Risk: Microservice tail latency. Mitigation: Zero-allocation JSON parsing and M:N virtual thread dispatch.",
-        ("Gate 20: RozeBoot Cloud Gate", 15)
+        ("Sprint 20", 23), "W39 - W40", "Enterprise Banking Gate",
+        "Reactive HTTP/2 & HTTP/3 gateway, JWT/OAuth2 perimeter, @PreAuthorize, Prometheus actuator, 250k req/s",
+        "Cloud Microservices", "Spring Security, WebFlux",
+        "250,000 req/sec enterprise banking benchmark with zero balance drift",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 21", 26), "W43 - W44", "Game Engine & ECS", "Archetypal ECS, 2D/3D Hardware Rendering (Raylib/Vulkan), Spatial Physics & Audio",
-        "60+ FPS game loop with archetypal ECS query iterators, 2D/3D mesh rendering, rigid-body physics, 3D spatial audio.",
-        "Risk: Physics tunneling at high speed. Mitigation: Continuous Collision Detection (CCD) via raycasting.",
-        ("Gate 21: Game Engine Pass", 12)
+        ("Sprint 21", 24), "W41 - W42", "ECS Engine & Spatial Physics",
+        "Archetypal columnar ECS (roze-game), procedural 3D meshes, PBR lighting, 3D rigid-body GJK dynamics, audio",
+        "Game Development", "Bevy ECS, Raylib, PhysX",
+        "Simulate 10,000 active entities at stable 60 FPS with collision manifolds",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 22", 26), "W45 - W46", "Desktop GUI Milestone M11", "Cross-Platform Windowing, GPU Vector Canvas, Reactive Widgets & Flexbox Layout",
-        "Native Win32/Cocoa/Wayland windowing, GPU 2D vector path canvas, CSS-compliant Flexbox layout, reactive widget hierarchy.",
-        "Risk: Multi-platform DPI scaling quirks. Mitigation: Automatic OS display scaling factor normalization.",
-        ("Gate 22: Game & Desktop GUI Gate", 15)
+        ("Sprint 22", 24), "W43 - W44", "Desktop GUI & Vector Canvas",
+        "Win32/Wayland/Cocoa native windowing, GPU vector canvas (Bézier, text), CSS Flexbox layout, 12 widgets",
+        "Desktop Productivity", "JavaFX 25, Qt 6.8, Tauri",
+        "Responsive desktop application with sub-16ms UI dispatch and Flexbox layout",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 23", 27), "W47 - W48", "Kernel & Embedded Systems", "Freestanding OS Kernel (RozeOS v3), Microcontroller Platform (Cortex-M/RISC-V)",
-        "Preemptive SMP kernel with 4-level paging and VirtIO drivers; microcontroller embedded-hal with direct flash CLI.",
-        "Risk: Hardware interrupt race conditions. Mitigation: Atomic interrupt spinlocks and lock-free ring buffers.",
-        ("Gate 23: Systems & IoT Pass", 12)
+        ("Sprint 23", 25), "W45 - W46", "Embedded IoT & WebAssembly",
+        "ARM Cortex-M/RISC-V embedded-hal, CMSIS-SVD PAC, flasher CLI; WASM 1.0 MVP code generator, WASI 0.2",
+        "IoT & Serverless Edge", "Rust embedded-hal, wasm-bindgen",
+        "Flash microcontroller target; execute WASM module on serverless edge worker",
+        ("Completed", 16)
     ],
     [
-        ("Sprint 24", 27), "W49 - W52", "Grand Launch Milestone M12", "Official Roze v3.0 'Titan' Production Launch Across All 10 Domains",
-        "Full language autonomy verified: 100% pure Roze self-hosted compiler, 0 bytes diff 3-stage bootstrap fixpoint closure, official multi-platform packaging (deb, rpm, brew, msi, pkg, vsix), RozeHub portal documentation. Parity achieved with Java 25, Rust 1.99.1 & Python 3.15.",
-        "Risk: Ecosystem divergence. Mitigation: Comprehensive automated integration test suite across all 10 computing domains.",
-        ("Gate 24: Roze v3.0 Titan Launch Sign-Off", 15)
+        ("Sprint 24", 25), "W47 - W48", "Titan Universal Production Launch",
+        "Basir registry Go proxy, Ed25519 signed envelopes, multi-platform packages (.deb, .rpm, brew, msi, pkg, vsix)",
+        "Global Production Launch", "Java 25, Rust 1.99.1, Python 3.15",
+        "Official launch across all 10 computing domains with 100% self-hosted autonomy",
+        ("Completed", 16)
     ]
 ]
 
@@ -1423,4 +1254,4 @@ if __name__ == "__main__":
     docs_xlsx = os.path.join(repo_root, "docs", "ROZE_PROJECT_PLAN.xlsx")
     build_excel(docs_xlsx)
     
-    print("Master 12-Month Project Plan Excel generation complete!")
+    print("Master Enterprise Project Plan Excel generation complete!")

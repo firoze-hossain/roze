@@ -5495,6 +5495,24 @@ fn native_milestone_gate_m12_titan_release_suite() {
     assert!(stdout.contains("MILESTONE GATE M12 VERIFICATION COMPLETE: ROZE v3.0 'TITAN' PRODUCTION READY!"));
 }
 
+#[test]
+fn native_standard_storage_wal_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("std_storage_wal.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read std_storage_wal.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("std_storage_wal_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Segment Naming Convention (wal_00000001.log): ✅ PASSED"));
+    assert!(stdout.contains("Background Segment Pre-Allocation:            ✅ PASSED"));
+    assert!(stdout.contains("Continuous WAL Segment Rotation:              ✅ PASSED"));
+    assert!(stdout.contains("wal_keep_segments Retention & Archiving:      ✅ PASSED"));
+    assert!(stdout.contains("Crash Recovery & Transaction Replay:          ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                             ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("STORAGE ENGINE SEGMENTED WAL VERIFICATION COMPLETE!"));
+}
+
 
 
 

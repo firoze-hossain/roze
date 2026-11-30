@@ -1,0 +1,17 @@
+# bsr.mfz - Basir Project Manifest (Mohammad Firoze)
+
+[package]
+name = "roze-storage"
+version = "3.0.0"
+description = "High-Performance Storage Engine with Segmented 16MB WAL Files, Pre-Allocation & Retention"
+authors = ["Mohammad Firoze <firoze@roze.dev>"]
+license = "MIT OR Apache-2.0"
+edition = "2026"
+main = "src/lib.roze"
+
+[features]
+default = ["wal", "recovery", "retention"]
+wal = []
+recovery = []
+retention = []
+preallocation = []

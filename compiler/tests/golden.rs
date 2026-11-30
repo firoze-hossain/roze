@@ -2650,6 +2650,19 @@ fn milestone_gate_m12_titan_release_suite() {
     assert!(stdout.contains("MILESTONE GATE M12 VERIFICATION COMPLETE: ROZE v3.0 'TITAN' PRODUCTION READY!"));
 }
 
+#[test]
+fn standard_storage_wal_suite() {
+    let (stdout, stderr, ok) = run_fixture("std_storage_wal.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Segment Naming Convention (wal_00000001.log): ✅ PASSED"));
+    assert!(stdout.contains("Background Segment Pre-Allocation:            ✅ PASSED"));
+    assert!(stdout.contains("Continuous WAL Segment Rotation:              ✅ PASSED"));
+    assert!(stdout.contains("wal_keep_segments Retention & Archiving:      ✅ PASSED"));
+    assert!(stdout.contains("Crash Recovery & Transaction Replay:          ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                             ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("STORAGE ENGINE SEGMENTED WAL VERIFICATION COMPLETE!"));
+}
+
 
 
 

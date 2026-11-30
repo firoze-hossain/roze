@@ -28,7 +28,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Install valgrind (for the native backend's ARC leak-detection test)
         run: sudo apt-get update && sudo apt-get install -y valgrind

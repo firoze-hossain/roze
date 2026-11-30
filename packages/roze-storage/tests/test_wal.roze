@@ -1,0 +1,46 @@
+// packages/roze-storage/tests/test_wal.roze
+// ==============================================================================
+// 🌹 ROZE STORAGE ENGINE — SEGMENTED 16MB WAL SUITE (Sprint 02 Week 03)
+// ==============================================================================
+
+import "roze-storage.wal";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func assert_eq_int(actual: int, expected: int, msg: string) {
+    if actual != expected {
+        println("❌ ASSERTION FAILED: " + msg);
+        println("   Expected: " + to_string(expected));
+        println("   Actual:   " + to_string(actual));
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING STORAGE ENGINE: SEGMENTED 16MB WAL & RETENTION SUITE");
+    println("================================================================================");
+
+    let diag = wal_run_full_diagnostics();
+    wal_print_report(diag);
+
+    assert_true(diag.naming_convention_verified, "wal_00000001.log Naming Convention Verified");
+    assert_true(diag.preallocation_verified, "Background Segment Pre-Allocation Verified");
+    assert_true(diag.rotation_verified, "Continuous WAL Segment Rotation Seamless");
+    assert_true(diag.retention_verified, "wal_keep_segments Retention and Archival Strict");
+    assert_true(diag.recovery_verified, "Crash Recovery & Sequential Replay 100% Intact");
+    assert_true(diag.total_rotations >= 4, "Sufficient Segment Rotations Completed (>= 4)");
+    assert_true(diag.total_records >= 75, "All WAL Records Written and Accounted (>= 75)");
+    assert_true(diag.all_passed, "Storage Engine WAL Subsystem 100% OPERATIONAL");
+
+    println("\n🎉 STORAGE ENGINE SEGMENTED WAL VERIFICATION COMPLETE!");
+}

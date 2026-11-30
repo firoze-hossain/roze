@@ -361,7 +361,7 @@ const HTTP_SERVER_HELPER_METHODS: &str = r#"
             this.serverSocket = new java.net.ServerSocket(port);
             java.util.concurrent.ExecutorService exec = null;
             try {
-                // Java 21+ virtual thread per task executor via reflection
+                // Java 25+ virtual thread per task executor via reflection
                 exec = (java.util.concurrent.ExecutorService) java.util.concurrent.Executors.class
                     .getMethod("newVirtualThreadPerTaskExecutor").invoke(null);
             } catch (Throwable t) {
@@ -4995,7 +4995,7 @@ const RAW_NET_HELPER_METHODS: &str = r#"
 const FFI_HELPER_METHODS: &str = r#"
     // =============================================================
     // Universal C FFI & Project Panama FFM Polyglot Runtime (M4-T01)
-    // Dynamic reflection implementation compatible with Java 21 LTS
+    // Dynamic reflection implementation compatible with Java 25 LTS
     // through Java 25+ without compile-time preview API restrictions.
     // =============================================================
     private static final Class<?> __LINKER_CLS;

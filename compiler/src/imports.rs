@@ -180,6 +180,9 @@ const TITAN_RELEASE_DISPLAY_NAME: &str = "titan_release (built-in)";
 const ORM_SOURCE: &str = include_str!("../../stdlib/src/orm.roze");
 const ORM_DISPLAY_NAME: &str = "orm (built-in)";
 
+const STORAGE_WAL_SOURCE: &str = include_str!("../../stdlib/src/storage_wal.roze");
+const STORAGE_WAL_DISPLAY_NAME: &str = "storage_wal (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -378,6 +381,12 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         "roze-release" | "roze-release::lib" | "roze::release" | "roze.release" | "roze_release" | "titan" | "roze-titan" | "roze::titan" | "release" => {
             Some("roze-release/src/lib.roze".to_string())
         }
+        "roze-storage.wal" | "roze-storage::wal" | "roze::storage::wal" | "roze.storage.wal" | "storage.wal" | "storage::wal" | "roze_storage_wal" | "storage_wal" | "wal" => {
+            Some("roze-storage/src/wal.roze".to_string())
+        }
+        "roze-storage" | "roze-storage::lib" | "roze::storage" | "roze.storage" | "roze_storage" | "storage" => {
+            Some("roze-storage/src/lib.roze".to_string())
+        }
         _ => None,
     };
 
@@ -467,6 +476,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "orm" => Some("orm.roze"),
                 "raw_net" => Some("raw_net.roze"),
                 "crypto" => Some("crypto.roze"),
+                "storage_wal" | "wal" | "storage" => Some("storage_wal.roze"),
                 _ => None,
             };
             if let Some(sf) = stdlib_file {
@@ -674,6 +684,11 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
     if path == "orm" || path == "roze::orm" || path == "roze.orm" || path == "roze-orm" || path == "roze_orm"
         || path == "sql_orm" || path == "jpa" || path == "diesel" || path == "seaorm" {
         return Ok((ORM_SOURCE.to_string(), ORM_DISPLAY_NAME.to_string()));
+    }
+    if path == "roze-storage.wal" || path == "roze-storage::wal" || path == "roze::storage::wal" || path == "roze.storage.wal"
+        || path == "storage.wal" || path == "storage::wal" || path == "roze_storage_wal" || path == "storage_wal"
+        || path == "wal" || path == "roze-storage" || path == "roze-storage::lib" || path == "roze::storage" || path == "roze.storage" || path == "roze_storage" || path == "storage" {
+        return Ok((STORAGE_WAL_SOURCE.to_string(), STORAGE_WAL_DISPLAY_NAME.to_string()));
     }
 
     let primary_path: PathBuf = if path.ends_with(".roze") {

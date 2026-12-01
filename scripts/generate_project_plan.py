@@ -354,7 +354,7 @@ s1_rows = [
     [
         ("SPR-09-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 09 (W17-W18)", 5), "Tensor Math", "N-Dimensional Dynamic Tensor Core & SIMD Engine",
         "Arbitrary-rank tensors (1D..5D), contiguous/strided memory buffers, broadcasting arithmetic, and SIMD hardware acceleration via Java 25 Vector API & AVX-512/Neon intrinsics.",
-        "PyTorch 2.6 Tensor Core & NumPy ndarray", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "PyTorch 2.6 Tensor Core & NumPy ndarray", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-09-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 09 (W17-W18)", 5), "Autograd", "Dynamic Computational Graph & Reverse-Mode Autograd",

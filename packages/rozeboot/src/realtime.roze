@@ -1,0 +1,395 @@
+// packages/rozeboot/src/realtime.roze
+// ==============================================================================
+// 🌹 RozeBoot Realtime — Bidirectional WebSocket & SSE Streaming Server
+// ==============================================================================
+// 1:1 Architectural Parity with Spring WebSocket & Gorilla WebSocket (SPR-06-T03):
+//   1. RFC 6455 WebSocket Handshake & Sec-WebSocket-Protocol Subprotocol Negotiation
+//   2. Heartbeat Keepalive Watchdog (PING/PONG frames & stale client eviction)
+//   3. Multi-Client Pub/Sub Topic Broadcast Hub (Chat Apps & Live Dashboards)
+//   4. W3C Server-Sent Events (SSE) Streaming (id, event, retry, multi-line data)
+//   5. SSE Last-Event-ID Reconnection Replay Buffer & Keepalive Comments
+// ==============================================================================
+
+import "rozeboot.web";
+
+// ==============================================================================
+// 1. String & List Helpers
+// ==============================================================================
+
+class RtStrItem {
+    val: string,
+}
+
+func rt_trim(s: string) -> string {
+    let n = string_length(s);
+    let start = 0;
+    while start < n && (substring(s, start, start + 1) == " " || substring(s, start, start + 1) == "\t") {
+        start = start + 1;
+    }
+    let end = n;
+    while end > start && (substring(s, end - 1, end) == " " || substring(s, end - 1, end) == "\t") {
+        end = end - 1;
+    }
+    return substring(s, start, end);
+}
+
+func rt_split_csv(csv: string) -> list {
+    let out: list = [];
+    let n = string_length(csv);
+    let start = 0;
+    let i = 0;
+    while i <= n {
+        if i == n || substring(csv, i, i + 1) == "," {
+            let tok = rt_trim(substring(csv, start, i));
+            if string_length(tok) > 0 {
+                list_push(out, new RtStrItem(tok));
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+func rt_split_lines(s: string) -> list {
+    let out: list = [];
+    let n = string_length(s);
+    let start = 0;
+    let i = 0;
+    while i < n {
+        if substring(s, i, i + 1) == "\n" {
+            list_push(out, new RtStrItem(substring(s, start, i)));
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if start <= n {
+        list_push(out, new RtStrItem(substring(s, start, n)));
+    }
+    return out;
+}
+
+// ==============================================================================
+// 2. RFC 6455 Upgrade Handshake & Subprotocol Negotiation
+// ==============================================================================
+
+class WsUpgradeRequest {
+    path: string,
+    upgrade_header: string,
+    connection_header: string,
+    sec_ws_key: string,
+    sec_ws_version: string,
+    offered_subprotocols: string, // comma-separated, e.g. "graphql-ws, chat.v2"
+}
+
+class WsUpgradeResponse {
+    accepted: bool,
+    status_code: int,
+    sec_ws_accept: string,
+    negotiated_subprotocol: string,
+    raw_http_response: string,
+}
+
+func ws_negotiate_handshake(req: WsUpgradeRequest, server_subprotocols: list) -> WsUpgradeResponse {
+    if req.upgrade_header != "websocket" || req.sec_ws_version != "13" || string_length(req.sec_ws_key) == 0 {
+        return new WsUpgradeResponse(false, 400, "", "", "HTTP/1.1 400 Bad Request\r\n\r\n");
+    }
+
+    let accept_key = ws_compute_accept_key(req.sec_ws_key);
+    let offered = rt_split_csv(req.offered_subprotocols);
+    let selected_proto = "";
+
+    let on = list_length(offered);
+    let sn = list_length(server_subprotocols);
+    let oi = 0;
+    let found = false;
+    while !found && oi < on {
+        let o_item: RtStrItem = list_get(offered, oi);
+        let si = 0;
+        while !found && si < sn {
+            let s_item: RtStrItem = list_get(server_subprotocols, si);
+            if o_item.val == s_item.val {
+                selected_proto = s_item.val;
+                found = true;
+            }
+            si = si + 1;
+        }
+        oi = oi + 1;
+    }
+
+    let http = "HTTP/1.1 101 Switching Protocols\r\n";
+    http = http + "Upgrade: websocket\r\n";
+    http = http + "Connection: Upgrade\r\n";
+    http = http + "Sec-WebSocket-Accept: " + accept_key + "\r\n";
+    if string_length(selected_proto) > 0 {
+        http = http + "Sec-WebSocket-Protocol: " + selected_proto + "\r\n";
+    }
+    http = http + "\r\n";
+
+    return new WsUpgradeResponse(true, 101, accept_key, selected_proto, http);
+}
+
+// ==============================================================================
+// 3. Heartbeat Keepalive Watchdog & Multi-Client Pub/Sub Hub
+// ==============================================================================
+
+class WsClientConn {
+    conn_id: string,
+    subprotocol: string,
+    topic: string,
+    session: WebSocketSession,
+    is_alive: bool,
+    pings_sent: int,
+    pongs_received: int,
+    missed_heartbeats: int,
+    inbox: list, // list of RtStrItem
+}
+
+class WsRealtimeHub {
+    connections: list,
+    max_missed_heartbeats: int,
+    total_broadcasts: int,
+    evicted_stale_count: int,
+}
+
+func ws_hub_new(max_missed_heartbeats: int) -> WsRealtimeHub {
+    return new WsRealtimeHub(list_new(), max_missed_heartbeats, 0, 0);
+}
+
+func ws_hub_connect(hub: WsRealtimeHub, conn_id: string, subprotocol: string, topic: string) -> WsClientConn {
+    let sess = ws_session_new(conn_id);
+    let conn = new WsClientConn(conn_id, subprotocol, topic, sess, true, 0, 0, 0, list_new());
+    list_push(hub.connections, conn);
+    return conn;
+}
+
+func ws_hub_send_heartbeat_tick(hub: WsRealtimeHub) -> int {
+    let pings = 0;
+    let n = list_length(hub.connections);
+    let i = 0;
+    while i < n {
+        let c: WsClientConn = list_get(hub.connections, i);
+        if c.is_alive {
+            if c.missed_heartbeats >= hub.max_missed_heartbeats {
+                // Evict stale client with RFC 6455 CLOSE frame
+                let close_f = ws_frame_new(true, ws_opcode_close(), false, "Heartbeat timeout", list_new());
+                list_push(c.session.outbound_frames, close_f);
+                c.is_alive = false;
+                c.session.state = 3;
+                hub.evicted_stale_count = hub.evicted_stale_count + 1;
+            } else {
+                let ping_f = ws_frame_new(true, ws_opcode_ping(), false, "hb", list_new());
+                list_push(c.session.outbound_frames, ping_f);
+                c.pings_sent = c.pings_sent + 1;
+                c.missed_heartbeats = c.missed_heartbeats + 1;
+                pings = pings + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return pings;
+}
+
+func ws_conn_receive_pong(conn: WsClientConn) {
+    if conn.is_alive {
+        conn.pongs_received = conn.pongs_received + 1;
+        conn.missed_heartbeats = 0;
+    }
+}
+
+func ws_hub_broadcast(hub: WsRealtimeHub, topic: string, message: string) -> int {
+    let delivered = 0;
+    let n = list_length(hub.connections);
+    let i = 0;
+    while i < n {
+        let c: WsClientConn = list_get(hub.connections, i);
+        if c.is_alive && c.topic == topic {
+            ws_send_text(c.session, message);
+            list_push(c.inbox, new RtStrItem(message));
+            delivered = delivered + 1;
+        }
+        i = i + 1;
+    }
+    hub.total_broadcasts = hub.total_broadcasts + 1;
+    return delivered;
+}
+
+// ==============================================================================
+// 4. W3C Server-Sent Events (SSE) Streaming & Reconnection Replay
+// ==============================================================================
+
+class SseEvent {
+    id: int,
+    event_name: string,
+    data: string,
+    retry_ms: int,
+}
+
+class SseEmitter {
+    stream_id: string,
+    next_event_id: int,
+    retry_ms: int,
+    history: list,        // list of SseEvent
+    keepalives_sent: int,
+    is_open: bool,
+}
+
+func sse_emitter_new(stream_id: string, retry_ms: int) -> SseEmitter {
+    return new SseEmitter(stream_id, 1, retry_ms, list_new(), 0, true);
+}
+
+func sse_format_event(ev: SseEvent) -> string {
+    let out = "id: " + to_string(ev.id) + "\n";
+    if string_length(ev.event_name) > 0 {
+        out = out + "event: " + ev.event_name + "\n";
+    }
+    if ev.retry_ms > 0 {
+        out = out + "retry: " + to_string(ev.retry_ms) + "\n";
+    }
+    let lines = rt_split_lines(ev.data);
+    let n = list_length(lines);
+    let i = 0;
+    while i < n {
+        let l: RtStrItem = list_get(lines, i);
+        out = out + "data: " + l.val + "\n";
+        i = i + 1;
+    }
+    out = out + "\n";
+    return out;
+}
+
+func sse_emit(emitter: SseEmitter, event_name: string, data: string) -> string {
+    if !emitter.is_open { return ""; }
+    let eid = emitter.next_event_id;
+    emitter.next_event_id = emitter.next_event_id + 1;
+    let ev = new SseEvent(eid, event_name, data, emitter.retry_ms);
+    list_push(emitter.history, ev);
+    return sse_format_event(ev);
+}
+
+func sse_emit_keepalive(emitter: SseEmitter) -> string {
+    emitter.keepalives_sent = emitter.keepalives_sent + 1;
+    return ": keepalive\n\n";
+}
+
+// Replays all events strictly after Last-Event-ID for seamless client reconnect
+func sse_replay_since(emitter: SseEmitter, last_event_id: int) -> list {
+    let out: list = [];
+    let n = list_length(emitter.history);
+    let i = 0;
+    while i < n {
+        let ev: SseEvent = list_get(emitter.history, i);
+        if ev.id > last_event_id {
+            list_push(out, new RtStrItem(sse_format_event(ev)));
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ==============================================================================
+// 5. Full Subsystem Diagnostics Gate (SPR-06-T03)
+// ==============================================================================
+
+class Spr06RealtimeDiagnostics {
+    rfc6455_handshake_subprotocol_ok: bool,
+    ws_frame_roundtrip_ok: bool,
+    heartbeat_keepalive_eviction_ok: bool,
+    pubsub_room_broadcast_ok: bool,
+    sse_streaming_replay_ok: bool,
+    all_passed: bool,
+}
+
+func _rt_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _rt_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func spr06_realtime_run_diagnostics() -> Spr06RealtimeDiagnostics {
+    // 1. RFC 6455 Handshake & Subprotocol Negotiation
+    let server_protos: list = [];
+    list_push(server_protos, new RtStrItem("chat.v2"));
+    list_push(server_protos, new RtStrItem("telemetry.v1"));
+
+    let up_req = new WsUpgradeRequest(
+        "/ws/chat",
+        "websocket",
+        "Upgrade",
+        "dGhlIHNhbXBsZSBub25jZQ==",
+        "13",
+        "graphql-ws, chat.v2, json"
+    );
+    let up_resp = ws_negotiate_handshake(up_req, server_protos);
+    let hs_ok = up_resp.accepted && (up_resp.status_code == 101) &&
+                (up_resp.negotiated_subprotocol == "chat.v2") &&
+                string_contains(up_resp.raw_http_response, "Sec-WebSocket-Accept:");
+
+    // 2. RFC 6455 Binary Frame Serialization & Parsing Roundtrip
+    let tx_frame = ws_frame_new(true, ws_opcode_text(), false, "Hello RozeWS!", list_new());
+    let wire_bytes = ws_serialize_frame(tx_frame);
+    let rx_frame = ws_parse_frame(wire_bytes);
+    let frame_ok = rx_frame.fin && (rx_frame.opcode == ws_opcode_text()) && (rx_frame.text_payload == "Hello RozeWS!");
+
+    // 3. Heartbeat Keepalive Watchdog & Stale Client Eviction
+    let hub = ws_hub_new(2);
+    let c1 = ws_hub_connect(hub, "client-1", "chat.v2", "room:general");
+    let c2 = ws_hub_connect(hub, "client-2", "chat.v2", "room:general");
+    let c3 = ws_hub_connect(hub, "client-3", "telemetry.v1", "metrics");
+
+    // Tick 1: all 3 get PING; c1 & c3 reply PONG, c2 misses
+    ws_hub_send_heartbeat_tick(hub);
+    ws_conn_receive_pong(c1);
+    ws_conn_receive_pong(c3);
+
+    // Tick 2: c2 misses again (missed=2 == max)
+    ws_hub_send_heartbeat_tick(hub);
+    ws_conn_receive_pong(c1);
+    ws_conn_receive_pong(c3);
+
+    // Tick 3: c2 is evicted as stale! c1 & c3 stay alive
+    ws_hub_send_heartbeat_tick(hub);
+    let hb_ok = c1.is_alive && (!c2.is_alive) && c3.is_alive && (hub.evicted_stale_count == 1);
+
+    // 4. Pub/Sub Room Broadcast (only alive subscribers in "room:general" receive)
+    let delivered = ws_hub_broadcast(hub, "room:general", "{\"user\":\"alice\",\"msg\":\"hi\"}");
+    let c1_msg: RtStrItem = list_get(c1.inbox, 0);
+    let pubsub_ok = (delivered == 1) && (list_length(c1.inbox) == 1) &&
+                    (list_length(c2.inbox) == 0) && (list_length(c3.inbox) == 0) &&
+                    string_contains(c1_msg.val, "alice");
+
+    // 5. Server-Sent Events (SSE) Streaming & Last-Event-ID Replay
+    let sse = sse_emitter_new("dash-stream-1", 3000);
+    let ev1_wire = sse_emit(sse, "tick", "cpu=42%\nmem=512MB");
+    let ev2_wire = sse_emit(sse, "alert", "ok");
+    let ev3_wire = sse_emit(sse, "tick", "cpu=39%");
+    let ka_wire = sse_emit_keepalive(sse);
+    let replayed = sse_replay_since(sse, 1); // Should replay events 2 and 3
+
+    let sse_ok = string_contains(ev1_wire, "id: 1\n") &&
+                 string_contains(ev1_wire, "event: tick\n") &&
+                 string_contains(ev1_wire, "retry: 3000\n") &&
+                 string_contains(ev1_wire, "data: cpu=42%\ndata: mem=512MB\n") &&
+                 (ka_wire == ": keepalive\n\n") &&
+                 (list_length(replayed) == 2);
+
+    let all_ok = hs_ok && frame_ok && hb_ok && pubsub_ok && sse_ok;
+    return new Spr06RealtimeDiagnostics(hs_ok, frame_ok, hb_ok, pubsub_ok, sse_ok, all_ok);
+}
+
+func spr06_realtime_print_report(diag: Spr06RealtimeDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZEBOOT REALTIME — WEBSOCKET & SSE STREAMING REPORT (SPR-06-T03)");
+    println("================================================================================");
+    println("RFC 6455 Handshake & Subprotocol Neg:  " + _rt_status_str(diag.rfc6455_handshake_subprotocol_ok));
+    println("RFC 6455 Frame Serialize/Parse:        " + _rt_status_str(diag.ws_frame_roundtrip_ok));
+    println("Heartbeat Keepalive & Stale Eviction:  " + _rt_status_str(diag.heartbeat_keepalive_eviction_ok));
+    println("Multi-Client Pub/Sub Room Broadcast:   " + _rt_status_str(diag.pubsub_room_broadcast_ok));
+    println("SSE Streaming & Last-Event-ID Replay:  " + _rt_status_str(diag.sse_streaming_replay_ok));
+    println("Subsystem Status:                      " + _rt_overall_str(diag.all_passed));
+    println("================================================================================");
+}

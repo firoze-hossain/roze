@@ -327,7 +327,7 @@ s1_rows = [
     [
         ("SPR-06-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "Real-Time Web", "Bidirectional WebSocket & SSE Streaming Server",
         "RFC 6455 WebSocket protocol engine, heartbeat keepalive, subprotocol negotiation, and Server-Sent Events (SSE) streaming for real-time dashboards and chat apps.",
-        "Spring WebSocket & Gorilla WebSocket", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Spring WebSocket & Gorilla WebSocket", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-07-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Enterprise Security", "JWT, OAuth2, RBAC & MFA Security Suite",

@@ -5695,6 +5695,24 @@ fn native_spr06_openapi_suite() {
     assert!(stdout.contains("SPR-06-T02 OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR COMPLETE!"));
 }
 
+#[test]
+fn native_spr06_realtime_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr06_realtime.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr06_realtime.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr06_realtime_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("RFC 6455 Handshake & Subprotocol Neg:  ✅ PASSED"));
+    assert!(stdout.contains("RFC 6455 Frame Serialize/Parse:        ✅ PASSED"));
+    assert!(stdout.contains("Heartbeat Keepalive & Stale Eviction:  ✅ PASSED"));
+    assert!(stdout.contains("Multi-Client Pub/Sub Room Broadcast:   ✅ PASSED"));
+    assert!(stdout.contains("SSE Streaming & Last-Event-ID Replay:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T03 BIDIRECTIONAL WEBSOCKET & SSE STREAMING SERVER COMPLETE!"));
+}
+
 
 
 

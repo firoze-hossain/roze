@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_realtime.roze
+// ==============================================================================
+// 🌹 ROZEBOOT REALTIME — WEBSOCKET & SSE STREAMING SUITE (SPR-06-T03)
+// ==============================================================================
+
+import "rozeboot.realtime";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-06-T03: BIDIRECTIONAL WEBSOCKET & SSE STREAMING SERVER");
+    println("================================================================================");
+
+    let diag = spr06_realtime_run_diagnostics();
+    spr06_realtime_print_report(diag);
+
+    assert_true(diag.rfc6455_handshake_subprotocol_ok, "RFC 6455 Handshake & Subprotocol Negotiation Verified");
+    assert_true(diag.ws_frame_roundtrip_ok, "RFC 6455 Frame Serialize/Parse Roundtrip Verified");
+    assert_true(diag.heartbeat_keepalive_eviction_ok, "Heartbeat Keepalive & Stale Eviction Verified");
+    assert_true(diag.pubsub_room_broadcast_ok, "Multi-Client Pub/Sub Room Broadcast Verified");
+    assert_true(diag.sse_streaming_replay_ok, "SSE Streaming & Last-Event-ID Replay Verified");
+    assert_true(diag.all_passed, "RozeBoot WebSocket & SSE Streaming Server 100% OPERATIONAL");
+
+    println("\n🎉 SPR-06-T03 BIDIRECTIONAL WEBSOCKET & SSE STREAMING SERVER COMPLETE!");
+}

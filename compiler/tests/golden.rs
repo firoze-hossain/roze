@@ -2795,6 +2795,19 @@ fn spr06_openapi_suite() {
     assert!(stdout.contains("SPR-06-T02 OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR COMPLETE!"));
 }
 
+#[test]
+fn spr06_realtime_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr06_realtime.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("RFC 6455 Handshake & Subprotocol Neg:  ✅ PASSED"));
+    assert!(stdout.contains("RFC 6455 Frame Serialize/Parse:        ✅ PASSED"));
+    assert!(stdout.contains("Heartbeat Keepalive & Stale Eviction:  ✅ PASSED"));
+    assert!(stdout.contains("Multi-Client Pub/Sub Room Broadcast:   ✅ PASSED"));
+    assert!(stdout.contains("SSE Streaming & Last-Event-ID Replay:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T03 BIDIRECTIONAL WEBSOCKET & SSE STREAMING SERVER COMPLETE!"));
+}
+
 
 
 

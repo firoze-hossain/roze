@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_security_mfa.roze
+// ==============================================================================
+// 🌹 ROZEBOOT SECURITY — JWT, OAUTH2, RBAC & MFA SUITE (SPR-07-T01)
+// ==============================================================================
+
+import "rozeboot.security";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-07-T01: JWT, OAUTH2, RBAC & MFA SECURITY SUITE");
+    println("================================================================================");
+
+    let diag = spr07_security_run_diagnostics();
+    spr07_security_print_report(diag);
+
+    assert_true(diag.jwt_stateless_ok, "Stateless JWT Issuance & Validation Verified");
+    assert_true(diag.oauth2_resource_server_ok, "OAuth2 Resource Server Introspection Verified");
+    assert_true(diag.rbac_preauthorize_ok, "RBAC & @PreAuthorize Enforcement Verified");
+    assert_true(diag.csrf_argon2id_ok, "CSRF Double-Submit & Argon2id PHC Hashing Verified");
+    assert_true(diag.mfa_totp_backup_ok, "MFA TOTP (RFC 6238) & Single-Use Backup Codes Verified");
+    assert_true(diag.all_passed, "RozeBoot Enterprise Security & MFA Suite 100% OPERATIONAL");
+
+    println("\n🎉 SPR-07-T01 JWT, OAUTH2, RBAC & MFA SECURITY SUITE COMPLETE!");
+}

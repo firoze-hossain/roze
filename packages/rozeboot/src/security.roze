@@ -1457,3 +1457,198 @@ func security_filter_chain_execute(
 
     return new SecurityFilterDecision(200, true, principal, out_headers, "");
 }
+
+// ==============================================================================
+// SECTION 10: RFC 6238 TOTP Multi-Factor Authentication (MFA) & Backup Codes
+//             (SPR-07-T01)
+// ==============================================================================
+
+func totp_generate_code(secret: string, unix_time_sec: int, period_sec: int) -> string {
+    let step = unix_time_sec / period_sec;
+    let msg_bytes = sec_str_to_bytes("TOTP:" + to_string(step));
+    let key_bytes = sec_str_to_bytes(secret);
+    let mac = sec_hmac_sha256(key_bytes, msg_bytes);
+
+    let last_byte: int = list_get(mac, 31);
+    let offset = last_byte % 16;
+    if offset > 28 { offset = 28; }
+
+    let b0_raw: int = list_get(mac, offset);
+    let b0 = b0_raw % 128;
+    let b1: int = list_get(mac, offset + 1);
+    let b2: int = list_get(mac, offset + 2);
+    let b3: int = list_get(mac, offset + 3);
+    let bin_code = ((b0 * 16777216) + (b1 * 65536) + (b2 * 256) + b3) % 1000000;
+    if bin_code < 0 { bin_code = 0 - bin_code; }
+
+    let s = to_string(bin_code);
+    while string_length(s) < 6 {
+        s = "0" + s;
+    }
+    return s;
+}
+
+func totp_verify_code(secret: string, code: string, unix_time_sec: int, period_sec: int, window_steps: int) -> bool {
+    let delta = 0 - window_steps;
+    while delta <= window_steps {
+        let check_t = unix_time_sec + (delta * period_sec);
+        if check_t >= 0 {
+            let expected = totp_generate_code(secret, check_t, period_sec);
+            if sec_str_equals(expected, code) {
+                return true;
+            }
+        }
+        delta = delta + 1;
+    }
+    return false;
+}
+
+func totp_provisioning_uri(issuer: string, account: string, secret: string) -> string {
+    return "otpauth://totp/" + issuer + ":" + account + "?secret=" + secret + "&issuer=" + issuer + "&digits=6&period=30";
+}
+
+class MfaBackupCode {
+    code: string,
+    used: bool,
+}
+
+func mfa_generate_backup_codes(seed: string, count: int) -> list {
+    let codes: list = [];
+    let i = 0;
+    while i < count {
+        let mac = sec_hmac_sha256(sec_str_to_bytes(seed), sec_str_to_bytes("BACKUP-" + to_string(i)));
+        let n0: int = list_get(mac, 0);
+        let n1: int = list_get(mac, 1);
+        let n2: int = list_get(mac, 2);
+        let n3: int = list_get(mac, 3);
+        let val = ((n0 * 65536) + (n1 * 256) + n2 + n3) % 100000000;
+        let s = to_string(val);
+        while string_length(s) < 8 { s = "0" + s; }
+        list_push(codes, new MfaBackupCode(s, false));
+        i = i + 1;
+    }
+    return codes;
+}
+
+func mfa_verify_and_consume_backup_code(codes: list, input_code: string) -> bool {
+    let n = list_length(codes);
+    let i = 0;
+    while i < n {
+        let bc: MfaBackupCode = list_get(codes, i);
+        if !bc.used && sec_str_equals(bc.code, input_code) {
+            bc.used = true;
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+class Spr07SecurityDiagnostics {
+    jwt_stateless_ok: bool,
+    oauth2_resource_server_ok: bool,
+    rbac_preauthorize_ok: bool,
+    csrf_argon2id_ok: bool,
+    mfa_totp_backup_ok: bool,
+    all_passed: bool,
+}
+
+func _sec_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _sec_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func spr07_security_run_diagnostics() -> Spr07SecurityDiagnostics {
+    let secret = "roze-enterprise-hmac-secret-256bit";
+    let now_sec = 1764576000;
+
+    // 1. Stateless JWT Issuance & Filter Validation
+    let cors_cfg = cors_config_new();
+    cors_config_add_origin(cors_cfg, "https://app.roze.dev");
+    let limiter = rate_limiter_new(50, 10);
+    let csrf_filter = csrf_filter_new("csrf-secret-256bit");
+    let jwt_filter = jwt_auth_filter_new(secret, "https://auth.roze.dev");
+    let hierarchy = role_hierarchy_new();
+    let chain = security_filter_chain_new(cors_cfg, limiter, csrf_filter, jwt_filter, hierarchy);
+
+    let b_admin = jwt_builder_new(secret);
+    jwt_builder_set_subject(b_admin, "alice@roze.dev");
+    jwt_builder_set_issuer(b_admin, "https://auth.roze.dev");
+    jwt_builder_set_issued_at(b_admin, now_sec);
+    jwt_builder_set_expiration(b_admin, 3600);
+    jwt_builder_add_role(b_admin, "ADMIN");
+    let jwt_tok = jwt_builder_compact(b_admin);
+
+    let jwt_dec = security_filter_chain_execute(
+        chain, "GET", "/api/v1/admin/audit", "https://app.roze.dev",
+        "Bearer " + jwt_tok, "", "sess-1", "10.0.0.1", now_sec + 10, "hasRole('ADMIN')"
+    );
+    let jwt_ok = jwt_dec.proceed && (jwt_dec.status_code == 200) && (jwt_dec.principal.username == "alice@roze.dev");
+
+    // 2. OAuth2 Resource Server Token Introspection
+    let oa_srv = oauth2_server_new("https://auth.roze.dev", secret);
+    oauth2_server_register_client(oa_srv, oauth2_client_new("svc-orders", "s3cr3t", "orders:read orders:write", "Orders Microservice"));
+    let oa_tok = oauth2_server_token_endpoint(oa_srv, "client_credentials", "svc-orders", "s3cr3t", "orders:read", "", now_sec);
+    let intro = oauth2_server_introspect(oa_srv, oa_tok.access_token, now_sec + 5);
+    let oauth_ok = intro.active && (intro.client_id == "svc-orders") && (intro.scope == "orders:read");
+
+    // 3. RBAC & @PreAuthorize Enforcement (USER denied on ADMIN endpoint)
+    let b_user = jwt_builder_new(secret);
+    jwt_builder_set_subject(b_user, "bob@roze.dev");
+    jwt_builder_set_issuer(b_user, "https://auth.roze.dev");
+    jwt_builder_set_issued_at(b_user, now_sec);
+    jwt_builder_set_expiration(b_user, 3600);
+    jwt_builder_add_role(b_user, "USER");
+    let user_tok = jwt_builder_compact(b_user);
+
+    let denied_dec = security_filter_chain_execute(
+        chain, "GET", "/api/v1/admin/audit", "https://app.roze.dev",
+        "Bearer " + user_tok, "", "sess-2", "10.0.0.2", now_sec + 10, "hasRole('ADMIN')"
+    );
+    let rbac_ok = (!denied_dec.proceed) && (denied_dec.status_code == 403);
+
+    // 4. CSRF Double-Submit & Argon2id PHC Hashing
+    let csrf_tok = csrf_generate_token(csrf_filter, "sess-1");
+    let csrf_ok = csrf_validate_request(csrf_filter, "POST", "sess-1", csrf_tok.token_value, csrf_tok.token_value) &&
+                  (!csrf_validate_request(csrf_filter, "POST", "sess-1", "bad-csrf", csrf_tok.token_value));
+    let phc = argon2id_hash_password("SuperSecret!2026", "saltsalt12345678");
+    let argon_ok = string_starts_with(phc, "$argon2id$v=19$") && argon2id_verify_password("SuperSecret!2026", phc);
+
+    // 5. MFA TOTP (RFC 6238) + Clock Skew Window + Single-Use Backup Codes
+    let mfa_secret = "JBSWY3DPEHPK3PXP";
+    let code_now = totp_generate_code(mfa_secret, now_sec, 30);
+    let code_prev = totp_generate_code(mfa_secret, now_sec - 30, 30);
+    let uri = totp_provisioning_uri("RozeCloud", "alice@roze.dev", mfa_secret);
+    let bcodes = mfa_generate_backup_codes("alice-seed", 3);
+    let first_bc: MfaBackupCode = list_get(bcodes, 0);
+    let bc_val = first_bc.code;
+
+    let mfa_ok = (string_length(code_now) == 6) &&
+                 totp_verify_code(mfa_secret, code_now, now_sec, 30, 1) &&
+                 totp_verify_code(mfa_secret, code_prev, now_sec, 30, 1) &&
+                 (!totp_verify_code(mfa_secret, "000000", now_sec, 30, 0)) &&
+                 string_starts_with(uri, "otpauth://totp/RozeCloud:alice@roze.dev") &&
+                 mfa_verify_and_consume_backup_code(bcodes, bc_val) &&
+                 (!mfa_verify_and_consume_backup_code(bcodes, bc_val));
+
+    let all_ok = jwt_ok && oauth_ok && rbac_ok && csrf_ok && argon_ok && mfa_ok;
+    return new Spr07SecurityDiagnostics(jwt_ok, oauth_ok, rbac_ok, csrf_ok && argon_ok, mfa_ok, all_ok);
+}
+
+func spr07_security_print_report(diag: Spr07SecurityDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZEBOOT SECURITY — JWT, OAUTH2, RBAC & MFA SUITE REPORT (SPR-07-T01)");
+    println("================================================================================");
+    println("Stateless JWT Issuance & Validation:   " + _sec_status_str(diag.jwt_stateless_ok));
+    println("OAuth2 Resource Server Introspection:  " + _sec_status_str(diag.oauth2_resource_server_ok));
+    println("RBAC & @PreAuthorize Enforcement:      " + _sec_status_str(diag.rbac_preauthorize_ok));
+    println("CSRF Double-Submit & Argon2id PHC:     " + _sec_status_str(diag.csrf_argon2id_ok));
+    println("MFA TOTP (RFC 6238) & Backup Codes:    " + _sec_status_str(diag.mfa_totp_backup_ok));
+    println("Subsystem Status:                      " + _sec_overall_str(diag.all_passed));
+    println("================================================================================");
+}

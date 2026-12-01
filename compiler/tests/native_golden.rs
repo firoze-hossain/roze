@@ -5713,6 +5713,24 @@ fn native_spr06_realtime_suite() {
     assert!(stdout.contains("SPR-06-T03 BIDIRECTIONAL WEBSOCKET & SSE STREAMING SERVER COMPLETE!"));
 }
 
+#[test]
+fn native_spr07_security_mfa_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr07_security_mfa.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr07_security_mfa.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr07_security_mfa_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Stateless JWT Issuance & Validation:   ✅ PASSED"));
+    assert!(stdout.contains("OAuth2 Resource Server Introspection:  ✅ PASSED"));
+    assert!(stdout.contains("RBAC & @PreAuthorize Enforcement:      ✅ PASSED"));
+    assert!(stdout.contains("CSRF Double-Submit & Argon2id PHC:     ✅ PASSED"));
+    assert!(stdout.contains("MFA TOTP (RFC 6238) & Backup Codes:    ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-07-T01 JWT, OAUTH2, RBAC & MFA SECURITY SUITE COMPLETE!"));
+}
+
 
 
 

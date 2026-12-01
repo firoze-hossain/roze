@@ -332,7 +332,7 @@ s1_rows = [
     [
         ("SPR-07-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Enterprise Security", "JWT, OAuth2, RBAC & MFA Security Suite",
         "Security filter chain: stateless JWT token issuance/validation, OAuth2 Resource Server, role-based access control (@PreAuthorize), CSRF, and Argon2id password hashing.",
-        "Spring Security 6.4 / Auth0 JWT", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Spring Security 6.4 / Auth0 JWT", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-07-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Persistence & ORM", "Enterprise ORM, Query DSL & ACID Transactions",

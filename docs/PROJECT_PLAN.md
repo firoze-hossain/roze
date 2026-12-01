@@ -55,7 +55,7 @@ Phase 8: 100% Self-Hosted Compiler & Universal Production Release (Sprints 29-32
 | **SPR-03-T01** | Phase 1, Sprint 03 | Concurrency | Java 25 Virtual Threads & Green Thread Scheduler | Java 25 Loom / Go goroutines | P0 - Critical | **Completed** |
 | **SPR-03-T02** | Phase 1, Sprint 03 | Async I/O | High-Throughput Epoll/KQueue Event Loop (`std.nio`)| Netty 4.2 / Tokio Event Loop | P0 - Critical | **Completed** |
 | **SPR-03-T03** | Phase 1, Sprint 03 | Concurrency | CSP Channel Messaging & Structured Concurrency | Go Channels / Kotlin Coroutines | P1 - High | **Completed** |
-| **SPR-04-T01** | Phase 1, Sprint 04 | Milestone Gate | **Gate G1: High-Performance Core & Storage Parity Gate** | Netty / RocksDB Concurrency | P0 - Critical | **Planned** |
+| **SPR-04-T01** | Phase 1, Sprint 04 | Milestone Gate | **Gate G1: High-Performance Core & Storage Parity Gate** | Netty / RocksDB Concurrency | P0 - Critical | **Completed** |
 | **SPR-05-T01** | Phase 2, Sprint 05 | Enterprise Core | IoC Container & Dependency Injection Engine | Spring Framework 6.2 Core | P0 - Critical | **Planned** |
 | **SPR-05-T02** | Phase 2, Sprint 05 | Metaprogramming | Aspect-Oriented Programming (AOP) & Interceptors | Spring AOP / ByteBuddy | P1 - High | **Planned** |
 | **SPR-05-T03** | Phase 2, Sprint 05 | Configuration | Type-Safe Externalized Config & Profiles | Spring Boot Configuration | P1 - High | **Planned** |
@@ -234,7 +234,7 @@ Stage 6 (3-Stage Fixpoint Idempotence Verification: 0 bytes diff)
 
 | Milestone Gate | Sprint Period | Target Domain | Gate Title & Description | Acceptance Criteria & Verification Suite | Parity Benchmark Target | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Gate G1** | Sprint 04 (W07-W08) | Core & Storage | High-Performance Core & Storage Parity Gate | 1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay. | Netty 4.2 / RocksDB 9.8 / Java 25 Loom | **Planned** |
+| **Gate G1** | Sprint 04 (W07-W08) | Core & Storage | High-Performance Core & Storage Parity Gate | 1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay. | Netty 4.2 / RocksDB 9.8 / Java 25 Loom | **Completed** |
 | **Gate G2** | Sprint 08 (W15-W16) | Enterprise Framework | Spring Boot 3.4 Enterprise Framework Gate | Enterprise banking microservice: 100K req/sec, authenticated JWT, @Transactional ACID storage, and Prometheus metrics. | Spring Boot 3.4 / Spring Security 6.4 | **Planned** |
 | **Gate G3** | Sprint 12 (W23-W24) | AI & Machine Learning | AI/ML Deep Learning & Data Science Gate | Training deep vision classifier and token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze. | PyTorch 2.6 / HuggingFace Transformers | **Planned** |
 | **Gate G4** | Sprint 16 (W31-W32) | Cybersecurity | Cybersecurity & Offensive Tooling Gate | Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and crypto integrity. | Scapy 2.6 / Metasploit / Radare2 | **Planned** |

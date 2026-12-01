@@ -5587,6 +5587,24 @@ fn native_spr03_csp_concurrency_suite() {
     assert!(stdout.contains("SPR-03-T03 CSP CHANNELS, SELECT & STRUCTURED CONCURRENCY COMPLETE!"));
 }
 
+#[test]
+fn native_milestone_gate_g1_core_storage_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("milestone_gate_g1_core_storage.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read milestone_gate_g1_core_storage.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("milestone_gate_g1_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("1.1 Virtual Threads & 1M M:N Units:    ✅ PASSED"));
+    assert!(stdout.contains("1.2 CSP Channels, Select & Actors:     ✅ PASSED"));
+    assert!(stdout.contains("1.3 Epoll/KQueue Zero-Copy Reactor:    ✅ PASSED"));
+    assert!(stdout.contains("1.4 10,002 WAL Writes & Crash Replay:  ✅ PASSED"));
+    assert!(stdout.contains("1.5 4KB Buffer Pool & LRU-2 Cache:     ✅ PASSED"));
+    assert!(stdout.contains("Milestone Gate G1 Overall Status:      ✅ PASSED"));
+    assert!(stdout.contains("MILESTONE GATE G1 VERIFICATION COMPLETE: PHASE 1 CORE & STORAGE CERTIFIED!"));
+}
+
 
 
 

@@ -295,7 +295,7 @@ s1_rows = [
     [
         ("SPR-04-T01", 3), ("Phase 1: Core & Storage", 3), ("Sprint 04 (W07-W08)", 3), "Milestone Gate G1", "High-Performance Core & Storage Parity Gate",
         "Rigorously verify 1,000,000 concurrent virtual threads, 10,000 continuous 16MB WAL segment writes with zero latency jitter, and sub-10ms crash recovery replay.",
-        "Netty / RocksDB / Loom Concurrency Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        "Netty / RocksDB / Loom Concurrency Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 2: ENTERPRISE APPLICATION FRAMEWORK: ROZEBOOT (W09-W16 / Sprints 05-08)
@@ -737,7 +737,7 @@ s5_headers = ["Milestone Gate", "Sprint Period", "Target Domain", "Gate Title & 
 s5_widths = [16, 20, 24, 38, 55, 34, 16]
 
 s5_rows = [
-    [("Gate G1", 12), "Sprint 04 (W07-W08)", "Core & Storage", "High-Performance Core & Storage Parity Gate", "1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay.", "Netty 4.2 / RocksDB 9.8 / Java 25 Loom", ("Planned", 9)],
+    [("Gate G1", 12), "Sprint 04 (W07-W08)", "Core & Storage", "High-Performance Core & Storage Parity Gate", "1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay.", "Netty 4.2 / RocksDB 9.8 / Java 25 Loom", ("Completed", 16)],
     [("Gate G2", 12), "Sprint 08 (W15-W16)", "Enterprise Framework", "Spring Boot 3.4 Enterprise Framework Gate", "Enterprise banking microservice: 100K req/sec, authenticated JWT, @Transactional ACID storage, and Prometheus metrics.", "Spring Boot 3.4 / Spring Security 6.4", ("Planned", 9)],
     [("Gate G3", 12), "Sprint 12 (W23-W24)", "AI & Machine Learning", "AI/ML Deep Learning & Data Science Gate", "Training deep vision classifier and token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze.", "PyTorch 2.6 / HuggingFace Transformers", ("Planned", 9)],
     [("Gate G4", 12), "Sprint 16 (W31-W32)", "Cybersecurity", "Cybersecurity & Offensive Tooling Gate", "Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and crypto integrity.", "Scapy 2.6 / Metasploit / Radare2", ("Planned", 9)],

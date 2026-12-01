@@ -322,7 +322,7 @@ s1_rows = [
     [
         ("SPR-06-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "API Tooling", "OpenAPI 3.1 & Swagger UI Auto-Generator",
         "Compile-time automated extraction of REST endpoint schemas, request/response models, and live interactive Swagger UI / ReDoc rendering directly from Roze annotations.",
-        "SpringDoc OpenAPI / FastAPI Swagger UI", ("P1 - High", 17), "6 Days", ("Planned", 9)
+        "SpringDoc OpenAPI / FastAPI Swagger UI", ("P1 - High", 17), "6 Days", ("Completed", 16)
     ],
     [
         ("SPR-06-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "Real-Time Web", "Bidirectional WebSocket & SSE Streaming Server",

@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_openapi.roze
+// ==============================================================================
+// 🌹 ROZEBOOT OPENAPI 3.1 — SWAGGER UI & REDOC AUTO-GENERATOR SUITE (SPR-06-T02)
+// ==============================================================================
+
+import "rozeboot.openapi";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-06-T02: OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR");
+    println("================================================================================");
+
+    let diag = spr06_openapi_run_diagnostics();
+    spr06_openapi_print_report(diag);
+
+    assert_true(diag.annotation_extraction_ok, "Roze Annotation Endpoint Extraction Verified");
+    assert_true(diag.schema_generation_ok, "Class Model -> JSON Schema Extraction Verified");
+    assert_true(diag.openapi_31_json_ok, "OpenAPI 3.1.0 JSON Spec Export Verified");
+    assert_true(diag.swagger_ui_render_ok, "Interactive Swagger UI HTML5 Render Verified");
+    assert_true(diag.redoc_render_ok, "3-Panel ReDoc Documentation Render Verified");
+    assert_true(diag.all_passed, "OpenAPI 3.1 & Swagger UI / ReDoc Auto-Generator 100% OPERATIONAL");
+
+    println("\n🎉 SPR-06-T02 OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR COMPLETE!");
+}

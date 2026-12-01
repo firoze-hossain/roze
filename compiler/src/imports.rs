@@ -141,6 +141,9 @@ const ROZEBOOT_AOP_DISPLAY_NAME: &str = "rozeboot_aop (built-in)";
 const ROZEBOOT_CONFIG_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_config.roze");
 const ROZEBOOT_CONFIG_DISPLAY_NAME: &str = "rozeboot_config (built-in)";
 
+const ROZEBOOT_OPENAPI_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_openapi.roze");
+const ROZEBOOT_OPENAPI_DISPLAY_NAME: &str = "rozeboot_openapi (built-in)";
+
 const ROZEBOOT_WEB_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_web.roze");
 const ROZEBOOT_WEB_DISPLAY_NAME: &str = "rozeboot_web (built-in)";
 
@@ -293,6 +296,9 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         }
         "rozeboot.config" | "rozeboot::config" | "roze::boot::config" | "roze.boot.config" | "rozeboot_config" | "rozeboot-config" | "config" => {
             Some("rozeboot/src/config.roze".to_string())
+        }
+        "rozeboot.openapi" | "rozeboot::openapi" | "roze::boot::openapi" | "roze.boot.openapi" | "rozeboot_openapi" | "rozeboot-openapi" | "redoc" => {
+            Some("rozeboot/src/openapi.roze".to_string())
         }
         "rozeboot.web" | "rozeboot::web" | "roze::boot::web" | "roze.boot.web" | "rozeboot_web" | "rozeboot-web" | "reactive_web" => {
             Some("rozeboot/src/web.roze".to_string())
@@ -481,6 +487,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "rozeboot" => Some("rozeboot.roze"),
                 "rozeboot_aop" | "aop" => Some("rozeboot_aop.roze"),
                 "rozeboot_config" | "config" => Some("rozeboot_config.roze"),
+                "rozeboot_openapi" | "openapi" | "swagger" => Some("rozeboot_openapi.roze"),
                 "rozeboot_actuator" => Some("rozeboot_actuator.roze"),
                 "rozeboot_banking" => Some("rozeboot_banking.roze"),
                 "game_ecs" => Some("game_ecs.roze"),
@@ -666,6 +673,10 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
     if path == "rozeboot.config" || path == "rozeboot::config" || path == "roze::boot::config" || path == "roze.boot.config"
         || path == "rozeboot_config" || path == "rozeboot-config" || path == "config" {
         return Ok((ROZEBOOT_CONFIG_SOURCE.to_string(), ROZEBOOT_CONFIG_DISPLAY_NAME.to_string()));
+    }
+    if path == "rozeboot.openapi" || path == "rozeboot::openapi" || path == "roze::boot::openapi" || path == "roze.boot.openapi"
+        || path == "rozeboot_openapi" || path == "rozeboot-openapi" || path == "openapi" || path == "swagger" {
+        return Ok((ROZEBOOT_OPENAPI_SOURCE.to_string(), ROZEBOOT_OPENAPI_DISPLAY_NAME.to_string()));
     }
     if path == "rozeboot.web" || path == "rozeboot::web" || path == "roze::boot::web" || path == "roze.boot.web"
         || path == "rozeboot_web" || path == "rozeboot-web" || path == "reactive_web" {

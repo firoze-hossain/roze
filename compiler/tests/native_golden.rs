@@ -5677,6 +5677,24 @@ fn native_spr06_web_rest_suite() {
     assert!(stdout.contains("SPR-06-T01 REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE COMPLETE!"));
 }
 
+#[test]
+fn native_spr06_openapi_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr06_openapi.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr06_openapi.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr06_openapi_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Roze Annotation Endpoint Extraction:   ✅ PASSED"));
+    assert!(stdout.contains("Class Model -> JSON Schema Extraction: ✅ PASSED"));
+    assert!(stdout.contains("OpenAPI 3.1.0 JSON Spec Export:        ✅ PASSED"));
+    assert!(stdout.contains("Interactive Swagger UI HTML5 Render:   ✅ PASSED"));
+    assert!(stdout.contains("3-Panel ReDoc Documentation Render:    ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T02 OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR COMPLETE!"));
+}
+
 
 
 

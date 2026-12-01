@@ -2782,6 +2782,19 @@ fn spr06_web_rest_suite() {
     assert!(stdout.contains("SPR-06-T01 REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE COMPLETE!"));
 }
 
+#[test]
+fn spr06_openapi_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr06_openapi.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Roze Annotation Endpoint Extraction:   ✅ PASSED"));
+    assert!(stdout.contains("Class Model -> JSON Schema Extraction: ✅ PASSED"));
+    assert!(stdout.contains("OpenAPI 3.1.0 JSON Spec Export:        ✅ PASSED"));
+    assert!(stdout.contains("Interactive Swagger UI HTML5 Render:   ✅ PASSED"));
+    assert!(stdout.contains("3-Panel ReDoc Documentation Render:    ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T02 OPENAPI 3.1 & SWAGGER UI / REDOC AUTO-GENERATOR COMPLETE!"));
+}
+
 
 
 

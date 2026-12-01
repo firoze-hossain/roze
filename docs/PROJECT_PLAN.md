@@ -65,7 +65,7 @@ Phase 8: 100% Self-Hosted Compiler & Universal Production Release (Sprints 29-32
 | **SPR-07-T01** | Phase 2, Sprint 07 | Enterprise Security | JWT, OAuth2, RBAC & MFA Security Suite | Spring Security 6.4 / Auth0 | P0 - Critical | **Completed** |
 | **SPR-07-T02** | Phase 2, Sprint 07 | Persistence & ORM | Enterprise ORM, Query DSL & ACID Transactions | Hibernate 6.6 / Spring JPA | P0 - Critical | **Completed** |
 | **SPR-07-T03** | Phase 2, Sprint 07 | Observability | Actuator, Prometheus & OpenTelemetry Tracing | Spring Boot Actuator / OTEL | P1 - High | **Completed** |
-| **SPR-08-T01** | Phase 2, Sprint 08 | Milestone Gate | **Gate G2: Spring Boot 3.4 Enterprise Framework Gate** | Spring Boot 3.4 Production | P0 - Critical | **Planned** |
+| **SPR-08-T01** | Phase 2, Sprint 08 | Milestone Gate | **Gate G2: Spring Boot 3.4 Enterprise Framework Gate** | Spring Boot 3.4 Production | P0 - Critical | **Completed** |
 | **SPR-09-T01** | Phase 3, Sprint 09 | Tensor Math | N-Dimensional Dynamic Tensor Core & SIMD Engine | PyTorch 2.6 Tensor / NumPy | P0 - Critical | **Planned** |
 | **SPR-09-T02** | Phase 3, Sprint 09 | Autograd | Dynamic Computational Graph & Reverse Autograd | PyTorch autograd / JAX Diff | P0 - Critical | **Planned** |
 | **SPR-09-T03** | Phase 3, Sprint 09 | Linear Algebra | Vectorized Matrix Ops & Einstein Summation | BLAS / LAPACK / `torch.einsum` | P1 - High | **Planned** |
@@ -235,7 +235,7 @@ Stage 6 (3-Stage Fixpoint Idempotence Verification: 0 bytes diff)
 | Milestone Gate | Sprint Period | Target Domain | Gate Title & Description | Acceptance Criteria & Verification Suite | Parity Benchmark Target | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Gate G1** | Sprint 04 (W07-W08) | Core & Storage | High-Performance Core & Storage Parity Gate | 1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay. | Netty 4.2 / RocksDB 9.8 / Java 25 Loom | **Completed** |
-| **Gate G2** | Sprint 08 (W15-W16) | Enterprise Framework | Spring Boot 3.4 Enterprise Framework Gate | Enterprise banking microservice: 100K req/sec, authenticated JWT, @Transactional ACID storage, and Prometheus metrics. | Spring Boot 3.4 / Spring Security 6.4 | **Planned** |
+| **Gate G2** | Sprint 08 (W15-W16) | Enterprise Framework | Spring Boot 3.4 Enterprise Framework Gate | Enterprise banking microservice: 100K req/sec, authenticated JWT, @Transactional ACID storage, and Prometheus metrics. | Spring Boot 3.4 / Spring Security 6.4 | **Completed** |
 | **Gate G3** | Sprint 12 (W23-W24) | AI & Machine Learning | AI/ML Deep Learning & Data Science Gate | Training deep vision classifier and token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze. | PyTorch 2.6 / HuggingFace Transformers | **Planned** |
 | **Gate G4** | Sprint 16 (W31-W32) | Cybersecurity | Cybersecurity & Offensive Tooling Gate | Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and crypto integrity. | Scapy 2.6 / Metasploit / Radare2 | **Planned** |
 | **Gate G5** | Sprint 20 (W39-W40) | 3D Game Engine | 3D Game Engine & Multimedia Gate | Interactive 3D game demo with stable 60 FPS under 10,000 active entities, 3D physics collisions, spatial audio, and PBR lighting. | Raylib 5.5 / Bevy 0.15 Game Engine | **Planned** |

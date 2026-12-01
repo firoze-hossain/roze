@@ -342,7 +342,7 @@ s1_rows = [
     [
         ("SPR-07-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Observability", "Actuator, Prometheus & OpenTelemetry Distributed Tracing",
         "Production telemetry endpoints (/actuator/health, /actuator/metrics, /actuator/info), Prometheus scrape metrics format, and OpenTelemetry W3C distributed trace context propagation.",
-        "Spring Boot Actuator & OpenTelemetry SDK", ("P1 - High", 17), "6 Days", ("Planned", 9)
+        "Spring Boot Actuator & OpenTelemetry SDK", ("P1 - High", 17), "6 Days", ("Completed", 16)
     ],
     [
         ("SPR-08-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 08 (W15-W16)", 4), "Milestone Gate G2", "Spring Boot 3.4 Enterprise Framework Gate",

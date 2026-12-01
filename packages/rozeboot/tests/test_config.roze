@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_config.roze
+// ==============================================================================
+// 🌹 ROZEBOOT CONFIG — EXTERNALIZED CONFIG & PROFILES SUITE (SPR-05-T03)
+// ==============================================================================
+
+import "rozeboot.config";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-05-T03: TYPE-SAFE EXTERNALIZED CONFIG & PROFILES");
+    println("================================================================================");
+
+    let diag = spr05_config_run_diagnostics();
+    spr05_config_print_report(diag);
+
+    assert_true(diag.properties_yaml_toml_ok, "YAML, TOML & .properties Parsers Verified");
+    assert_true(diag.hierarchical_precedence_ok, "Hierarchical Precedence (CLI > Env > Profile > Base) Verified");
+    assert_true(diag.multi_profile_switching_ok, "Multi-Profile Switching (dev / prod) Verified");
+    assert_true(diag.placeholder_interpolation_ok, "Placeholder Interpolation (${key:default}) Verified");
+    assert_true(diag.typed_config_properties_ok, "Type-Safe @ConfigurationProperties Binding Verified");
+    assert_true(diag.all_passed, "RozeBoot Externalized Config & Profiles 100% OPERATIONAL");
+
+    println("\n🎉 SPR-05-T03 TYPE-SAFE EXTERNALIZED CONFIG & PROFILES COMPLETE!");
+}

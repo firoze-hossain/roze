@@ -138,6 +138,9 @@ const ROZEBOOT_CORE_DISPLAY_NAME: &str = "rozeboot_core (built-in)";
 const ROZEBOOT_AOP_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_aop.roze");
 const ROZEBOOT_AOP_DISPLAY_NAME: &str = "rozeboot_aop (built-in)";
 
+const ROZEBOOT_CONFIG_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_config.roze");
+const ROZEBOOT_CONFIG_DISPLAY_NAME: &str = "rozeboot_config (built-in)";
+
 const ROZEBOOT_WEB_SOURCE: &str = include_str!("../../stdlib/src/rozeboot_web.roze");
 const ROZEBOOT_WEB_DISPLAY_NAME: &str = "rozeboot_web (built-in)";
 
@@ -287,6 +290,9 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         }
         "rozeboot.aop" | "rozeboot::aop" | "roze::boot::aop" | "roze.boot.aop" | "rozeboot_aop" | "rozeboot-aop" | "aop" | "spring.aop" => {
             Some("rozeboot/src/aop.roze".to_string())
+        }
+        "rozeboot.config" | "rozeboot::config" | "roze::boot::config" | "roze.boot.config" | "rozeboot_config" | "rozeboot-config" | "config" => {
+            Some("rozeboot/src/config.roze".to_string())
         }
         "rozeboot.web" | "rozeboot::web" | "roze::boot::web" | "roze.boot.web" | "rozeboot_web" | "rozeboot-web" | "reactive_web" => {
             Some("rozeboot/src/web.roze".to_string())
@@ -474,6 +480,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "cloud_security" => Some("cloud_security.roze"),
                 "rozeboot" => Some("rozeboot.roze"),
                 "rozeboot_aop" | "aop" => Some("rozeboot_aop.roze"),
+                "rozeboot_config" | "config" => Some("rozeboot_config.roze"),
                 "rozeboot_actuator" => Some("rozeboot_actuator.roze"),
                 "rozeboot_banking" => Some("rozeboot_banking.roze"),
                 "game_ecs" => Some("game_ecs.roze"),
@@ -655,6 +662,10 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
     if path == "rozeboot.aop" || path == "rozeboot::aop" || path == "roze::boot::aop" || path == "roze.boot.aop"
         || path == "rozeboot_aop" || path == "rozeboot-aop" || path == "aop" || path == "spring.aop" {
         return Ok((ROZEBOOT_AOP_SOURCE.to_string(), ROZEBOOT_AOP_DISPLAY_NAME.to_string()));
+    }
+    if path == "rozeboot.config" || path == "rozeboot::config" || path == "roze::boot::config" || path == "roze.boot.config"
+        || path == "rozeboot_config" || path == "rozeboot-config" || path == "config" {
+        return Ok((ROZEBOOT_CONFIG_SOURCE.to_string(), ROZEBOOT_CONFIG_DISPLAY_NAME.to_string()));
     }
     if path == "rozeboot.web" || path == "rozeboot::web" || path == "roze::boot::web" || path == "roze.boot.web"
         || path == "rozeboot_web" || path == "rozeboot-web" || path == "reactive_web" {

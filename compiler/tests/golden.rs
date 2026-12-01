@@ -2756,6 +2756,19 @@ fn spr05_aop_suite() {
     assert!(stdout.contains("SPR-05-T02 ASPECT-ORIENTED PROGRAMMING & INTERCEPTORS COMPLETE!"));
 }
 
+#[test]
+fn spr05_config_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr05_config.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("YAML, TOML & .properties Parsers:      ✅ PASSED"));
+    assert!(stdout.contains("Hierarchical Precedence (CLI>Env>Prof):✅ PASSED"));
+    assert!(stdout.contains("Multi-Profile Switching (dev / prod):  ✅ PASSED"));
+    assert!(stdout.contains("Placeholder Interpolation (${k:def}):  ✅ PASSED"));
+    assert!(stdout.contains("Type-Safe @ConfigurationProperties:    ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-05-T03 TYPE-SAFE EXTERNALIZED CONFIG & PROFILES COMPLETE!"));
+}
+
 
 
 

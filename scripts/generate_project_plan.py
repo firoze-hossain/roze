@@ -312,7 +312,7 @@ s1_rows = [
     [
         ("SPR-05-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 05 (W09-W10)", 4), "Configuration", "Type-Safe Externalized Config & Profiles",
         "Hierarchical configuration binding for YAML, TOML, and .properties. Dynamic environment variables, @ConfigurationProperties, and multi-profile switching (dev, prod).",
-        "Spring Boot Configuration & Micronauat Core", ("P1 - High", 17), "6 Days", ("Planned", 9)
+        "Spring Boot Configuration & Micronauat Core", ("P1 - High", 17), "6 Days", ("Completed", 16)
     ],
     [
         ("SPR-06-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "Web & Microservices", "Reactive WebFlux-Grade HTTP/3 REST Engine",

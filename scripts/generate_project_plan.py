@@ -307,7 +307,7 @@ s1_rows = [
     [
         ("SPR-05-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 05 (W09-W10)", 4), "Metaprogramming", "Aspect-Oriented Programming (AOP) & Interceptors",
         "Declarative pointcuts, method interception (@Before, @After, @Around), and dynamic method proxy synthesis with zero reflection performance overhead.",
-        "Spring AOP / AspectJ / ByteBuddy", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Spring AOP / AspectJ / ByteBuddy", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-05-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 05 (W09-W10)", 4), "Configuration", "Type-Safe Externalized Config & Profiles",

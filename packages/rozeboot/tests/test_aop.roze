@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_aop.roze
+// ==============================================================================
+// 🌹 ROZEBOOT AOP — INTERCEPTORS & DYNAMIC PROXY SYNTHESIS SUITE (SPR-05-T02)
+// ==============================================================================
+
+import "rozeboot.aop";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-05-T02: ROZEBOOT AOP & DYNAMIC METHOD PROXY SYNTHESIS");
+    println("================================================================================");
+
+    let diag = spr05_aop_run_diagnostics();
+    spr05_aop_print_report(diag);
+
+    assert_true(diag.pointcut_matching_ok, "Declarative Pointcut Matcher Verified");
+    assert_true(diag.before_after_order_ok, "@Before/@After Onion @Order Execution Verified");
+    assert_true(diag.around_short_circuit_ok, "@Around Short-Circuit Interception Verified");
+    assert_true(diag.after_throwing_ok, "@AfterThrowing Error Recovery Verified");
+    assert_true(diag.zero_reflection_fast_path_ok, "Zero-Reflection Pre-Woven Proxy Cache Verified");
+    assert_true(diag.all_passed, "RozeBoot AOP & Interceptors 100% OPERATIONAL");
+
+    println("\n🎉 SPR-05-T02 ASPECT-ORIENTED PROGRAMMING & INTERCEPTORS COMPLETE!");
+}

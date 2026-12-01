@@ -2743,6 +2743,19 @@ fn spr05_ioc_container_suite() {
     assert!(stdout.contains("SPR-05-T01 IoC CONTAINER & DEPENDENCY INJECTION ENGINE COMPLETE!"));
 }
 
+#[test]
+fn spr05_aop_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr05_aop.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Declarative Pointcut Matcher:          ✅ PASSED"));
+    assert!(stdout.contains("@Before/@After Onion @Order Execution: ✅ PASSED"));
+    assert!(stdout.contains("@Around Short-Circuit Interception:    ✅ PASSED"));
+    assert!(stdout.contains("@AfterThrowing Error Recovery:         ✅ PASSED"));
+    assert!(stdout.contains("Zero-Reflection Pre-Woven Proxy Cache: ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-05-T02 ASPECT-ORIENTED PROGRAMMING & INTERCEPTORS COMPLETE!"));
+}
+
 
 
 

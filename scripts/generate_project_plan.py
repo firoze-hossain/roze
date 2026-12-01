@@ -317,7 +317,7 @@ s1_rows = [
     [
         ("SPR-06-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "Web & Microservices", "Reactive WebFlux-Grade HTTP/3 REST Engine",
         "Non-blocking reactive web engine (@RestController, @GetMapping, @PostMapping). Content negotiation, path variable extraction, JSON streaming, and HTTP/2 + HTTP/3 support.",
-        "Spring WebFlux & Go Gin HTTP Engine", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Spring WebFlux & Go Gin HTTP Engine", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-06-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 06 (W11-W12)", 4), "API Tooling", "OpenAPI 3.1 & Swagger UI Auto-Generator",

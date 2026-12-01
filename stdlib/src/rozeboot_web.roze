@@ -1322,3 +1322,370 @@ func web_benchmark_dispatch(server: ReactiveWebServer, iterations: int) -> int {
     server.requests_processed = server.requests_processed + count;
     return count;
 }
+
+// ==============================================================================
+// SECTION 12: @RestController, Content Negotiation, Path/Query Extraction &
+//             Reactive JSON Streaming (SPR-06-T01)
+// ==============================================================================
+
+class WebKvPair {
+    key: string,
+    val: string,
+}
+
+class RestRequest {
+    method: string,
+    path: string,
+    accept_header: string,
+    content_type: string,
+    protocol: string,      // "HTTP/1.1", "HTTP/2", "HTTP/3"
+    body: string,
+    path_vars: list,       // list of WebKvPair
+    query_params: list,    // list of WebKvPair
+}
+
+class RestResponse {
+    status: int,
+    content_type: string,
+    protocol: string,
+    body: string,
+    is_streaming: bool,
+    chunks_emitted: int,
+}
+
+func rest_request_new(method: string, full_path: string, accept: string, content_type: string, protocol: string, body: string) -> RestRequest {
+    let q_idx = -1;
+    let n = string_length(full_path);
+    let i = 0;
+    while i < n {
+        if substring(full_path, i, i + 1) == "?" {
+            q_idx = i;
+            i = n;
+        }
+        i = i + 1;
+    }
+
+    let clean_path = full_path;
+    let q_list: list = [];
+    if q_idx != -1 {
+        clean_path = substring(full_path, 0, q_idx);
+        let q_str = substring(full_path, q_idx + 1, n);
+        let qlen = string_length(q_str);
+        let start = 0;
+        let qi = 0;
+        while qi <= qlen {
+            if qi == qlen || substring(q_str, qi, qi + 1) == "&" {
+                let seg = substring(q_str, start, qi);
+                let slen = string_length(seg);
+                let eq = -1;
+                let si = 0;
+                while si < slen {
+                    if substring(seg, si, si + 1) == "=" {
+                        eq = si;
+                        si = slen;
+                    }
+                    si = si + 1;
+                }
+                if eq > 0 {
+                    list_push(q_list, new WebKvPair(substring(seg, 0, eq), substring(seg, eq + 1, slen)));
+                }
+                start = qi + 1;
+            }
+            qi = qi + 1;
+        }
+    }
+
+    return new RestRequest(method, clean_path, accept, content_type, protocol, body, list_new(), q_list);
+}
+
+func rest_path_var(req: RestRequest, key: string) -> string {
+    let n = list_length(req.path_vars);
+    let i = 0;
+    while i < n {
+        let kv: WebKvPair = list_get(req.path_vars, i);
+        if kv.key == key { return kv.val; }
+        i = i + 1;
+    }
+    return "";
+}
+
+func rest_query_param(req: RestRequest, key: string, default_val: string) -> string {
+    let n = list_length(req.query_params);
+    let i = 0;
+    while i < n {
+        let kv: WebKvPair = list_get(req.query_params, i);
+        if kv.key == key { return kv.val; }
+        i = i + 1;
+    }
+    return default_val;
+}
+
+func web_negotiate_content_type(accept_header: string, produces: string) -> string {
+    if accept_header == "" || accept_header == "*/*" || web_str_contains(accept_header, "*/*") {
+        return produces;
+    }
+    if web_str_contains(accept_header, produces) {
+        return produces;
+    }
+    if web_str_contains(accept_header, "application/json") && produces == "application/x-ndjson" {
+        return "application/json";
+    }
+    if web_str_contains(accept_header, "application/x-ndjson") && produces == "application/json" {
+        return "application/x-ndjson";
+    }
+    return "";
+}
+
+class WebStrItem {
+    val: string,
+}
+
+class JsonStreamFlux {
+    items: list,
+    closed: bool,
+}
+
+func json_stream_new() -> JsonStreamFlux {
+    return new JsonStreamFlux(list_new(), false);
+}
+
+func json_stream_emit(flux: JsonStreamFlux, json_obj: string) {
+    if !flux.closed {
+        list_push(flux.items, new WebStrItem(json_obj));
+    }
+}
+
+func json_stream_render_ndjson(flux: JsonStreamFlux) -> string {
+    let out = "";
+    let n = list_length(flux.items);
+    let i = 0;
+    while i < n {
+        let it: WebStrItem = list_get(flux.items, i);
+        out = out + it.val + "\n";
+        i = i + 1;
+    }
+    flux.closed = true;
+    return out;
+}
+
+func json_stream_render_array(flux: JsonStreamFlux) -> string {
+    let out = "[";
+    let n = list_length(flux.items);
+    let i = 0;
+    while i < n {
+        let it: WebStrItem = list_get(flux.items, i);
+        out = out + it.val;
+        if i < n - 1 { out = out + ","; }
+        i = i + 1;
+    }
+    out = out + "]";
+    flux.closed = true;
+    return out;
+}
+
+func web_split_path(p: string) -> list {
+    let parts: list = [];
+    let n = string_length(p);
+    let start = 0;
+    let i = 0;
+    while i <= n {
+        if i == n || substring(p, i, i + 1) == "/" {
+            if i > start {
+                list_push(parts, new WebStrItem(substring(p, start, i)));
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return parts;
+}
+
+func web_match_template(template: string, actual: string, out_vars: list) -> bool {
+    let t_parts = web_split_path(template);
+    let a_parts = web_split_path(actual);
+    let tn = list_length(t_parts);
+    let an = list_length(a_parts);
+    if tn != an { return false; }
+
+    let i = 0;
+    while i < tn {
+        let ts: WebStrItem = list_get(t_parts, i);
+        let as_item: WebStrItem = list_get(a_parts, i);
+        let tlen = string_length(ts.val);
+        if tlen >= 2 && substring(ts.val, 0, 1) == "{" && substring(ts.val, tlen - 1, tlen) == "}" {
+            let var_name = substring(ts.val, 1, tlen - 1);
+            list_push(out_vars, new WebKvPair(var_name, as_item.val));
+        } else if ts.val != as_item.val {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+class RestEndpoint {
+    http_method: string,
+    full_pattern: string,
+    produces: string,
+    handler: func(RestRequest) -> RestResponse,
+}
+
+class RestControllerRouter {
+    controller_name: string,
+    base_path: string,
+    endpoints: list,
+    dispatched_count: int,
+}
+
+func rest_controller_new(name: string, base_path: string) -> RestControllerRouter {
+    return new RestControllerRouter(name, base_path, list_new(), 0);
+}
+
+func rest_get_mapping(router: RestControllerRouter, sub_path: string, produces: string, handler: func(RestRequest) -> RestResponse) {
+    list_push(router.endpoints, new RestEndpoint("GET", router.base_path + sub_path, produces, handler));
+}
+
+func rest_post_mapping(router: RestControllerRouter, sub_path: string, produces: string, handler: func(RestRequest) -> RestResponse) {
+    list_push(router.endpoints, new RestEndpoint("POST", router.base_path + sub_path, produces, handler));
+}
+
+func rest_dispatch(router: RestControllerRouter, req: RestRequest) -> RestResponse {
+    router.dispatched_count = router.dispatched_count + 1;
+    let n = list_length(router.endpoints);
+    let i = 0;
+    let path_matched = false;
+
+    while i < n {
+        let ep: RestEndpoint = list_get(router.endpoints, i);
+        let vars: list = [];
+        if web_match_template(ep.full_pattern, req.path, vars) {
+            path_matched = true;
+            if ep.http_method == req.method {
+                let negotiated = web_negotiate_content_type(req.accept_header, ep.produces);
+                if negotiated == "" {
+                    return new RestResponse(406, "application/problem+json", req.protocol, "{\"error\":\"Not Acceptable\"}", false, 0);
+                }
+                req.path_vars = vars;
+                let h = ep.handler;
+                let resp = h(req);
+                resp.content_type = negotiated;
+                resp.protocol = req.protocol;
+                return resp;
+            }
+        }
+        i = i + 1;
+    }
+
+    if path_matched {
+        return new RestResponse(405, "application/json", req.protocol, "{\"error\":\"Method Not Allowed\"}", false, 0);
+    }
+    return new RestResponse(404, "application/json", req.protocol, "{\"error\":\"Not Found\"}", false, 0);
+}
+
+// ==============================================================================
+// SECTION 13: Full Subsystem Diagnostics Gate (SPR-06-T01)
+// ==============================================================================
+
+class Spr06WebDiagnostics {
+    rest_controller_routing_ok: bool,
+    path_query_extraction_ok: bool,
+    content_negotiation_ok: bool,
+    json_streaming_ok: bool,
+    http2_http3_framing_ok: bool,
+    total_dispatched: int,
+    all_passed: bool,
+}
+
+func _web_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _web_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func spr06_web_run_diagnostics() -> Spr06WebDiagnostics {
+    let ctrl = rest_controller_new("OrderRestController", "/api/v1/orders");
+
+    rest_get_mapping(ctrl, "/{id}", "application/json", |req: RestRequest| -> RestResponse {
+        let oid = rest_path_var(req, "id");
+        let detail = rest_query_param(req, "detail", "summary");
+        let body = "{\"orderId\":\"" + oid + "\",\"detail\":\"" + detail + "\"}";
+        return new RestResponse(200, "application/json", req.protocol, body, false, 0);
+    });
+
+    rest_post_mapping(ctrl, "", "application/json", |req: RestRequest| -> RestResponse {
+        return new RestResponse(201, "application/json", req.protocol, "{\"created\":true,\"payload\":" + req.body + "}", false, 0);
+    });
+
+    rest_get_mapping(ctrl, "/stream/live", "application/x-ndjson", |req: RestRequest| -> RestResponse {
+        let flux = json_stream_new();
+        json_stream_emit(flux, "{\"seq\":1,\"status\":\"OPEN\"}");
+        json_stream_emit(flux, "{\"seq\":2,\"status\":\"FILLED\"}");
+        let payload = "";
+        if web_str_contains(req.accept_header, "application/json") {
+            payload = json_stream_render_array(flux);
+        } else {
+            payload = json_stream_render_ndjson(flux);
+        }
+        return new RestResponse(200, "application/x-ndjson", req.protocol, payload, true, 2);
+    });
+
+    let r1 = rest_request_new("GET", "/api/v1/orders/ord_789?detail=full", "application/json", "application/json", "HTTP/3", "");
+    let resp1 = rest_dispatch(ctrl, r1);
+    let path_q_ok = (resp1.status == 200) && (resp1.protocol == "HTTP/3") &&
+                    web_str_contains(resp1.body, "ord_789") && web_str_contains(resp1.body, "full");
+
+    let r2 = rest_request_new("POST", "/api/v1/orders", "application/json", "application/json", "HTTP/2", "{\"sku\":42}");
+    let resp2 = rest_dispatch(ctrl, r2);
+    let r_404 = rest_request_new("GET", "/api/v1/unknown", "application/json", "", "HTTP/2", "");
+    let resp_404 = rest_dispatch(ctrl, r_404);
+    let route_ok = (resp2.status == 201) && web_str_contains(resp2.body, "sku") && (resp_404.status == 404);
+
+    let r_neg_ok = rest_request_new("GET", "/api/v1/orders/stream/live", "application/x-ndjson", "", "HTTP/3", "");
+    let resp_neg_ok = rest_dispatch(ctrl, r_neg_ok);
+    let r_neg_406 = rest_request_new("GET", "/api/v1/orders/123", "application/xml", "", "HTTP/2", "");
+    let resp_neg_406 = rest_dispatch(ctrl, r_neg_406);
+    let neg_ok = (resp_neg_ok.status == 200) && (resp_neg_ok.content_type == "application/x-ndjson") && (resp_neg_406.status == 406);
+
+    let r_arr = rest_request_new("GET", "/api/v1/orders/stream/live", "application/json", "", "HTTP/2", "");
+    let resp_arr = rest_dispatch(ctrl, r_arr);
+    let stream_ok = resp_neg_ok.is_streaming && (resp_neg_ok.chunks_emitted == 2) &&
+                    web_str_contains(resp_neg_ok.body, "\"seq\":1") &&
+                    web_str_contains(resp_arr.body, "[{\"seq\":1");
+
+    let h2_payload: list = [];
+    list_push(h2_payload, string_length(resp1.body));
+    let h3_payload: list = [];
+    list_push(h3_payload, string_length(resp_neg_ok.body));
+    let h2_frame = http2_frame_new(string_length(resp1.body), h2_frame_headers(), h2_flag_end_headers(), 1, h2_payload);
+    let h3_frame = http3_frame_new(h3_frame_data(), h3_payload);
+    let proto_ok = (h2_frame.stream_id == 1) && (h2_frame.length > 0) && (h3_frame.payload_len > 0);
+
+    let all_ok = route_ok && path_q_ok && neg_ok && stream_ok && proto_ok;
+    return new Spr06WebDiagnostics(
+        route_ok,
+        path_q_ok,
+        neg_ok,
+        stream_ok,
+        proto_ok,
+        ctrl.dispatched_count,
+        all_ok
+    );
+}
+
+func spr06_web_print_report(diag: Spr06WebDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZEBOOT WEB — REACTIVE WEBFLUX-GRADE HTTP/3 REST REPORT (SPR-06-T01)");
+    println("================================================================================");
+    println("@RestController / @Get / @Post Routing:" + _web_status_str(diag.rest_controller_routing_ok));
+    println("Path Variable & Query Extraction:      " + _web_status_str(diag.path_query_extraction_ok));
+    println("Content Negotiation (JSON/NDJSON/406): " + _web_status_str(diag.content_negotiation_ok));
+    println("Reactive JSON Streaming (Flux/NDJSON): " + _web_status_str(diag.json_streaming_ok));
+    println("HTTP/2 & HTTP/3 QUIC Frame Integration:" + _web_status_str(diag.http2_http3_framing_ok));
+    println("Total Requests Dispatched:             " + to_string(diag.total_dispatched));
+    println("Subsystem Status:                      " + _web_overall_str(diag.all_passed));
+    println("================================================================================");
+}

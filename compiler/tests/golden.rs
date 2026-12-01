@@ -2769,6 +2769,19 @@ fn spr05_config_suite() {
     assert!(stdout.contains("SPR-05-T03 TYPE-SAFE EXTERNALIZED CONFIG & PROFILES COMPLETE!"));
 }
 
+#[test]
+fn spr06_web_rest_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr06_web_rest.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("@RestController / @Get / @Post Routing:✅ PASSED"));
+    assert!(stdout.contains("Path Variable & Query Extraction:      ✅ PASSED"));
+    assert!(stdout.contains("Content Negotiation (JSON/NDJSON/406): ✅ PASSED"));
+    assert!(stdout.contains("Reactive JSON Streaming (Flux/NDJSON): ✅ PASSED"));
+    assert!(stdout.contains("HTTP/2 & HTTP/3 QUIC Frame Integration:✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T01 REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE COMPLETE!"));
+}
+
 
 
 

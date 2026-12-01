@@ -5659,6 +5659,24 @@ fn native_spr05_config_suite() {
     assert!(stdout.contains("SPR-05-T03 TYPE-SAFE EXTERNALIZED CONFIG & PROFILES COMPLETE!"));
 }
 
+#[test]
+fn native_spr06_web_rest_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr06_web_rest.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr06_web_rest.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr06_web_rest_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("@RestController / @Get / @Post Routing:✅ PASSED"));
+    assert!(stdout.contains("Path Variable & Query Extraction:      ✅ PASSED"));
+    assert!(stdout.contains("Content Negotiation (JSON/NDJSON/406): ✅ PASSED"));
+    assert!(stdout.contains("Reactive JSON Streaming (Flux/NDJSON): ✅ PASSED"));
+    assert!(stdout.contains("HTTP/2 & HTTP/3 QUIC Frame Integration:✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-06-T01 REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE COMPLETE!"));
+}
+
 
 
 

@@ -1,0 +1,33 @@
+// packages/rozeboot/tests/test_web_rest.roze
+// ==============================================================================
+// 🌹 ROZEBOOT WEB — REACTIVE WEBFLUX-GRADE HTTP/3 REST SUITE (SPR-06-T01)
+// ==============================================================================
+
+import "rozeboot.web";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-06-T01: REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE");
+    println("================================================================================");
+
+    let diag = spr06_web_run_diagnostics();
+    spr06_web_print_report(diag);
+
+    assert_true(diag.rest_controller_routing_ok, "@RestController / @GetMapping / @PostMapping Verified");
+    assert_true(diag.path_query_extraction_ok, "Path Variable & Query Parameter Extraction Verified");
+    assert_true(diag.content_negotiation_ok, "Content Negotiation (JSON / NDJSON / 406) Verified");
+    assert_true(diag.json_streaming_ok, "Reactive JSON Streaming (Flux / NDJSON) Verified");
+    assert_true(diag.http2_http3_framing_ok, "HTTP/2 & HTTP/3 QUIC Frame Integration Verified");
+    assert_true(diag.all_passed, "RozeBoot Reactive WebFlux-Grade HTTP/3 Engine 100% OPERATIONAL");
+
+    println("\n🎉 SPR-06-T01 REACTIVE WEBFLUX-GRADE HTTP/3 REST ENGINE COMPLETE!");
+}

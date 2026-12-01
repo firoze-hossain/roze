@@ -337,7 +337,7 @@ s1_rows = [
     [
         ("SPR-07-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Persistence & ORM", "Enterprise ORM, Query DSL & ACID Transactions",
         "Entity relationship mapping (@Entity, @Table, @OneToMany), type-safe Query DSL, migration engine, and declarative transaction management (@Transactional) with ACID semantics.",
-        "Hibernate 6.6 / Spring Data JPA / Diesel", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Hibernate 6.6 / Spring Data JPA / Diesel", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-07-T03", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 07 (W13-W14)", 4), "Observability", "Actuator, Prometheus & OpenTelemetry Distributed Tracing",

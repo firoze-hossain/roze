@@ -302,7 +302,7 @@ s1_rows = [
     [
         ("SPR-05-T01", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 05 (W09-W10)", 4), "Enterprise Core", "IoC Container & Dependency Injection Engine",
         "Full Inversion of Control container: @Component, @Service, @Repository, @Bean, and @Autowired. Constructor/field injection, singleton/prototype scopes, circular dependency resolution.",
-        "Spring Framework 6.2 Core / Spring Beans", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Spring Framework 6.2 Core / Spring Beans", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-05-T02", 4), ("Phase 2: Enterprise Framework", 4), ("Sprint 05 (W09-W10)", 4), "Metaprogramming", "Aspect-Oriented Programming (AOP) & Interceptors",

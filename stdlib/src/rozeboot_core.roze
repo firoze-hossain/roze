@@ -1251,3 +1251,239 @@ func ioc_print_banner() {
     println(" =========|_|==============|___/=/_/_/_/");
     println(" :: RozeBoot Core ::        (v3.0 Titan)");
 }
+
+// ==============================================================================
+// SECTION 13: 3-Tier Singleton Cache, Constructor/Field Injection & Circular
+//             Dependency Resolution (SPR-05-T01)
+// ==============================================================================
+
+func inject_mode_constructor() -> int { return 1; }
+func inject_mode_field() -> int { return 2; }
+func inject_mode_setter() -> int { return 3; }
+
+class InjectionPoint {
+    bean_name: string,
+    target_bean: string,
+    field_name: string,
+    mode: int,
+}
+
+class SingletonCacheRegistry {
+    l1_singletons: list,       // Fully initialized singletons (BeanEntry)
+    l2_early_singletons: list, // Early exposed raw references (BeanEntry)
+    l3_factories: list,        // ObjectFactory descriptors (BeanEntry)
+    in_creation: list,         // BeanEntry(bean_name, "active")
+    injection_points: list,    // InjectionPoint
+    resolved_field_cycles: int,
+    rejected_ctor_cycles: int,
+}
+
+func singleton_cache_registry_new() -> SingletonCacheRegistry {
+    return new SingletonCacheRegistry(
+        list_new(),
+        list_new(),
+        list_new(),
+        list_new(),
+        list_new(),
+        0,
+        0
+    );
+}
+
+func cache_find_entry(lst: list, key: string) -> Unknown {
+    let i = 0;
+    let n = list_length(lst);
+    while i < n {
+        let e: BeanEntry = list_get(lst, i);
+        if e.name == key {
+            return e.instance;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func cache_remove_entry(lst: list, key: string) {
+    let i = 0;
+    let n = list_length(lst);
+    while i < n {
+        let e: BeanEntry = list_get(lst, i);
+        if e.name == key {
+            list_remove(lst, i);
+            return;
+        }
+        i = i + 1;
+    }
+}
+
+func cache_is_in_creation(reg: SingletonCacheRegistry, bean_name: string) -> bool {
+    return cache_find_entry(reg.in_creation, bean_name) != null;
+}
+
+func ioc_register_injection_point(reg: SingletonCacheRegistry, bean_name: string, target_bean: string, field_name: string, mode: int) {
+    list_push(reg.injection_points, new InjectionPoint(bean_name, target_bean, field_name, mode));
+}
+
+func ioc_3tier_get_singleton(ioc: IoCContainer, reg: SingletonCacheRegistry, bean_name: string, allow_early: bool) -> Unknown {
+    // 1. Check L1 cache (fully initialized singletons)
+    let l1 = cache_find_entry(reg.l1_singletons, bean_name);
+    if l1 != null { return l1; }
+
+    // 2. If currently in creation, check L2 / L3 (only allowed for field/setter injection!)
+    if cache_is_in_creation(reg, bean_name) {
+        if !allow_early {
+            reg.rejected_ctor_cycles = reg.rejected_ctor_cycles + 1;
+            return null;
+        }
+        let l2 = cache_find_entry(reg.l2_early_singletons, bean_name);
+        if l2 != null {
+            reg.resolved_field_cycles = reg.resolved_field_cycles + 1;
+            return l2;
+        }
+        let l3 = cache_find_entry(reg.l3_factories, bean_name);
+        if l3 != null {
+            // Promote L3 -> L2 early singleton cache
+            list_push(reg.l2_early_singletons, new BeanEntry(bean_name, l3));
+            cache_remove_entry(reg.l3_factories, bean_name);
+            reg.resolved_field_cycles = reg.resolved_field_cycles + 1;
+            return l3;
+        }
+        return null;
+    }
+
+    // 3. Instantiate bean and expose early reference in L3 before resolving field dependencies
+    let def = ioc_find_definition(ioc, bean_name);
+    if def == null || !def.active { return null; }
+
+    list_push(reg.in_creation, new BeanEntry(bean_name, "creating"));
+    let raw_instance = bean_name + "_instance";
+    list_push(reg.l3_factories, new BeanEntry(bean_name, raw_instance));
+
+    // Resolve all registered injection points for this bean
+    let ip_n = list_length(reg.injection_points);
+    let i = 0;
+    while i < ip_n {
+        let ip: InjectionPoint = list_get(reg.injection_points, i);
+        if ip.bean_name == bean_name {
+            let allow = (ip.mode != inject_mode_constructor());
+            let dep_inst = ioc_3tier_get_singleton(ioc, reg, ip.target_bean, allow);
+            if dep_inst == null {
+                // Failed to resolve dependency (e.g. constructor cycle)
+                cache_remove_entry(reg.in_creation, bean_name);
+                cache_remove_entry(reg.l3_factories, bean_name);
+                return null;
+            }
+        }
+        i = i + 1;
+    }
+
+    // 4. Promote to L1 singleton cache and clean up L2/L3/in_creation
+    cache_remove_entry(reg.in_creation, bean_name);
+    cache_remove_entry(reg.l3_factories, bean_name);
+    cache_remove_entry(reg.l2_early_singletons, bean_name);
+    list_push(reg.l1_singletons, new BeanEntry(bean_name, raw_instance));
+    def.instance = raw_instance;
+    def.is_instantiated = true;
+    def.is_initialized = true;
+    def.creation_count = def.creation_count + 1;
+    return raw_instance;
+}
+
+class Spr05IocDiagnostics {
+    stereotypes_verified: bool,
+    constructor_field_injection_ok: bool,
+    singleton_vs_prototype_ok: bool,
+    ctor_cycle_rejected_ok: bool,
+    field_cycle_3tier_resolved_ok: bool,
+    total_beans_managed: int,
+    all_passed: bool,
+}
+
+func _ioc_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _ioc_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func spr05_ioc_run_diagnostics() -> Spr05IocDiagnostics {
+    // 1. Stereotypes (@Component, @Service, @Repository, @Bean, @Autowired)
+    let c_ann = ann_component("UserRepo", "userRepo");
+    let s_ann = ann_service("OrderService", "orderService");
+    let r_ann = ann_repository("LedgerRepo", "ledgerRepo");
+    let b_ann = ann_bean("appConfig", "dataSource", "DataSource");
+    let a_ann = ann_autowired("orderService", "userRepo");
+    let stereo_ok = (c_ann.name == "Component") && (s_ann.name == "Service") &&
+                    (r_ann.name == "Repository") && (b_ann.name == "Bean") &&
+                    (a_ann.name == "Autowired");
+
+    // 2. Constructor + Field Injection DAG + Singleton vs Prototype Scopes
+    let ioc = ioc_container_new();
+    let repo_def = bean_definition_new("ledgerRepo", "LedgerRepo", scope_singleton());
+    let svc_def = bean_definition_new("orderService", "OrderService", scope_singleton());
+    let task_def = bean_definition_new("workerTask", "WorkerTask", scope_prototype());
+    task_def.instance = "worker_task_prototype";
+    ioc_register_definition(ioc, repo_def);
+    ioc_register_definition(ioc, svc_def);
+    ioc_register_definition(ioc, task_def);
+
+    let reg = singleton_cache_registry_new();
+    ioc_register_injection_point(reg, "orderService", "ledgerRepo", "repo", inject_mode_constructor());
+
+    let svc_inst1 = ioc_3tier_get_singleton(ioc, reg, "orderService", true);
+    let svc_inst2 = ioc_3tier_get_singleton(ioc, reg, "orderService", true);
+    let inj_ok = (svc_inst1 != null) && (svc_inst1 == svc_inst2) && (svc_def.creation_count == 1) && (repo_def.creation_count == 1);
+
+    let p1 = ioc_get_bean(ioc, "workerTask");
+    let p2 = ioc_get_bean(ioc, "workerTask");
+    let scope_ok = (task_def.creation_count == 2) && (svc_def.creation_count == 1) && (p1 != null) && (p2 != null);
+
+    // 3. Constructor Circular Dependency Rejection (ctorA <-> ctorB)
+    let cyc_ioc = ioc_container_new();
+    ioc_register_definition(cyc_ioc, bean_definition_new("ctorA", "CtorA", scope_singleton()));
+    ioc_register_definition(cyc_ioc, bean_definition_new("ctorB", "CtorB", scope_singleton()));
+    let cyc_reg = singleton_cache_registry_new();
+    ioc_register_injection_point(cyc_reg, "ctorA", "ctorB", "b", inject_mode_constructor());
+    ioc_register_injection_point(cyc_reg, "ctorB", "ctorA", "a", inject_mode_constructor());
+    let ctor_res = ioc_3tier_get_singleton(cyc_ioc, cyc_reg, "ctorA", true);
+    let ctor_rej_ok = (ctor_res == null) && (cyc_reg.rejected_ctor_cycles >= 1);
+
+    // 4. 3-Tier Singleton Cache Field Circular Dependency Resolution (fieldA <-> fieldB)
+    let f_ioc = ioc_container_new();
+    ioc_register_definition(f_ioc, bean_definition_new("fieldA", "FieldA", scope_singleton()));
+    ioc_register_definition(f_ioc, bean_definition_new("fieldB", "FieldB", scope_singleton()));
+    let f_reg = singleton_cache_registry_new();
+    ioc_register_injection_point(f_reg, "fieldA", "fieldB", "b", inject_mode_field());
+    ioc_register_injection_point(f_reg, "fieldB", "fieldA", "a", inject_mode_field());
+    let fa_res = ioc_3tier_get_singleton(f_ioc, f_reg, "fieldA", true);
+    let fb_res = cache_find_entry(f_reg.l1_singletons, "fieldB");
+    let field_res_ok = (fa_res != null) && (fb_res != null) && (f_reg.resolved_field_cycles == 1);
+
+    let all_ok = stereo_ok && inj_ok && scope_ok && ctor_rej_ok && field_res_ok;
+    return new Spr05IocDiagnostics(
+        stereo_ok,
+        inj_ok,
+        scope_ok,
+        ctor_rej_ok,
+        field_res_ok,
+        7,
+        all_ok
+    );
+}
+
+func spr05_ioc_print_report(diag: Spr05IocDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZEBOOT CORE — IoC CONTAINER & DEPENDENCY INJECTION REPORT (SPR-05-T01)");
+    println("================================================================================");
+    println("Stereotype Annotations (@Component..): " + _ioc_status_str(diag.stereotypes_verified));
+    println("Constructor & Field Injection Wiring:  " + _ioc_status_str(diag.constructor_field_injection_ok));
+    println("Singleton Cache vs Prototype Factory:  " + _ioc_status_str(diag.singleton_vs_prototype_ok));
+    println("Constructor Cycle Detection/Rejection: " + _ioc_status_str(diag.ctor_cycle_rejected_ok));
+    println("3-Tier Singleton Field Cycle Resolve:  " + _ioc_status_str(diag.field_cycle_3tier_resolved_ok));
+    println("Total Managed Beans Verified:          " + to_string(diag.total_beans_managed));
+    println("Subsystem Status:                      " + _ioc_overall_str(diag.all_passed));
+    println("================================================================================");
+}

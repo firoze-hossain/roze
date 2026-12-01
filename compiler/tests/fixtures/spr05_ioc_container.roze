@@ -1,0 +1,33 @@
+// compiler/tests/fixtures/spr05_ioc_container.roze
+// ==============================================================================
+// 🌹 ROZEBOOT CORE — IoC CONTAINER & DEPENDENCY INJECTION SUITE (SPR-05-T01)
+// ==============================================================================
+
+import "rozeboot.core";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-05-T01: ROZEBOOT IoC CONTAINER & DEPENDENCY INJECTION ENGINE");
+    println("================================================================================");
+
+    let diag = spr05_ioc_run_diagnostics();
+    spr05_ioc_print_report(diag);
+
+    assert_true(diag.stereotypes_verified, "Stereotypes (@Component, @Service, @Repository, @Bean, @Autowired) Verified");
+    assert_true(diag.constructor_field_injection_ok, "Constructor & Field Injection Wiring Verified");
+    assert_true(diag.singleton_vs_prototype_ok, "Singleton Caching vs Prototype Factory Verified");
+    assert_true(diag.ctor_cycle_rejected_ok, "Constructor Circular Dependency Detection Verified");
+    assert_true(diag.field_cycle_3tier_resolved_ok, "3-Tier Singleton Cache Field Cycle Resolution Verified");
+    assert_true(diag.all_passed, "RozeBoot IoC Container & DI Engine 100% OPERATIONAL");
+
+    println("\n🎉 SPR-05-T01 IoC CONTAINER & DEPENDENCY INJECTION ENGINE COMPLETE!");
+}

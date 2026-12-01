@@ -2730,6 +2730,19 @@ fn milestone_gate_g1_core_storage_suite() {
     assert!(stdout.contains("MILESTONE GATE G1 VERIFICATION COMPLETE: PHASE 1 CORE & STORAGE CERTIFIED!"));
 }
 
+#[test]
+fn spr05_ioc_container_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr05_ioc_container.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Stereotype Annotations (@Component..): ✅ PASSED"));
+    assert!(stdout.contains("Constructor & Field Injection Wiring:  ✅ PASSED"));
+    assert!(stdout.contains("Singleton Cache vs Prototype Factory:  ✅ PASSED"));
+    assert!(stdout.contains("Constructor Cycle Detection/Rejection: ✅ PASSED"));
+    assert!(stdout.contains("3-Tier Singleton Field Cycle Resolve:  ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-05-T01 IoC CONTAINER & DEPENDENCY INJECTION ENGINE COMPLETE!"));
+}
+
 
 
 

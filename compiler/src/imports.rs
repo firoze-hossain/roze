@@ -198,6 +198,9 @@ const STORAGE_WAL_DISPLAY_NAME: &str = "storage_wal (built-in)";
 const STORAGE_BUFFER_POOL_SOURCE: &str = include_str!("../../stdlib/src/storage_buffer_pool.roze");
 const STORAGE_BUFFER_POOL_DISPLAY_NAME: &str = "storage_buffer_pool (built-in)";
 
+const POLARS_DATA_SOURCE: &str = include_str!("../../packages/roze-data/src/lib.roze");
+const POLARS_DATA_DISPLAY_NAME: &str = "roze-data (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -417,6 +420,11 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         }
         "roze-storage" | "roze-storage::lib" | "roze::storage" | "roze.storage" | "roze_storage" | "storage" => {
             Some("roze-storage/src/lib.roze".to_string())
+        }
+        "roze-data" | "roze-data::lib" | "roze::data" | "roze.data" | "roze_data"
+        | "polars" | "roze-polars" | "roze::polars" | "roze_polars"
+        | "arrow" | "roze::arrow" | "roze-arrow" | "dataframe" | "parquet" => {
+            Some("roze-data/src/lib.roze".to_string())
         }
         _ => None,
     };
@@ -746,6 +754,11 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
         || path == "storage.buffer_pool" || path == "storage::buffer_pool" || path == "roze_storage_buffer_pool" || path == "storage_buffer_pool"
         || path == "buffer_pool" || path == "lru_k" {
         return Ok((STORAGE_BUFFER_POOL_SOURCE.to_string(), STORAGE_BUFFER_POOL_DISPLAY_NAME.to_string()));
+    }
+    if path == "roze-data" || path == "roze-data::lib" || path == "roze::data" || path == "roze.data" || path == "roze_data"
+        || path == "polars" || path == "roze-polars" || path == "roze::polars" || path == "roze_polars"
+        || path == "arrow" || path == "roze::arrow" || path == "roze-arrow" || path == "dataframe" || path == "parquet" {
+        return Ok((POLARS_DATA_SOURCE.to_string(), POLARS_DATA_DISPLAY_NAME.to_string()));
     }
 
     let primary_path: PathBuf = if path.ends_with(".roze") {

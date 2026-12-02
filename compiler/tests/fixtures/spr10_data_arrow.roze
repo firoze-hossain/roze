@@ -1,0 +1,214 @@
+// compiler/tests/fixtures/spr10_data_arrow.roze
+// SPR-10-T03: Polars-Grade DataFrame & Apache Arrow Zero-Copy IPC Suite
+
+import "polars";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func approx_eq(a: float, b: float, eps: float) -> bool {
+    let d = a - b;
+    if d < 0.0 { d = 0.0 - d; }
+    return d <= eps;
+}
+
+func test_suite_1_arrow_columnar_and_zero_copy_slice() {
+    let ids = list_new();
+    list_push(ids, 101); list_push(ids, 102); list_push(ids, 103); list_push(ids, 104);
+    let s_id = series_from_i64_list("id", ids);
+
+    let s_score = series_new_f64("score", 4);
+    s_score.set_f64(0, 95.5); s_score.set_f64(1, 82.0); s_score.set_f64(2, 77.5); s_score.set_f64(3, 91.0);
+
+    let active = list_new();
+    list_push(active, true); list_push(active, false); list_push(active, true); list_push(active, true);
+    let s_active = series_from_bool_list("active", active);
+
+    let names = str_list_new();
+    str_list_push(names, "Alice"); str_list_push(names, "Bob"); str_list_push(names, "Carol"); str_list_push(names, "Dave");
+    let s_name = series_from_str_list("name", names);
+
+    // Null bitmap check
+    arrow_array_set_null(s_score.array, 2);
+    assert_true(s_score.null_count() == 1, "null_count == 1");
+    assert_true(s_score.is_null_at(2), "row 2 is null");
+    assert_true(!s_score.is_null_at(0), "row 0 is valid");
+
+    // Zero-copy slice shares underlying ArrowBuffer addr
+    let sliced = s_score.slice(1, 2);
+    assert_true(sliced.len() == 2, "slice len == 2");
+    assert_true(sliced.array.data.addr == s_score.array.data.addr, "zero-copy slice shares data buffer addr");
+    assert_true(approx_eq(sliced.get_f64(0), 82.0, 0.001), "sliced[0] == 82.0");
+    assert_true(sliced.is_null_at(1), "sliced[1] preserves null");
+    assert_true(s_id.get_i64(3) == 104, "i64[3] == 104");
+    assert_true(s_active.get_bool(1) == false, "bool[1] == false");
+    assert_true(s_name.get_str(2) == "Carol", "utf8[2] == Carol");
+
+    println("SUITE 1 PASSED: Arrow Columnar Layout, Validity Bitmap & Zero-Copy Slicing");
+}
+
+func test_suite_2_arrow_zero_copy_ipc() {
+    let cols = list_new();
+    let ids = list_new();
+    list_push(ids, 1); list_push(ids, 2); list_push(ids, 3);
+    list_push(cols, series_from_i64_list("id", ids));
+
+    let s_vals = series_new_f64("val", 3);
+    s_vals.set_f64(0, 10.5); s_vals.set_f64(1, 20.25); s_vals.set_f64(2, 30.75);
+    list_push(cols, s_vals);
+
+    let tags = str_list_new();
+    str_list_push(tags, "alpha"); str_list_push(tags, "beta"); str_list_push(tags, "gamma");
+    list_push(cols, series_from_str_list("tag", tags));
+
+    let df = df_from_series(cols);
+    let ipc_buf = df.to_ipc();
+    assert_true(arrow_buf_read_str(ipc_buf, 0, 6) == "ARROW1", "Arrow IPC header magic");
+
+    let restored = df_from_ipc_zero_copy(ipc_buf);
+    assert_true(restored.height() == 3, "IPC restored 3 rows");
+    assert_true(restored.width() == 3, "IPC restored 3 cols");
+    // Verify true zero-copy: restored column buffers point directly into ipc_buf
+    assert_true(restored.column("val").array.data.addr == ipc_buf.addr, "IPC zero-copy buffer addr match");
+    assert_true(restored.column("id").get_i64(2) == 3, "IPC i64[2] == 3");
+    assert_true(approx_eq(restored.column("val").get_f64(1), 20.25, 0.001), "IPC f64[1] == 20.25");
+    assert_true(restored.column("tag").get_str(2) == "gamma", "IPC utf8[2] == gamma");
+
+    println("SUITE 2 PASSED: Zero-Copy Apache Arrow IPC Serialization & Deserialization");
+}
+
+func test_suite_3_simd_filter_and_vector_ops() {
+    // 10 rows to exercise 8-wide SIMD unrolled loop + tail
+    let s_vals = series_new_f64("score", 10);
+    let ids = list_new();
+    let i = 0;
+    while i < 10 {
+        list_push(ids, i + 1);
+        s_vals.set_f64(i, data_int_to_float((i + 1) * 10));
+        i = i + 1;
+    }
+    let cols = list_new();
+    list_push(cols, series_from_i64_list("id", ids));
+    list_push(cols, s_vals);
+    let df = df_from_series(cols);
+
+    let m_gt = series_gt_f64(df.column("score"), 30.0);
+    let m_lt = series_lt_f64(df.column("score"), 80.0);
+    let m_and = mask_and(m_gt, m_lt);
+    assert_true(mask_popcount(m_and) == 4, "SIMD filter 30 < score < 80 matches 4 rows");
+
+    let filtered = df.filter(m_and);
+    assert_true(filtered.height() == 4, "filtered height == 4");
+    assert_true(approx_eq(filtered.column("score").get_f64(0), 40.0, 0.001), "filtered[0] == 40.0");
+    assert_true(approx_eq(filtered.column("score").get_f64(3), 70.0, 0.001), "filtered[3] == 70.0");
+
+    let scaled = series_scale_f64(filtered.column("score"), 0.5, "half_score");
+    assert_true(approx_eq(scaled.sum_f64(), 110.0, 0.001), "scaled sum == 110.0");
+
+    println("SUITE 3 PASSED: SIMD-Accelerated Query Filter & Vector Arithmetic");
+}
+
+func test_suite_4_groupby_sort_join_and_stats() {
+    let dept = str_list_new();
+    str_list_push(dept, "eng"); str_list_push(dept, "sales"); str_list_push(dept, "eng");
+    str_list_push(dept, "sales"); str_list_push(dept, "eng");
+
+    let s_sal_in = series_new_f64("salary", 5);
+    s_sal_in.set_f64(0, 100.0); s_sal_in.set_f64(1, 80.0); s_sal_in.set_f64(2, 120.0);
+    s_sal_in.set_f64(3, 90.0); s_sal_in.set_f64(4, 140.0);
+
+    let cols = list_new();
+    list_push(cols, series_from_str_list("dept", dept));
+    list_push(cols, s_sal_in);
+    let df = df_from_series(cols);
+
+    // Statistical aggregators
+    let s_sal = df.column("salary");
+    assert_true(approx_eq(s_sal.sum_f64(), 530.0, 0.001), "sum == 530");
+    assert_true(approx_eq(s_sal.mean(), 106.0, 0.001), "mean == 106");
+    assert_true(approx_eq(s_sal.min_f64(), 80.0, 0.001), "min == 80");
+    assert_true(approx_eq(s_sal.max_f64(), 140.0, 0.001), "max == 140");
+    assert_true(approx_eq(s_sal.median(), 100.0, 0.001), "median == 100");
+    assert_true(df.column("dept").n_unique() == 2, "n_unique(dept) == 2");
+
+    let desc = df_describe(df);
+    assert_true(desc.height() == 6, "describe has 6 rows");
+
+    // GroupBy sum & mean
+    let gb = df.group_by("dept");
+    assert_true(gb.num_groups() == 2, "2 groups");
+    let g_sum = gb.agg_sum("salary");
+    assert_true(g_sum.column("dept").get_str(0) == "eng", "group 0 is eng");
+    assert_true(approx_eq(g_sum.column("salary_sum").get_f64(0), 360.0, 0.001), "eng sum == 360");
+    assert_true(approx_eq(g_sum.column("salary_sum").get_f64(1), 170.0, 0.001), "sales sum == 170");
+
+    let g_mean = gb.agg_mean("salary");
+    assert_true(approx_eq(g_mean.column("salary_mean").get_f64(0), 120.0, 0.001), "eng mean == 120");
+
+    // Sort descending
+    let sorted = df.sort("salary", true);
+    assert_true(approx_eq(sorted.column("salary").get_f64(0), 140.0, 0.001), "sort desc[0] == 140");
+    assert_true(approx_eq(sorted.column("salary").get_f64(4), 80.0, 0.001), "sort desc[4] == 80");
+
+    // Hash Join
+    let r_dept = str_list_new();
+    str_list_push(r_dept, "eng"); str_list_push(r_dept, "sales");
+    let r_floor = list_new();
+    list_push(r_floor, 4); list_push(r_floor, 2);
+    let r_cols = list_new();
+    list_push(r_cols, series_from_str_list("dept", r_dept));
+    list_push(r_cols, series_from_i64_list("floor", r_floor));
+    let right_df = df_from_series(r_cols);
+
+    let joined = df.join_inner(right_df, "dept");
+    assert_true(joined.height() == 5, "inner join preserves 5 rows");
+    assert_true(joined.column("floor").get_i64(0) == 4, "eng floor == 4");
+    assert_true(joined.column("floor").get_i64(1) == 2, "sales floor == 2");
+
+    println("SUITE 4 PASSED: Polars GroupBy, Hash Join, Sorting & Statistical Aggregators");
+}
+
+func test_suite_5_csv_and_parquet() {
+    let csv_input = "id,name,score,passed\n1,\"Alice, A.\",98.5,true\n2,Bob,,false\n3,Carol,87.0,true\n";
+    let df = df_read_csv(csv_input, true, ",");
+    assert_true(df.height() == 3, "CSV parsed 3 rows");
+    assert_true(df.width() == 4, "CSV parsed 4 cols");
+    assert_true(df.column("id").dtype() == arrow_int64(), "CSV inferred id=int64");
+    assert_true(df.column("score").dtype() == arrow_float64(), "CSV inferred score=float64");
+    assert_true(df.column("passed").dtype() == arrow_bool(), "CSV inferred passed=bool");
+    assert_true(df.column("name").get_str(0) == "Alice, A.", "CSV unquoted embedded comma");
+    assert_true(df.column("score").is_null_at(1), "CSV empty cell -> null");
+    assert_true(approx_eq(df.column("score").get_f64(0), 98.5, 0.001), "CSV score[0] == 98.5");
+
+    let csv_out = df.to_csv();
+    assert_true(string_contains(csv_out, "\"Alice, A.\""), "CSV writer quotes comma");
+
+    // Apache Parquet binary roundtrip
+    let pq_buf = df.to_parquet();
+    assert_true(arrow_buf_read_str(pq_buf, 0, 4) == "PAR1", "Parquet header magic PAR1");
+    assert_true(arrow_buf_read_str(pq_buf, pq_buf.len - 4, 4) == "PAR1", "Parquet footer magic PAR1");
+
+    let pq_df = df_read_parquet(pq_buf);
+    assert_true(pq_df.height() == 3, "Parquet restored 3 rows");
+    assert_true(pq_df.width() == 4, "Parquet restored 4 cols");
+    assert_true(pq_df.column("id").get_i64(2) == 3, "Parquet id[2] == 3");
+    assert_true(pq_df.column("name").get_str(0) == "Alice, A.", "Parquet utf8[0] == Alice, A.");
+    assert_true(pq_df.column("score").is_null_at(1), "Parquet preserves null bitmap");
+    assert_true(approx_eq(pq_df.column("score").get_f64(2), 87.0, 0.001), "Parquet score[2] == 87.0");
+    assert_true(pq_df.column("passed").get_bool(1) == false, "Parquet bool[1] == false");
+
+    println("SUITE 5 PASSED: RFC 4180 CSV & Apache Parquet Binary Parsers/Writers");
+}
+
+func main() {
+    test_suite_1_arrow_columnar_and_zero_copy_slice();
+    test_suite_2_arrow_zero_copy_ipc();
+    test_suite_3_simd_filter_and_vector_ops();
+    test_suite_4_groupby_sort_join_and_stats();
+    test_suite_5_csv_and_parquet();
+    println("SPR-10-T03 POLARS DATAFRAME & APACHE ARROW ZERO-COPY IPC COMPLETE!");
+}

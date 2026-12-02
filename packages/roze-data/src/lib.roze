@@ -1,0 +1,2525 @@
+// ==============================================================================
+// 🌹 Roze-Data: Polars-Grade DataFrame & Apache Arrow Zero-Copy IPC Engine
+// ==============================================================================
+// Sprint 10 (W19-W20) Deliverable: SPR-10-T03
+// Architectural & Functional Parity with Polars 1.18 DataFrame & Apache Arrow
+//
+// Key Subsystems:
+// 1. Arrow Data Types, Schema & 64-Byte Padded Columnar Buffers
+// 2. ArrowArray (Validity Bitmap, Bit-Packed Bool, Int64, Float64, UTF8, Zero-Copy Slice)
+// 3. Zero-Copy Apache Arrow IPC Serialization & Deserialization
+// 4. Polars Series & DataFrame Core API (select, drop, slice, sort, join_inner)
+// 5. SIMD-Accelerated Query Filter & Vector Arithmetic Engine
+// 6. Polars GroupBy Hash Aggregation & Statistical Aggregators
+// 7. RFC 4180 CSV Parser & Writer with Automatic Schema Inference
+// 8. Apache Parquet Binary Parser & Writer (PAR1 Header/Footer, DataPages, RowGroups)
+// ==============================================================================
+
+// ==============================================================================
+// SECTION 1: Arrow Data Types, Schema & 64-Byte Padded Columnar Buffers
+// ==============================================================================
+
+func arrow_int64() -> int { return 1; }
+func arrow_float64() -> int { return 2; }
+func arrow_bool() -> int { return 3; }
+func arrow_utf8() -> int { return 4; }
+func arrow_date32() -> int { return 5; }
+func arrow_timestamp_us() -> int { return 6; }
+
+func arrow_dtype_name(dtype: int) -> string {
+    if dtype == 1 { return "int64"; }
+    if dtype == 2 { return "float64"; }
+    if dtype == 3 { return "bool"; }
+    if dtype == 4 { return "utf8"; }
+    if dtype == 5 { return "date32"; }
+    if dtype == 6 { return "timestamp_us"; }
+    return "unknown";
+}
+
+func arrow_dtype_from_name(name: string) -> int {
+    if name == "int64" { return 1; }
+    if name == "float64" { return 2; }
+    if name == "bool" { return 3; }
+    if name == "utf8" { return 4; }
+    if name == "date32" { return 5; }
+    if name == "timestamp_us" { return 6; }
+    return 4;
+}
+
+func arrow_pad64(n: int) -> int {
+    if n <= 0 { return 64; }
+    let rem = n % 64;
+    if rem == 0 { return n; }
+    return n + (64 - rem);
+}
+
+func arrow_pad8(n: int) -> int {
+    if n <= 0 { return 8; }
+    let rem = n % 8;
+    if rem == 0 { return n; }
+    return n + (8 - rem);
+}
+
+func data_sqrt(x: float) -> float {
+    if x <= 0.0 { return 0.0; }
+    let g = x * 0.5;
+    if g < 1.0 { g = 1.0; }
+    let i = 0;
+    while i < 32 {
+        g = 0.5 * (g + (x / g));
+        i = i + 1;
+    }
+    return g;
+}
+
+func data_abs_f64(x: float) -> float {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+func data_int_to_float(v: int) -> float {
+    return (v * 1.0);
+}
+
+func data_parse_int(s: string) -> int {
+    let len = string_length(s);
+    if len == 0 { return 0; }
+    let i = 0;
+    let sign = 1;
+    let first = string_char_at(s, 0);
+    if first == 45 { sign = -1; i = 1; }
+    else if first == 43 { i = 1; }
+    let res = 0;
+    while i < len {
+        let c = string_char_at(s, i);
+        if c >= 48 && c <= 57 {
+            res = (res * 10) + (c - 48);
+        }
+        i = i + 1;
+    }
+    return sign * res;
+}
+
+func data_is_int_str(s: string) -> bool {
+    let len = string_length(s);
+    if len == 0 { return false; }
+    let i = 0;
+    let c0 = string_char_at(s, 0);
+    if c0 == 45 || c0 == 43 {
+        if len == 1 { return false; }
+        i = 1;
+    }
+    while i < len {
+        let c = string_char_at(s, i);
+        if c < 48 || c > 57 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+func data_is_float_str(s: string) -> bool {
+    let len = string_length(s);
+    if len == 0 { return false; }
+    let i = 0;
+    let c0 = string_char_at(s, 0);
+    if c0 == 45 || c0 == 43 {
+        if len == 1 { return false; }
+        i = 1;
+    }
+    let has_dot = false;
+    let has_digit = false;
+    while i < len {
+        let c = string_char_at(s, i);
+        if c >= 48 && c <= 57 {
+            has_digit = true;
+        } else if c == 46 && !has_dot {
+            has_dot = true;
+        } else {
+            return false;
+        }
+        i = i + 1;
+    }
+    return has_digit;
+}
+
+func data_parse_float(s: string) -> float {
+    let len = string_length(s);
+    if len == 0 { return 0.0; }
+    let i = 0;
+    let sign = 1.0;
+    let c0 = string_char_at(s, 0);
+    if c0 == 45 { sign = -1.0; i = 1; }
+    else if c0 == 43 { i = 1; }
+    let int_part = 0.0;
+    let frac_part = 0.0;
+    let frac_div = 1.0;
+    let in_frac = false;
+    while i < len {
+        let c = string_char_at(s, i);
+        if c == 46 {
+            in_frac = true;
+        } else if c >= 48 && c <= 57 {
+            let d = (c - 48) * 1.0;
+            if !in_frac {
+                int_part = (int_part * 10.0) + d;
+            } else {
+                frac_div = frac_div * 10.0;
+                frac_part = frac_part + (d / frac_div);
+            }
+        }
+        i = i + 1;
+    }
+    return sign * (int_part + frac_part);
+}
+
+func data_trim(s: string) -> string {
+    let len = string_length(s);
+    let start = 0;
+    let scanning_start = true;
+    while start < len && scanning_start {
+        let c = string_char_at(s, start);
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            start = start + 1;
+        } else {
+            scanning_start = false;
+        }
+    }
+    let end = len;
+    let scanning_end = true;
+    while end > start && scanning_end {
+        let c = string_char_at(s, end - 1);
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            end = end - 1;
+        } else {
+            scanning_end = false;
+        }
+    }
+    if start >= end { return ""; }
+    return string_substring(s, start, end);
+}
+
+class StrItem {
+    val: string
+}
+
+class RowList {
+    rows: List
+}
+
+func str_list_new() -> List {
+    return list_new();
+}
+
+func str_list_push(l: List, s: string) {
+    list_push(l, new StrItem(s));
+}
+
+func str_list_get(l: List, idx: int) -> string {
+    let item: StrItem = list_get(l, idx);
+    return item.val;
+}
+
+func data_str_hash(s: string) -> int {
+    let h = 2166136261;
+    let len = string_length(s);
+    let i = 0;
+    while i < len {
+        let c = string_char_at(s, i);
+        h = (h * 16777619) + c + 1;
+        i = i + 1;
+    }
+    return h;
+}
+
+class ArrowField {
+    name: string,
+    dtype: int,
+    nullable: bool
+}
+
+class ArrowSchema {
+    fields: List
+}
+
+impl ArrowSchema {
+    func num_fields() -> int {
+        return list_length(this.fields);
+    }
+
+    func field_at(idx: int) -> ArrowField {
+        let f: ArrowField = list_get(this.fields, idx);
+        return f;
+    }
+
+    func field_index(name: string) -> int {
+        let n = list_length(this.fields);
+        let i = 0;
+        while i < n {
+            let f: ArrowField = list_get(this.fields, i);
+            if f.name == name { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+}
+
+func arrow_schema_new(fields: List) -> ArrowSchema {
+    return new ArrowSchema(fields);
+}
+
+class ArrowBuffer {
+    addr: int,
+    byte_offset: int,
+    len: int,
+    capacity: int,
+    owns_memory: bool
+}
+
+func arrow_buffer_new(len_bytes: int) -> ArrowBuffer {
+    let cap = arrow_pad64(len_bytes);
+    unsafe {
+        let p = alloc(cap);
+        let i = 0;
+        while i < cap {
+            ptr_write_u8_at(p, i, 0);
+            i = i + 1;
+        }
+        return new ArrowBuffer(ptr_to_int(p), 0, len_bytes, cap, true);
+    }
+}
+
+func arrow_buffer_slice(buf: ArrowBuffer, rel_offset: int, slice_len: int) -> ArrowBuffer {
+    // Zero-copy view into the same backing allocation
+    return new ArrowBuffer(buf.addr, buf.byte_offset + rel_offset, slice_len, buf.capacity, false);
+}
+
+func arrow_buffer_free(buf: ArrowBuffer) {
+    if buf.owns_memory && buf.addr != 0 {
+        unsafe {
+            free(int_to_ptr(buf.addr));
+            buf.addr = 0;
+            buf.owns_memory = false;
+        }
+    }
+}
+
+func arrow_buf_read_u8(buf: ArrowBuffer, idx: int) -> int {
+    unsafe {
+        return ptr_read_u8_at(int_to_ptr(buf.addr), buf.byte_offset + idx);
+    }
+}
+
+func arrow_buf_write_u8(buf: ArrowBuffer, idx: int, val: int) {
+    unsafe {
+        let v = val % 256;
+        if v < 0 { v = v + 256; }
+        ptr_write_u8_at(int_to_ptr(buf.addr), buf.byte_offset + idx, v);
+    }
+}
+
+func arrow_buf_read_i32(buf: ArrowBuffer, idx: int) -> int {
+    unsafe {
+        let p = int_to_ptr(buf.addr);
+        let off = buf.byte_offset + idx;
+        let b0 = ptr_read_u8_at(p, off);
+        let b1 = ptr_read_u8_at(p, off + 1);
+        let b2 = ptr_read_u8_at(p, off + 2);
+        let b3 = ptr_read_u8_at(p, off + 3);
+        let v = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+        return v;
+    }
+}
+
+func arrow_buf_write_i32(buf: ArrowBuffer, idx: int, val: int) {
+    unsafe {
+        let p = int_to_ptr(buf.addr);
+        let off = buf.byte_offset + idx;
+        let b0 = val % 256;
+        let b1 = (val / 256) % 256;
+        let b2 = (val / 65536) % 256;
+        let b3 = (val / 16777216) % 256;
+        ptr_write_u8_at(p, off, b0);
+        ptr_write_u8_at(p, off + 1, b1);
+        ptr_write_u8_at(p, off + 2, b2);
+        ptr_write_u8_at(p, off + 3, b3);
+    }
+}
+
+func arrow_buf_read_i64(buf: ArrowBuffer, elem_idx: int) -> int {
+    unsafe {
+        return ptr_read_at(int_to_ptr(buf.addr), buf.byte_offset + (elem_idx * 8));
+    }
+}
+
+func arrow_buf_write_i64(buf: ArrowBuffer, elem_idx: int, val: int) {
+    unsafe {
+        ptr_write_at(int_to_ptr(buf.addr), buf.byte_offset + (elem_idx * 8), val);
+    }
+}
+
+func arrow_buf_read_f64(buf: ArrowBuffer, elem_idx: int) -> float {
+    unsafe {
+        return ptr_read_f64_at(int_to_ptr(buf.addr), buf.byte_offset + (elem_idx * 8));
+    }
+}
+
+func arrow_buf_write_f64(buf: ArrowBuffer, elem_idx: int, val: float) {
+    unsafe {
+        ptr_write_f64_at(int_to_ptr(buf.addr), buf.byte_offset + (elem_idx * 8), val);
+    }
+}
+
+func arrow_buf_write_str(buf: ArrowBuffer, byte_pos: int, s: string) -> int {
+    let slen = string_length(s);
+    unsafe {
+        let p = int_to_ptr(buf.addr);
+        let base = buf.byte_offset + byte_pos;
+        let i = 0;
+        while i < slen {
+            ptr_write_u8_at(p, base + i, string_char_at(s, i) % 256);
+            i = i + 1;
+        }
+    }
+    return slen;
+}
+
+func arrow_buf_read_str(buf: ArrowBuffer, byte_pos: int, slen: int) -> string {
+    if slen <= 0 { return ""; }
+    unsafe {
+        let tmp = alloc(slen + 1);
+        let p = int_to_ptr(buf.addr);
+        let base = buf.byte_offset + byte_pos;
+        let i = 0;
+        while i < slen {
+            ptr_write_u8_at(tmp, i, ptr_read_u8_at(p, base + i));
+            i = i + 1;
+        }
+        ptr_write_u8_at(tmp, slen, 0);
+        let out = c_str_from_ptr(tmp);
+        free(tmp);
+        return out;
+    }
+}
+
+// Bit-packed LSB-first bitmap helpers (Arrow spec)
+func data_pow2(k: int) -> int {
+    if k == 0 { return 1; }
+    if k == 1 { return 2; }
+    if k == 2 { return 4; }
+    if k == 3 { return 8; }
+    if k == 4 { return 16; }
+    if k == 5 { return 32; }
+    if k == 6 { return 64; }
+    return 128;
+}
+
+func arrow_bitmap_bytes(num_bits: int) -> int {
+    if num_bits <= 0 { return 8; }
+    return (num_bits + 7) / 8;
+}
+
+func arrow_bitmap_get(buf: ArrowBuffer, bit_idx: int) -> bool {
+    let byte_i = bit_idx / 8;
+    let bit_in_byte = bit_idx % 8;
+    let b = arrow_buf_read_u8(buf, byte_i);
+    let p2 = data_pow2(bit_in_byte);
+    return ((b / p2) % 2) == 1;
+}
+
+func arrow_bitmap_set(buf: ArrowBuffer, bit_idx: int, val: bool) {
+    let byte_i = bit_idx / 8;
+    let bit_in_byte = bit_idx % 8;
+    let b = arrow_buf_read_u8(buf, byte_i);
+    let p2 = data_pow2(bit_in_byte);
+    let cur_bit = (b / p2) % 2;
+    if val {
+        if cur_bit == 0 {
+            arrow_buf_write_u8(buf, byte_i, b + p2);
+        }
+    } else {
+        if cur_bit == 1 {
+            arrow_buf_write_u8(buf, byte_i, b - p2);
+        }
+    }
+}
+
+// ==============================================================================
+// SECTION 2: ArrowArray & ArrowRecordBatch (Zero-Copy Columnar Layout)
+// ==============================================================================
+
+class ArrowArray {
+    dtype: int,
+    length: int,
+    null_count: int,
+    offset: int,
+    validity: ArrowBuffer,
+    data: ArrowBuffer,
+    offsets: ArrowBuffer
+}
+
+func arrow_array_new_empty(dtype: int, length: int) -> ArrowArray {
+    let val_buf = arrow_buffer_new(arrow_bitmap_bytes(length));
+    // Initialize all bits valid (1)
+    let vb_len = arrow_bitmap_bytes(length);
+    let i = 0;
+    while i < vb_len {
+        arrow_buf_write_u8(val_buf, i, 255);
+        i = i + 1;
+    }
+    if dtype == 1 || dtype == 2 || dtype == 5 || dtype == 6 {
+        let data_buf = arrow_buffer_new(length * 8);
+        let off_buf = arrow_buffer_new(0);
+        return new ArrowArray(dtype, length, 0, 0, val_buf, data_buf, off_buf);
+    }
+    if dtype == 3 {
+        let data_buf = arrow_buffer_new(arrow_bitmap_bytes(length));
+        let off_buf = arrow_buffer_new(0);
+        return new ArrowArray(dtype, length, 0, 0, val_buf, data_buf, off_buf);
+    }
+    // UTF8
+    let off_buf = arrow_buffer_new((length + 1) * 4);
+    let data_buf = arrow_buffer_new(64);
+    return new ArrowArray(dtype, length, 0, 0, val_buf, data_buf, off_buf);
+}
+
+func arrow_array_is_valid(arr: ArrowArray, idx: int) -> bool {
+    if arr.null_count == 0 { return true; }
+    return arrow_bitmap_get(arr.validity, arr.offset + idx);
+}
+
+func arrow_array_set_null(arr: ArrowArray, idx: int) {
+    let phys = arr.offset + idx;
+    if arrow_bitmap_get(arr.validity, phys) {
+        arrow_bitmap_set(arr.validity, phys, false);
+        arr.null_count = arr.null_count + 1;
+    }
+}
+
+func arrow_array_get_i64(arr: ArrowArray, idx: int) -> int {
+    return arrow_buf_read_i64(arr.data, arr.offset + idx);
+}
+
+func arrow_array_set_i64(arr: ArrowArray, idx: int, val: int) {
+    arrow_buf_write_i64(arr.data, arr.offset + idx, val);
+}
+
+func arrow_array_get_f64(arr: ArrowArray, idx: int) -> float {
+    return arrow_buf_read_f64(arr.data, arr.offset + idx);
+}
+
+func arrow_array_set_f64(arr: ArrowArray, idx: int, val: float) {
+    arrow_buf_write_f64(arr.data, arr.offset + idx, val);
+}
+
+func arrow_array_get_bool(arr: ArrowArray, idx: int) -> bool {
+    return arrow_bitmap_get(arr.data, arr.offset + idx);
+}
+
+func arrow_array_set_bool(arr: ArrowArray, idx: int, val: bool) {
+    arrow_bitmap_set(arr.data, arr.offset + idx, val);
+}
+
+func arrow_array_get_str(arr: ArrowArray, idx: int) -> string {
+    let phys = arr.offset + idx;
+    let s_off = arrow_buf_read_i32(arr.offsets, phys * 4);
+    let e_off = arrow_buf_read_i32(arr.offsets, (phys + 1) * 4);
+    return arrow_buf_read_str(arr.data, s_off, e_off - s_off);
+}
+
+func arrow_array_slice(arr: ArrowArray, start: int, slice_len: int) -> ArrowArray {
+    // True zero-copy slice: shares validity, data, and offsets buffers
+    let new_nulls = 0;
+    if arr.null_count > 0 {
+        let i = 0;
+        while i < slice_len {
+            if !arrow_bitmap_get(arr.validity, arr.offset + start + i) {
+                new_nulls = new_nulls + 1;
+            }
+            i = i + 1;
+        }
+    }
+    return new ArrowArray(arr.dtype, slice_len, new_nulls, arr.offset + start, arr.validity, arr.data, arr.offsets);
+}
+
+func arrow_array_from_utf8_list(items: List, nulls: List) -> ArrowArray {
+    let n = list_length(items);
+    let val_buf = arrow_buffer_new(arrow_bitmap_bytes(n));
+    let off_buf = arrow_buffer_new((n + 1) * 4);
+    let total_bytes = 0;
+    let i = 0;
+    while i < n {
+        let is_null = false;
+        if list_length(nulls) == n {
+            if list_get(nulls, i) == 1 { is_null = true; }
+        }
+        if !is_null {
+            let s = str_list_get(items, i);
+            total_bytes = total_bytes + string_length(s);
+        }
+        i = i + 1;
+    }
+    let data_buf = arrow_buffer_new(total_bytes);
+    let cursor = 0;
+    let null_cnt = 0;
+    arrow_buf_write_i32(off_buf, 0, 0);
+    i = 0;
+    while i < n {
+        let is_null = false;
+        if list_length(nulls) == n {
+            if list_get(nulls, i) == 1 { is_null = true; }
+        }
+        if is_null {
+            arrow_bitmap_set(val_buf, i, false);
+            null_cnt = null_cnt + 1;
+            arrow_buf_write_i32(off_buf, (i + 1) * 4, cursor);
+        } else {
+            arrow_bitmap_set(val_buf, i, true);
+            let s = str_list_get(items, i);
+            let written = arrow_buf_write_str(data_buf, cursor, s);
+            cursor = cursor + written;
+            arrow_buf_write_i32(off_buf, (i + 1) * 4, cursor);
+        }
+        i = i + 1;
+    }
+    return new ArrowArray(4, n, null_cnt, 0, val_buf, data_buf, off_buf);
+}
+
+class ArrowRecordBatch {
+    schema: ArrowSchema,
+    columns: List,
+    num_rows: int
+}
+
+func arrow_record_batch_new(schema: ArrowSchema, columns: List, num_rows: int) -> ArrowRecordBatch {
+    return new ArrowRecordBatch(schema, columns, num_rows);
+}
+
+// ==============================================================================
+// SECTION 3: Zero-Copy Apache Arrow IPC Serialization & Deserialization
+// ==============================================================================
+// Binary Layout (Little-Endian, 64-byte padded buffers):
+//   [0..6]   Magic: "ARROW1" (6 bytes) + 2 bytes padding (0, 0)
+//   [8..12]  num_fields (i32)
+//   [12..16] num_rows (i32)
+//   For each field:
+//     name_len (i32), name bytes (UTF8), dtype (i32), nullable (u8)
+//     validity_off (i32), validity_len (i32)
+//     offsets_off (i32), offsets_len (i32)
+//     data_off (i32), data_len (i32)
+//     null_count (i32), array_offset (i32)
+//   Header padded to 64 bytes -> Buffer Body:
+//     Concatenated 64-byte padded Validity, Offsets, Data buffers
+//   Footer Magic: "ARROW1"
+
+func arrow_copy_bytes(dst: ArrowBuffer, dst_off: int, src: ArrowBuffer, src_off: int, count: int) {
+    unsafe {
+        let dp = int_to_ptr(dst.addr);
+        let sp = int_to_ptr(src.addr);
+        let d_base = dst.byte_offset + dst_off;
+        let s_base = src.byte_offset + src_off;
+        let i = 0;
+        while i < count {
+            ptr_write_u8_at(dp, d_base + i, ptr_read_u8_at(sp, s_base + i));
+            i = i + 1;
+        }
+    }
+}
+
+func arrow_array_validity_byte_len(arr: ArrowArray) -> int {
+    return arrow_bitmap_bytes(arr.offset + arr.length);
+}
+
+func arrow_array_offsets_byte_len(arr: ArrowArray) -> int {
+    if arr.dtype == 4 {
+        return (arr.offset + arr.length + 1) * 4;
+    }
+    return 0;
+}
+
+func arrow_array_data_byte_len(arr: ArrowArray) -> int {
+    if arr.dtype == 1 || arr.dtype == 2 || arr.dtype == 5 || arr.dtype == 6 {
+        return (arr.offset + arr.length) * 8;
+    }
+    if arr.dtype == 3 {
+        return arrow_bitmap_bytes(arr.offset + arr.length);
+    }
+    // UTF8
+    return arrow_buf_read_i32(arr.offsets, (arr.offset + arr.length) * 4);
+}
+
+func arrow_ipc_serialize_batch(batch: ArrowRecordBatch) -> ArrowBuffer {
+    let nf = batch.schema.num_fields();
+    // Calculate header size
+    let hdr_bytes = 16;
+    let i = 0;
+    while i < nf {
+        let f = batch.schema.field_at(i);
+        hdr_bytes = hdr_bytes + 4 + string_length(f.name) + 5 + 32;
+        i = i + 1;
+    }
+    let body_start = arrow_pad64(hdr_bytes);
+    let body_len = 0;
+    i = 0;
+    while i < nf {
+        let arr: ArrowArray = list_get(batch.columns, i);
+        let v_len = arrow_array_validity_byte_len(arr);
+        let o_len = arrow_array_offsets_byte_len(arr);
+        let d_len = arrow_array_data_byte_len(arr);
+        body_len = body_len + arrow_pad64(v_len);
+        if o_len > 0 { body_len = body_len + arrow_pad64(o_len); }
+        body_len = body_len + arrow_pad64(d_len);
+        i = i + 1;
+    }
+    let total_size = body_start + body_len + 8;
+    let out = arrow_buffer_new(total_size);
+
+    // Write "ARROW1\0\0"
+    arrow_buf_write_str(out, 0, "ARROW1");
+    arrow_buf_write_u8(out, 6, 0);
+    arrow_buf_write_u8(out, 7, 0);
+    arrow_buf_write_i32(out, 8, nf);
+    arrow_buf_write_i32(out, 12, batch.num_rows);
+
+    let hdr_cur = 16;
+    let body_cur = body_start;
+    i = 0;
+    while i < nf {
+        let f = batch.schema.field_at(i);
+        let arr: ArrowArray = list_get(batch.columns, i);
+        let nlen = string_length(f.name);
+        arrow_buf_write_i32(out, hdr_cur, nlen);
+        hdr_cur = hdr_cur + 4;
+        arrow_buf_write_str(out, hdr_cur, f.name);
+        hdr_cur = hdr_cur + nlen;
+        arrow_buf_write_i32(out, hdr_cur, f.dtype);
+        hdr_cur = hdr_cur + 4;
+        let null_flag = 0;
+        if f.nullable { null_flag = 1; }
+        arrow_buf_write_u8(out, hdr_cur, null_flag);
+        hdr_cur = hdr_cur + 1;
+
+        let v_len = arrow_array_validity_byte_len(arr);
+        let o_len = arrow_array_offsets_byte_len(arr);
+        let d_len = arrow_array_data_byte_len(arr);
+
+        let v_off = body_cur;
+        arrow_copy_bytes(out, v_off, arr.validity, 0, v_len);
+        body_cur = body_cur + arrow_pad64(v_len);
+
+        let o_off = 0;
+        if o_len > 0 {
+            o_off = body_cur;
+            arrow_copy_bytes(out, o_off, arr.offsets, 0, o_len);
+            body_cur = body_cur + arrow_pad64(o_len);
+        }
+
+        let d_off = body_cur;
+        arrow_copy_bytes(out, d_off, arr.data, 0, d_len);
+        body_cur = body_cur + arrow_pad64(d_len);
+
+        arrow_buf_write_i32(out, hdr_cur, v_off);
+        arrow_buf_write_i32(out, hdr_cur + 4, v_len);
+        arrow_buf_write_i32(out, hdr_cur + 8, o_off);
+        arrow_buf_write_i32(out, hdr_cur + 12, o_len);
+        arrow_buf_write_i32(out, hdr_cur + 16, d_off);
+        arrow_buf_write_i32(out, hdr_cur + 20, d_len);
+        arrow_buf_write_i32(out, hdr_cur + 24, arr.null_count);
+        arrow_buf_write_i32(out, hdr_cur + 28, arr.offset);
+        hdr_cur = hdr_cur + 32;
+
+        i = i + 1;
+    }
+
+    arrow_buf_write_str(out, body_cur, "ARROW1");
+    return out;
+}
+
+func arrow_ipc_deserialize_zero_copy(ipc_buf: ArrowBuffer) -> ArrowRecordBatch {
+    let magic = arrow_buf_read_str(ipc_buf, 0, 6);
+    if magic != "ARROW1" {
+        println("ERROR: Invalid Arrow IPC magic: " + magic);
+    }
+    let nf = arrow_buf_read_i32(ipc_buf, 8);
+    let num_rows = arrow_buf_read_i32(ipc_buf, 12);
+
+    let fields = list_new();
+    let cols = list_new();
+    let hdr_cur = 16;
+    let i = 0;
+    while i < nf {
+        let nlen = arrow_buf_read_i32(ipc_buf, hdr_cur);
+        hdr_cur = hdr_cur + 4;
+        let fname = arrow_buf_read_str(ipc_buf, hdr_cur, nlen);
+        hdr_cur = hdr_cur + nlen;
+        let dtype = arrow_buf_read_i32(ipc_buf, hdr_cur);
+        hdr_cur = hdr_cur + 4;
+        let nullable = (arrow_buf_read_u8(ipc_buf, hdr_cur) == 1);
+        hdr_cur = hdr_cur + 1;
+
+        let v_off = arrow_buf_read_i32(ipc_buf, hdr_cur);
+        let v_len = arrow_buf_read_i32(ipc_buf, hdr_cur + 4);
+        let o_off = arrow_buf_read_i32(ipc_buf, hdr_cur + 8);
+        let o_len = arrow_buf_read_i32(ipc_buf, hdr_cur + 12);
+        let d_off = arrow_buf_read_i32(ipc_buf, hdr_cur + 16);
+        let d_len = arrow_buf_read_i32(ipc_buf, hdr_cur + 20);
+        let null_cnt = arrow_buf_read_i32(ipc_buf, hdr_cur + 24);
+        let arr_off = arrow_buf_read_i32(ipc_buf, hdr_cur + 28);
+        hdr_cur = hdr_cur + 32;
+
+        // Zero-copy buffer views directly into ipc_buf
+        let v_buf = arrow_buffer_slice(ipc_buf, v_off, v_len);
+        let o_buf = arrow_buffer_slice(ipc_buf, 0, 0);
+        if o_len > 0 {
+            o_buf = arrow_buffer_slice(ipc_buf, o_off, o_len);
+        }
+        let d_buf = arrow_buffer_slice(ipc_buf, d_off, d_len);
+
+        list_push(fields, new ArrowField(fname, dtype, nullable));
+        list_push(cols, new ArrowArray(dtype, num_rows, null_cnt, arr_off, v_buf, d_buf, o_buf));
+        i = i + 1;
+    }
+
+    let schema = arrow_schema_new(fields);
+    return arrow_record_batch_new(schema, cols, num_rows);
+}
+
+// ==============================================================================
+// SECTION 4: Polars Series & DataFrame Core API
+// ==============================================================================
+
+class Series {
+    name: string,
+    array: ArrowArray
+}
+
+impl Series {
+    func len() -> int { return this.array.length; }
+    func dtype() -> int { return this.array.dtype; }
+    func null_count() -> int { return this.array.null_count; }
+    func is_null_at(idx: int) -> bool { return !arrow_array_is_valid(this.array, idx); }
+
+    func get_i64(idx: int) -> int { return arrow_array_get_i64(this.array, idx); }
+    func get_f64(idx: int) -> float { return arrow_array_get_f64(this.array, idx); }
+    func get_bool(idx: int) -> bool { return arrow_array_get_bool(this.array, idx); }
+    func get_str(idx: int) -> string { return arrow_array_get_str(this.array, idx); }
+
+    func set_i64(idx: int, val: int) { arrow_array_set_i64(this.array, idx, val); }
+    func set_f64(idx: int, val: float) { arrow_array_set_f64(this.array, idx, val); }
+    func set_bool(idx: int, val: bool) { arrow_array_set_bool(this.array, idx, val); }
+
+    func slice(start: int, slice_len: int) -> Series {
+        return new Series(this.name, arrow_array_slice(this.array, start, slice_len));
+    }
+
+    func rename(new_name: string) -> Series {
+        return new Series(new_name, this.array);
+    }
+
+    func sum_f64() -> float {
+        return series_sum_f64(this);
+    }
+
+    func sum_i64() -> int {
+        return series_sum_i64(this);
+    }
+
+    func mean() -> float {
+        return series_mean(this);
+    }
+
+    func min_f64() -> float {
+        return series_min_f64(this);
+    }
+
+    func max_f64() -> float {
+        return series_max_f64(this);
+    }
+
+    func variance(ddof: int) -> float {
+        return series_var(this, ddof);
+    }
+
+    func std(ddof: int) -> float {
+        return data_sqrt(series_var(this, ddof));
+    }
+
+    func median() -> float {
+        return series_quantile(this, 0.5);
+    }
+
+    func quantile(q: float) -> float {
+        return series_quantile(this, q);
+    }
+
+    func n_unique() -> int {
+        return series_n_unique(this);
+    }
+}
+
+func series_from_i64_list(name: string, vals: List) -> Series {
+    let n = list_length(vals);
+    let arr = arrow_array_new_empty(1, n);
+    let i = 0;
+    while i < n {
+        let v: int = list_get(vals, i);
+        arrow_array_set_i64(arr, i, v);
+        i = i + 1;
+    }
+    return new Series(name, arr);
+}
+
+func series_new_f64(name: string, length: int) -> Series {
+    return new Series(name, arrow_array_new_empty(2, length));
+}
+
+func series_new_i64(name: string, length: int) -> Series {
+    return new Series(name, arrow_array_new_empty(1, length));
+}
+
+func series_from_bool_list(name: string, vals: List) -> Series {
+    let n = list_length(vals);
+    let arr = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        let v: bool = list_get(vals, i);
+        arrow_array_set_bool(arr, i, v);
+        i = i + 1;
+    }
+    return new Series(name, arr);
+}
+
+func series_from_str_list(name: string, vals: List) -> Series {
+    let nulls = list_new();
+    let arr = arrow_array_from_utf8_list(vals, nulls);
+    return new Series(name, arr);
+}
+
+func series_gather(s: Series, indices: List) -> Series {
+    let m = list_length(indices);
+    let dt = s.dtype();
+    if dt == 4 {
+        let strs = str_list_new();
+        let nulls = list_new();
+        let i = 0;
+        while i < m {
+            let idx: int = list_get(indices, i);
+            if s.is_null_at(idx) {
+                str_list_push(strs, "");
+                list_push(nulls, 1);
+            } else {
+                str_list_push(strs, s.get_str(idx));
+                list_push(nulls, 0);
+            }
+            i = i + 1;
+        }
+        return new Series(s.name, arrow_array_from_utf8_list(strs, nulls));
+    }
+    let out = arrow_array_new_empty(dt, m);
+    let i = 0;
+    while i < m {
+        let idx: int = list_get(indices, i);
+        if s.is_null_at(idx) {
+            arrow_array_set_null(out, i);
+        } else {
+            if dt == 1 || dt == 5 || dt == 6 {
+                arrow_array_set_i64(out, i, s.get_i64(idx));
+            } else if dt == 2 {
+                arrow_array_set_f64(out, i, s.get_f64(idx));
+            } else if dt == 3 {
+                arrow_array_set_bool(out, i, s.get_bool(idx));
+            }
+        }
+        i = i + 1;
+    }
+    return new Series(s.name, out);
+}
+
+func series_cast_to_f64(s: Series) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(2, n);
+    let i = 0;
+    while i < n {
+        if s.is_null_at(i) {
+            arrow_array_set_null(out, i);
+        } else if s.dtype() == 2 {
+            arrow_array_set_f64(out, i, s.get_f64(i));
+        } else if s.dtype() == 1 {
+            arrow_array_set_f64(out, i, data_int_to_float(s.get_i64(i)));
+        } else if s.dtype() == 3 {
+            if s.get_bool(i) { arrow_array_set_f64(out, i, 1.0); }
+            else { arrow_array_set_f64(out, i, 0.0); }
+        } else if s.dtype() == 4 {
+            arrow_array_set_f64(out, i, data_parse_float(s.get_str(i)));
+        }
+        i = i + 1;
+    }
+    return new Series(s.name, out);
+}
+
+func series_fill_null_f64(s: Series, fill_val: float) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(2, n);
+    let i = 0;
+    while i < n {
+        if s.is_null_at(i) {
+            arrow_array_set_f64(out, i, fill_val);
+        } else {
+            arrow_array_set_f64(out, i, s.get_f64(i));
+        }
+        i = i + 1;
+    }
+    return new Series(s.name, out);
+}
+
+func series_fill_null_i64(s: Series, fill_val: int) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(1, n);
+    let i = 0;
+    while i < n {
+        if s.is_null_at(i) {
+            arrow_array_set_i64(out, i, fill_val);
+        } else {
+            arrow_array_set_i64(out, i, s.get_i64(i));
+        }
+        i = i + 1;
+    }
+    return new Series(s.name, out);
+}
+
+class DataFrame {
+    columns: List,
+    num_rows: int
+}
+
+impl DataFrame {
+    func height() -> int { return this.num_rows; }
+    func width() -> int { return list_length(this.columns); }
+
+    func col_index(name: string) -> int {
+        let w = list_length(this.columns);
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            if s.name == name { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    func column(name: string) -> Series {
+        let idx = this.col_index(name);
+        let s: Series = list_get(this.columns, idx);
+        return s;
+    }
+
+    func col_at(idx: int) -> Series {
+        let s: Series = list_get(this.columns, idx);
+        return s;
+    }
+
+    func schema() -> ArrowSchema {
+        let fields = list_new();
+        let w = list_length(this.columns);
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            list_push(fields, new ArrowField(s.name, s.dtype(), true));
+            i = i + 1;
+        }
+        return arrow_schema_new(fields);
+    }
+
+    func with_column(series: Series) -> DataFrame {
+        let new_cols = list_new();
+        let w = list_length(this.columns);
+        let replaced = false;
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            if s.name == series.name {
+                list_push(new_cols, series);
+                replaced = true;
+            } else {
+                list_push(new_cols, s);
+            }
+            i = i + 1;
+        }
+        if !replaced {
+            list_push(new_cols, series);
+        }
+        let nr = this.num_rows;
+        if nr == 0 && w == 0 { nr = series.len(); }
+        return new DataFrame(new_cols, nr);
+    }
+
+    func select(names: List) -> DataFrame {
+        let new_cols = list_new();
+        let n = list_length(names);
+        let i = 0;
+        while i < n {
+            let cname = str_list_get(names, i);
+            list_push(new_cols, this.column(cname));
+            i = i + 1;
+        }
+        return new DataFrame(new_cols, this.num_rows);
+    }
+
+    func drop(name: string) -> DataFrame {
+        let new_cols = list_new();
+        let w = list_length(this.columns);
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            if s.name != name {
+                list_push(new_cols, s);
+            }
+            i = i + 1;
+        }
+        return new DataFrame(new_cols, this.num_rows);
+    }
+
+    func slice(start: int, slice_len: int) -> DataFrame {
+        let actual_len = slice_len;
+        if start + actual_len > this.num_rows {
+            actual_len = this.num_rows - start;
+        }
+        if actual_len < 0 { actual_len = 0; }
+        let new_cols = list_new();
+        let w = list_length(this.columns);
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            list_push(new_cols, s.slice(start, actual_len));
+            i = i + 1;
+        }
+        return new DataFrame(new_cols, actual_len);
+    }
+
+    func head(n: int) -> DataFrame {
+        return this.slice(0, n);
+    }
+
+    func tail(n: int) -> DataFrame {
+        let start = this.num_rows - n;
+        if start < 0 { start = 0; }
+        return this.slice(start, n);
+    }
+
+    func filter(mask: Series) -> DataFrame {
+        return df_filter_mask(this, mask);
+    }
+
+    func filter_gt_f64(col_name: string, threshold: float) -> DataFrame {
+        return df_filter_mask(this, series_gt_f64(this.column(col_name), threshold));
+    }
+
+    func filter_lt_f64(col_name: string, threshold: float) -> DataFrame {
+        return df_filter_mask(this, series_lt_f64(this.column(col_name), threshold));
+    }
+
+    func filter_gt_i64(col_name: string, threshold: int) -> DataFrame {
+        return df_filter_mask(this, series_gt_i64(this.column(col_name), threshold));
+    }
+
+    func filter_eq_str(col_name: string, target: string) -> DataFrame {
+        return df_filter_mask(this, series_eq_str(this.column(col_name), target));
+    }
+
+    func sort(col_name: string, descending: bool) -> DataFrame {
+        return df_sort(this, col_name, descending);
+    }
+
+    func group_by(key_col: string) -> GroupBy {
+        return df_group_by(this, key_col);
+    }
+
+    func join_inner(other: DataFrame, on_col: string) -> DataFrame {
+        return df_join_inner(this, other, on_col);
+    }
+
+    func to_arrow_batch() -> ArrowRecordBatch {
+        let arrs = list_new();
+        let w = list_length(this.columns);
+        let i = 0;
+        while i < w {
+            let s: Series = list_get(this.columns, i);
+            list_push(arrs, s.array);
+            i = i + 1;
+        }
+        return arrow_record_batch_new(this.schema(), arrs, this.num_rows);
+    }
+
+    func to_ipc() -> ArrowBuffer {
+        return arrow_ipc_serialize_batch(this.to_arrow_batch());
+    }
+
+    func to_csv() -> string {
+        return df_to_csv(this);
+    }
+
+    func to_parquet() -> ArrowBuffer {
+        return df_to_parquet(this);
+    }
+}
+
+func df_new() -> DataFrame {
+    return new DataFrame(list_new(), 0);
+}
+
+func df_from_series(cols: List) -> DataFrame {
+    let nr = 0;
+    if list_length(cols) > 0 {
+        let s0: Series = list_get(cols, 0);
+        nr = s0.len();
+    }
+    return new DataFrame(cols, nr);
+}
+
+func df_from_arrow_batch(batch: ArrowRecordBatch) -> DataFrame {
+    let cols = list_new();
+    let nf = batch.schema.num_fields();
+    let i = 0;
+    while i < nf {
+        let f = batch.schema.field_at(i);
+        let arr: ArrowArray = list_get(batch.columns, i);
+        list_push(cols, new Series(f.name, arr));
+        i = i + 1;
+    }
+    return new DataFrame(cols, batch.num_rows);
+}
+
+func df_from_ipc_zero_copy(ipc_buf: ArrowBuffer) -> DataFrame {
+    let batch = arrow_ipc_deserialize_zero_copy(ipc_buf);
+    return df_from_arrow_batch(batch);
+}
+
+// ==============================================================================
+// SECTION 5: SIMD-Accelerated Query Filter & Vector Arithmetic Engine
+// ==============================================================================
+
+func series_gt_f64(s: Series, threshold: float) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let arr = s.array;
+    let i = 0;
+    // 8-wide unrolled SIMD-style predicate kernel over contiguous Arrow f64 buffer
+    while i + 8 <= n {
+        if arr.null_count == 0 {
+            let b = 0;
+            let k = 0;
+            while k < 8 {
+                let v = arrow_buf_read_f64(arr.data, arr.offset + i + k);
+                if v > threshold { b = b + data_pow2(k); }
+                k = k + 1;
+            }
+            if (arr.offset + i) % 8 == 0 {
+                arrow_buf_write_u8(out.data, (i / 8), b);
+            } else {
+                k = 0;
+                while k < 8 {
+                    arrow_array_set_bool(out, i + k, ((b / data_pow2(k)) % 2) == 1);
+                    k = k + 1;
+                }
+            }
+        } else {
+            let k = 0;
+            while k < 8 {
+                if !s.is_null_at(i + k) && s.get_f64(i + k) > threshold {
+                    arrow_array_set_bool(out, i + k, true);
+                } else {
+                    arrow_array_set_bool(out, i + k, false);
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 8;
+    }
+    while i < n {
+        if !s.is_null_at(i) && s.get_f64(i) > threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_lt_f64(s: Series, threshold: float) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i + 8 <= n {
+        let k = 0;
+        while k < 8 {
+            if !s.is_null_at(i + k) && s.get_f64(i + k) < threshold {
+                arrow_array_set_bool(out, i + k, true);
+            } else {
+                arrow_array_set_bool(out, i + k, false);
+            }
+            k = k + 1;
+        }
+        i = i + 8;
+    }
+    while i < n {
+        if !s.is_null_at(i) && s.get_f64(i) < threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_ge_f64(s: Series, threshold: float) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) && s.get_f64(i) >= threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_le_f64(s: Series, threshold: float) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) && s.get_f64(i) <= threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_gt_i64(s: Series, threshold: int) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i + 8 <= n {
+        let k = 0;
+        while k < 8 {
+            if !s.is_null_at(i + k) && s.get_i64(i + k) > threshold {
+                arrow_array_set_bool(out, i + k, true);
+            } else {
+                arrow_array_set_bool(out, i + k, false);
+            }
+            k = k + 1;
+        }
+        i = i + 8;
+    }
+    while i < n {
+        if !s.is_null_at(i) && s.get_i64(i) > threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_lt_i64(s: Series, threshold: int) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) && s.get_i64(i) < threshold {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_eq_i64(s: Series, target: int) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) && s.get_i64(i) == target {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func series_eq_str(s: Series, target: string) -> Series {
+    let n = s.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) && s.get_str(i) == target {
+            arrow_array_set_bool(out, i, true);
+        } else {
+            arrow_array_set_bool(out, i, false);
+        }
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func mask_and(a: Series, b: Series) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        arrow_array_set_bool(out, i, a.get_bool(i) && b.get_bool(i));
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func mask_or(a: Series, b: Series) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        arrow_array_set_bool(out, i, a.get_bool(i) || b.get_bool(i));
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func mask_not(a: Series) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(3, n);
+    let i = 0;
+    while i < n {
+        arrow_array_set_bool(out, i, !a.get_bool(i));
+        i = i + 1;
+    }
+    return new Series("mask", out);
+}
+
+func mask_popcount(mask: Series) -> int {
+    let n = mask.len();
+    let cnt = 0;
+    let i = 0;
+    while i < n {
+        if mask.get_bool(i) { cnt = cnt + 1; }
+        i = i + 1;
+    }
+    return cnt;
+}
+
+func df_filter_mask(df: DataFrame, mask: Series) -> DataFrame {
+    let n = df.height();
+    let indices = list_new();
+    let i = 0;
+    while i < n {
+        if mask.get_bool(i) && !mask.is_null_at(i) {
+            list_push(indices, i);
+        }
+        i = i + 1;
+    }
+    let new_cols = list_new();
+    let w = df.width();
+    let c = 0;
+    while c < w {
+        let col = df.col_at(c);
+        list_push(new_cols, series_gather(col, indices));
+        c = c + 1;
+    }
+    return new DataFrame(new_cols, list_length(indices));
+}
+
+func series_add_f64(a: Series, b: Series, out_name: string) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(2, n);
+    let i = 0;
+    while i + 4 <= n {
+        let k = 0;
+        while k < 4 {
+            if a.is_null_at(i + k) || b.is_null_at(i + k) {
+                arrow_array_set_null(out, i + k);
+            } else {
+                arrow_array_set_f64(out, i + k, a.get_f64(i + k) + b.get_f64(i + k));
+            }
+            k = k + 1;
+        }
+        i = i + 4;
+    }
+    while i < n {
+        if a.is_null_at(i) || b.is_null_at(i) {
+            arrow_array_set_null(out, i);
+        } else {
+            arrow_array_set_f64(out, i, a.get_f64(i) + b.get_f64(i));
+        }
+        i = i + 1;
+    }
+    return new Series(out_name, out);
+}
+
+func series_mul_f64(a: Series, b: Series, out_name: string) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(2, n);
+    let i = 0;
+    while i < n {
+        if a.is_null_at(i) || b.is_null_at(i) {
+            arrow_array_set_null(out, i);
+        } else {
+            arrow_array_set_f64(out, i, a.get_f64(i) * b.get_f64(i));
+        }
+        i = i + 1;
+    }
+    return new Series(out_name, out);
+}
+
+func series_scale_f64(a: Series, factor: float, out_name: string) -> Series {
+    let n = a.len();
+    let out = arrow_array_new_empty(2, n);
+    let i = 0;
+    while i < n {
+        if a.is_null_at(i) {
+            arrow_array_set_null(out, i);
+        } else {
+            arrow_array_set_f64(out, i, a.get_f64(i) * factor);
+        }
+        i = i + 1;
+    }
+    return new Series(out_name, out);
+}
+
+// ==============================================================================
+// SECTION 6: Statistical Aggregators, GroupBy, Sort & Hash Join
+// ==============================================================================
+
+func series_sum_f64(s: Series) -> float {
+    let n = s.len();
+    let acc0 = 0.0;
+    let acc1 = 0.0;
+    let acc2 = 0.0;
+    let acc3 = 0.0;
+    let i = 0;
+    let dt = s.dtype();
+    while i + 4 <= n && dt == 2 && s.null_count() == 0 {
+        acc0 = acc0 + arrow_buf_read_f64(s.array.data, s.array.offset + i);
+        acc1 = acc1 + arrow_buf_read_f64(s.array.data, s.array.offset + i + 1);
+        acc2 = acc2 + arrow_buf_read_f64(s.array.data, s.array.offset + i + 2);
+        acc3 = acc3 + arrow_buf_read_f64(s.array.data, s.array.offset + i + 3);
+        i = i + 4;
+    }
+    let total = acc0 + acc1 + acc2 + acc3;
+    while i < n {
+        if !s.is_null_at(i) {
+            if dt == 2 { total = total + s.get_f64(i); }
+            else if dt == 1 { total = total + data_int_to_float(s.get_i64(i)); }
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+func series_sum_i64(s: Series) -> int {
+    let n = s.len();
+    let total = 0;
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) {
+            total = total + s.get_i64(i);
+        }
+        i = i + 1;
+    }
+    return total;
+}
+
+func series_valid_count(s: Series) -> int {
+    return s.len() - s.null_count();
+}
+
+func series_mean(s: Series) -> float {
+    let vc = series_valid_count(s);
+    if vc == 0 { return 0.0; }
+    return series_sum_f64(s) / data_int_to_float(vc);
+}
+
+func series_min_f64(s: Series) -> float {
+    let n = s.len();
+    let dt = s.dtype();
+    let has_val = false;
+    let best = 0.0;
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) {
+            let v = 0.0;
+            if dt == 2 { v = s.get_f64(i); }
+            else { v = data_int_to_float(s.get_i64(i)); }
+            if !has_val || v < best {
+                best = v;
+                has_val = true;
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+func series_max_f64(s: Series) -> float {
+    let n = s.len();
+    let dt = s.dtype();
+    let has_val = false;
+    let best = 0.0;
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) {
+            let v = 0.0;
+            if dt == 2 { v = s.get_f64(i); }
+            else { v = data_int_to_float(s.get_i64(i)); }
+            if !has_val || v > best {
+                best = v;
+                has_val = true;
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+func series_var(s: Series, ddof: int) -> float {
+    let vc = series_valid_count(s);
+    if vc <= ddof { return 0.0; }
+    let mu = series_mean(s);
+    let n = s.len();
+    let dt = s.dtype();
+    let ss = 0.0;
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) {
+            let v = 0.0;
+            if dt == 2 { v = s.get_f64(i); }
+            else { v = data_int_to_float(s.get_i64(i)); }
+            let d = v - mu;
+            ss = ss + (d * d);
+        }
+        i = i + 1;
+    }
+    return ss / data_int_to_float(vc - ddof);
+}
+
+func sort_float_buf(buf: ArrowBuffer, m: int) {
+    let i = 1;
+    while i < m {
+        let key = arrow_buf_read_f64(buf, i);
+        let j = i - 1;
+        let shifting = true;
+        while j >= 0 && shifting {
+            let cur = arrow_buf_read_f64(buf, j);
+            if cur > key {
+                arrow_buf_write_f64(buf, j + 1, cur);
+                j = j - 1;
+            } else {
+                shifting = false;
+            }
+        }
+        arrow_buf_write_f64(buf, j + 1, key);
+        i = i + 1;
+    }
+}
+
+func series_quantile(s: Series, q: float) -> float {
+    let n = s.len();
+    let vc = series_valid_count(s);
+    if vc == 0 { return 0.0; }
+    let buf = arrow_buffer_new(vc * 8);
+    let dt = s.dtype();
+    let m = 0;
+    let i = 0;
+    while i < n {
+        if !s.is_null_at(i) {
+            if dt == 2 { arrow_buf_write_f64(buf, m, s.get_f64(i)); }
+            else { arrow_buf_write_f64(buf, m, data_int_to_float(s.get_i64(i))); }
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    sort_float_buf(buf, m);
+    let res = 0.0;
+    if q <= 0.0 {
+        res = arrow_buf_read_f64(buf, 0);
+    } else if q >= 1.0 {
+        res = arrow_buf_read_f64(buf, m - 1);
+    } else {
+        let pos = q * data_int_to_float(m - 1);
+        let lo = 0;
+        while data_int_to_float(lo + 1) <= pos && lo + 1 < m {
+            lo = lo + 1;
+        }
+        let hi = lo + 1;
+        if hi >= m { hi = m - 1; }
+        let frac = pos - data_int_to_float(lo);
+        let vlo = arrow_buf_read_f64(buf, lo);
+        let vhi = arrow_buf_read_f64(buf, hi);
+        res = vlo + frac * (vhi - vlo);
+    }
+    arrow_buffer_free(buf);
+    return res;
+}
+
+func series_key_str(s: Series, idx: int) -> string {
+    if s.is_null_at(idx) { return "__NULL__"; }
+    let dt = s.dtype();
+    if dt == 4 { return s.get_str(idx); }
+    if dt == 1 || dt == 5 || dt == 6 { return to_string(s.get_i64(idx)); }
+    if dt == 2 { return to_string(s.get_f64(idx)); }
+    if dt == 3 {
+        if s.get_bool(idx) { return "true"; }
+        return "false";
+    }
+    return "";
+}
+
+func series_n_unique(s: Series) -> int {
+    let seen = map_new();
+    let cnt = 0;
+    let n = s.len();
+    let i = 0;
+    while i < n {
+        let kh = data_str_hash(series_key_str(s, i));
+        if !map_has(seen, kh) {
+            map_set(seen, kh, 1);
+            cnt = cnt + 1;
+        }
+        i = i + 1;
+    }
+    return cnt;
+}
+
+class GroupBy {
+    df: DataFrame,
+    key_col: string,
+    group_keys: List,
+    group_rows: List
+}
+
+impl GroupBy {
+    func num_groups() -> int {
+        return list_length(this.group_keys);
+    }
+
+    func agg_count() -> DataFrame {
+        let key_series = this.df.column(this.key_col);
+        let ng = list_length(this.group_keys);
+        let rep_indices = list_new();
+        let counts = list_new();
+        let g = 0;
+        while g < ng {
+            let rl: RowList = list_get(this.group_rows, g);
+            let rows = rl.rows;
+            list_push(rep_indices, list_get(rows, 0));
+            list_push(counts, list_length(rows));
+            g = g + 1;
+        }
+        let out_key = series_gather(key_series, rep_indices);
+        let out_cnt = series_from_i64_list("count", counts);
+        let cols = list_new();
+        list_push(cols, out_key);
+        list_push(cols, out_cnt);
+        return df_from_series(cols);
+    }
+
+    func agg_sum(val_col: string) -> DataFrame {
+        let key_series = this.df.column(this.key_col);
+        let val_series = this.df.column(val_col);
+        let dt = val_series.dtype();
+        let ng = list_length(this.group_keys);
+        let rep_indices = list_new();
+        let out_arr = arrow_array_new_empty(2, ng);
+        let g = 0;
+        while g < ng {
+            let rl: RowList = list_get(this.group_rows, g);
+            let rows = rl.rows;
+            list_push(rep_indices, list_get(rows, 0));
+            let acc = 0.0;
+            let r = 0;
+            let nr = list_length(rows);
+            while r < nr {
+                let row_idx: int = list_get(rows, r);
+                if !val_series.is_null_at(row_idx) {
+                    if dt == 2 { acc = acc + val_series.get_f64(row_idx); }
+                    else { acc = acc + data_int_to_float(val_series.get_i64(row_idx)); }
+                }
+                r = r + 1;
+            }
+            arrow_array_set_f64(out_arr, g, acc);
+            g = g + 1;
+        }
+        let cols = list_new();
+        list_push(cols, series_gather(key_series, rep_indices));
+        list_push(cols, new Series(val_col + "_sum", out_arr));
+        return df_from_series(cols);
+    }
+
+    func agg_mean(val_col: string) -> DataFrame {
+        let key_series = this.df.column(this.key_col);
+        let val_series = this.df.column(val_col);
+        let dt = val_series.dtype();
+        let ng = list_length(this.group_keys);
+        let rep_indices = list_new();
+        let out_arr = arrow_array_new_empty(2, ng);
+        let g = 0;
+        while g < ng {
+            let rl: RowList = list_get(this.group_rows, g);
+            let rows = rl.rows;
+            list_push(rep_indices, list_get(rows, 0));
+            let acc = 0.0;
+            let vc = 0;
+            let r = 0;
+            let nr = list_length(rows);
+            while r < nr {
+                let row_idx: int = list_get(rows, r);
+                if !val_series.is_null_at(row_idx) {
+                    if dt == 2 { acc = acc + val_series.get_f64(row_idx); }
+                    else { acc = acc + data_int_to_float(val_series.get_i64(row_idx)); }
+                    vc = vc + 1;
+                }
+                r = r + 1;
+            }
+            if vc > 0 { arrow_array_set_f64(out_arr, g, acc / data_int_to_float(vc)); }
+            else { arrow_array_set_f64(out_arr, g, 0.0); }
+            g = g + 1;
+        }
+        let cols = list_new();
+        list_push(cols, series_gather(key_series, rep_indices));
+        list_push(cols, new Series(val_col + "_mean", out_arr));
+        return df_from_series(cols);
+    }
+
+    func agg_min(val_col: string) -> DataFrame {
+        let key_series = this.df.column(this.key_col);
+        let val_series = this.df.column(val_col);
+        let dt = val_series.dtype();
+        let ng = list_length(this.group_keys);
+        let rep_indices = list_new();
+        let out_arr = arrow_array_new_empty(2, ng);
+        let g = 0;
+        while g < ng {
+            let rl: RowList = list_get(this.group_rows, g);
+            let rows = rl.rows;
+            list_push(rep_indices, list_get(rows, 0));
+            let has_v = false;
+            let best = 0.0;
+            let r = 0;
+            let nr = list_length(rows);
+            while r < nr {
+                let row_idx: int = list_get(rows, r);
+                if !val_series.is_null_at(row_idx) {
+                    let v = 0.0;
+                    if dt == 2 { v = val_series.get_f64(row_idx); }
+                    else { v = data_int_to_float(val_series.get_i64(row_idx)); }
+                    if !has_v || v < best { best = v; has_v = true; }
+                }
+                r = r + 1;
+            }
+            arrow_array_set_f64(out_arr, g, best);
+            g = g + 1;
+        }
+        let cols = list_new();
+        list_push(cols, series_gather(key_series, rep_indices));
+        list_push(cols, new Series(val_col + "_min", out_arr));
+        return df_from_series(cols);
+    }
+
+    func agg_max(val_col: string) -> DataFrame {
+        let key_series = this.df.column(this.key_col);
+        let val_series = this.df.column(val_col);
+        let dt = val_series.dtype();
+        let ng = list_length(this.group_keys);
+        let rep_indices = list_new();
+        let out_arr = arrow_array_new_empty(2, ng);
+        let g = 0;
+        while g < ng {
+            let rl: RowList = list_get(this.group_rows, g);
+            let rows = rl.rows;
+            list_push(rep_indices, list_get(rows, 0));
+            let has_v = false;
+            let best = 0.0;
+            let r = 0;
+            let nr = list_length(rows);
+            while r < nr {
+                let row_idx: int = list_get(rows, r);
+                if !val_series.is_null_at(row_idx) {
+                    let v = 0.0;
+                    if dt == 2 { v = val_series.get_f64(row_idx); }
+                    else { v = data_int_to_float(val_series.get_i64(row_idx)); }
+                    if !has_v || v > best { best = v; has_v = true; }
+                }
+                r = r + 1;
+            }
+            arrow_array_set_f64(out_arr, g, best);
+            g = g + 1;
+        }
+        let cols = list_new();
+        list_push(cols, series_gather(key_series, rep_indices));
+        list_push(cols, new Series(val_col + "_max", out_arr));
+        return df_from_series(cols);
+    }
+}
+
+func df_group_by(df: DataFrame, key_col: string) -> GroupBy {
+    let ks = df.column(key_col);
+    let n = df.height();
+    let key_to_group = map_new();
+    let group_keys = str_list_new();
+    let group_rows = list_new();
+    let i = 0;
+    while i < n {
+        let k = series_key_str(ks, i);
+        let kh = data_str_hash(k);
+        if map_has(key_to_group, kh) {
+            let gid: int = map_get(key_to_group, kh);
+            let rl: RowList = list_get(group_rows, gid);
+            list_push(rl.rows, i);
+        } else {
+            let gid = list_length(group_keys);
+            map_set(key_to_group, kh, gid);
+            str_list_push(group_keys, k);
+            let rows = list_new();
+            list_push(rows, i);
+            list_push(group_rows, new RowList(rows));
+        }
+        i = i + 1;
+    }
+    return new GroupBy(df, key_col, group_keys, group_rows);
+}
+
+func data_str_lt(a: string, b: string) -> bool {
+    let la = string_length(a);
+    let lb = string_length(b);
+    let m = la;
+    if lb < m { m = lb; }
+    let i = 0;
+    while i < m {
+        let ca = string_char_at(a, i);
+        let cb = string_char_at(b, i);
+        if ca < cb { return true; }
+        if ca > cb { return false; }
+        i = i + 1;
+    }
+    return la < lb;
+}
+
+func df_sort(df: DataFrame, col_name: string, descending: bool) -> DataFrame {
+    let s = df.column(col_name);
+    let n = df.height();
+    let dt = s.dtype();
+    let indices = list_new();
+    let i = 0;
+    while i < n {
+        list_push(indices, i);
+        i = i + 1;
+    }
+    // Insertion sort on row indices
+    i = 1;
+    while i < n {
+        let key_idx: int = list_get(indices, i);
+        let j = i - 1;
+        let shifting = true;
+        while j >= 0 && shifting {
+            let cur_idx: int = list_get(indices, j);
+            let swap = false;
+            if dt == 2 {
+                let va = s.get_f64(cur_idx);
+                let vb = s.get_f64(key_idx);
+                if descending { swap = va < vb; }
+                else { swap = va > vb; }
+            } else if dt == 1 || dt == 5 || dt == 6 {
+                let va = s.get_i64(cur_idx);
+                let vb = s.get_i64(key_idx);
+                if descending { swap = va < vb; }
+                else { swap = va > vb; }
+            } else {
+                let sa = series_key_str(s, cur_idx);
+                let sb = series_key_str(s, key_idx);
+                if descending { swap = data_str_lt(sa, sb); }
+                else { swap = data_str_lt(sb, sa); }
+            }
+            if swap {
+                list_set(indices, j + 1, cur_idx);
+                j = j - 1;
+            } else {
+                shifting = false;
+            }
+        }
+        list_set(indices, j + 1, key_idx);
+        i = i + 1;
+    }
+    let new_cols = list_new();
+    let w = df.width();
+    let c = 0;
+    while c < w {
+        list_push(new_cols, series_gather(df.col_at(c), indices));
+        c = c + 1;
+    }
+    return new DataFrame(new_cols, n);
+}
+
+func df_join_inner(left: DataFrame, right: DataFrame, on_col: string) -> DataFrame {
+    let lk = left.column(on_col);
+    let rk = right.column(on_col);
+    let rn = right.height();
+    // Build hash table on right side
+    let r_map = map_new();
+    let r_buckets = list_new();
+    let j = 0;
+    while j < rn {
+        let kh = data_str_hash(series_key_str(rk, j));
+        if map_has(r_map, kh) {
+            let bid: int = map_get(r_map, kh);
+            let rl: RowList = list_get(r_buckets, bid);
+            list_push(rl.rows, j);
+        } else {
+            let bid = list_length(r_buckets);
+            map_set(r_map, kh, bid);
+            let b = list_new();
+            list_push(b, j);
+            list_push(r_buckets, new RowList(b));
+        }
+        j = j + 1;
+    }
+    let l_indices = list_new();
+    let r_indices = list_new();
+    let ln = left.height();
+    let i = 0;
+    while i < ln {
+        let kh = data_str_hash(series_key_str(lk, i));
+        if map_has(r_map, kh) {
+            let bid: int = map_get(r_map, kh);
+            let rl: RowList = list_get(r_buckets, bid);
+            let b = rl.rows;
+            let bi = 0;
+            let blen = list_length(b);
+            while bi < blen {
+                list_push(l_indices, i);
+                list_push(r_indices, list_get(b, bi));
+                bi = bi + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let out_cols = list_new();
+    let lw = left.width();
+    let c = 0;
+    while c < lw {
+        list_push(out_cols, series_gather(left.col_at(c), l_indices));
+        c = c + 1;
+    }
+    let rw = right.width();
+    c = 0;
+    while c < rw {
+        let rc = right.col_at(c);
+        if rc.name != on_col {
+            list_push(out_cols, series_gather(rc, r_indices));
+        }
+        c = c + 1;
+    }
+    return new DataFrame(out_cols, list_length(l_indices));
+}
+
+func df_describe(df: DataFrame) -> DataFrame {
+    let stats = str_list_new();
+    str_list_push(stats, "count");
+    str_list_push(stats, "mean");
+    str_list_push(stats, "std");
+    str_list_push(stats, "min");
+    str_list_push(stats, "50%");
+    str_list_push(stats, "max");
+    let cols = list_new();
+    list_push(cols, series_from_str_list("statistic", stats));
+    let w = df.width();
+    let c = 0;
+    while c < w {
+        let s = df.col_at(c);
+        if s.dtype() == 1 || s.dtype() == 2 {
+            let out_arr = arrow_array_new_empty(2, 6);
+            arrow_array_set_f64(out_arr, 0, data_int_to_float(series_valid_count(s)));
+            arrow_array_set_f64(out_arr, 1, s.mean());
+            arrow_array_set_f64(out_arr, 2, s.std(1));
+            arrow_array_set_f64(out_arr, 3, s.min_f64());
+            arrow_array_set_f64(out_arr, 4, s.median());
+            arrow_array_set_f64(out_arr, 5, s.max_f64());
+            list_push(cols, new Series(s.name, out_arr));
+        }
+        c = c + 1;
+    }
+    return new DataFrame(cols, 6);
+}
+
+// ==============================================================================
+// SECTION 7: RFC 4180 CSV Parser & Writer with Automatic Schema Inference
+// ==============================================================================
+
+func csv_split_rows(csv_text: string, delim_code: int) -> List {
+    let rows = list_new();
+    let len = string_length(csv_text);
+    let cur_row = str_list_new();
+    let field_start = 0;
+    let in_quotes = false;
+    let has_quotes = false;
+    let i = 0;
+    while i < len {
+        let c = string_char_at(csv_text, i);
+        if c == 34 { // '"'
+            in_quotes = !in_quotes;
+            has_quotes = true;
+        } else if !in_quotes && c == delim_code {
+            let cell = "";
+            if i > field_start { cell = string_substring(csv_text, field_start, i); }
+            if has_quotes { cell = csv_unquote(cell); }
+            str_list_push(cur_row, cell);
+            field_start = i + 1;
+            has_quotes = false;
+        } else if !in_quotes && (c == 10 || c == 13) {
+            let cell = "";
+            if i > field_start { cell = string_substring(csv_text, field_start, i); }
+            if has_quotes { cell = csv_unquote(cell); }
+            str_list_push(cur_row, cell);
+            if list_length(cur_row) > 1 || cell != "" {
+                list_push(rows, new RowList(cur_row));
+            }
+            cur_row = str_list_new();
+            if c == 13 && i + 1 < len && string_char_at(csv_text, i + 1) == 10 {
+                i = i + 1;
+            }
+            field_start = i + 1;
+            has_quotes = false;
+        }
+        i = i + 1;
+    }
+    if field_start <= len && (list_length(cur_row) > 0 || field_start < len) {
+        let cell = "";
+        if len > field_start { cell = string_substring(csv_text, field_start, len); }
+        if has_quotes { cell = csv_unquote(cell); }
+        if list_length(cur_row) > 0 || cell != "" {
+            str_list_push(cur_row, cell);
+            list_push(rows, new RowList(cur_row));
+        }
+    }
+    return rows;
+}
+
+func csv_unquote(s: string) -> string {
+    let t = data_trim(s);
+    let len = string_length(t);
+    if len >= 2 && string_char_at(t, 0) == 34 && string_char_at(t, len - 1) == 34 {
+        let inner = string_substring(t, 1, len - 1);
+        // Unescape "" -> "
+        let out = "";
+        let ilen = string_length(inner);
+        let i = 0;
+        let seg_start = 0;
+        while i < ilen {
+            if string_char_at(inner, i) == 34 && i + 1 < ilen && string_char_at(inner, i + 1) == 34 {
+                if i > seg_start { out = out + string_substring(inner, seg_start, i); }
+                out = out + "\"";
+                i = i + 2;
+                seg_start = i;
+            } else {
+                i = i + 1;
+            }
+        }
+        if seg_start < ilen { out = out + string_substring(inner, seg_start, ilen); }
+        return out;
+    }
+    return t;
+}
+
+func csv_is_null_token(s: string) -> bool {
+    return s == "" || s == "null" || s == "NULL" || s == "NA" || s == "NaN";
+}
+
+func df_read_csv(csv_text: string, has_header: bool, delimiter: string) -> DataFrame {
+    let delim_code = 44;
+    if string_length(delimiter) > 0 { delim_code = string_char_at(delimiter, 0); }
+    let rows = csv_split_rows(csv_text, delim_code);
+    let total_rows = list_length(rows);
+    if total_rows == 0 { return df_new(); }
+
+    let first_rl: RowList = list_get(rows, 0);
+    let first_row = first_rl.rows;
+    let ncols = list_length(first_row);
+    let col_names = str_list_new();
+    let data_start = 0;
+    if has_header {
+        let c = 0;
+        while c < ncols {
+            let h = str_list_get(first_row, c);
+            str_list_push(col_names, data_trim(h));
+            c = c + 1;
+        }
+        data_start = 1;
+    } else {
+        let c = 0;
+        while c < ncols {
+            str_list_push(col_names, "column_" + to_string(c));
+            c = c + 1;
+        }
+    }
+
+    let num_data_rows = total_rows - data_start;
+    let out_cols = list_new();
+    let c = 0;
+    while c < ncols {
+        // Infer column dtype
+        let all_int = true;
+        let all_float = true;
+        let all_bool = true;
+        let has_any = false;
+        let r = data_start;
+        while r < total_rows {
+            let rl: RowList = list_get(rows, r);
+            let row = rl.rows;
+            if c < list_length(row) {
+                let raw_cell = str_list_get(row, c);
+                let cell = data_trim(raw_cell);
+                if !csv_is_null_token(cell) {
+                    has_any = true;
+                    if !data_is_int_str(cell) { all_int = false; }
+                    if !data_is_float_str(cell) { all_float = false; }
+                    if cell != "true" && cell != "false" && cell != "TRUE" && cell != "FALSE" {
+                        all_bool = false;
+                    }
+                }
+            }
+            r = r + 1;
+        }
+
+        let cname = str_list_get(col_names, c);
+        if has_any && all_int {
+            let arr = arrow_array_new_empty(1, num_data_rows);
+            r = 0;
+            while r < num_data_rows {
+                let rl: RowList = list_get(rows, data_start + r);
+                let row = rl.rows;
+                let cell = "";
+                if c < list_length(row) {
+                    cell = data_trim(str_list_get(row, c));
+                }
+                if csv_is_null_token(cell) { arrow_array_set_null(arr, r); }
+                else { arrow_array_set_i64(arr, r, data_parse_int(cell)); }
+                r = r + 1;
+            }
+            list_push(out_cols, new Series(cname, arr));
+        } else if has_any && all_float {
+            let arr = arrow_array_new_empty(2, num_data_rows);
+            r = 0;
+            while r < num_data_rows {
+                let rl: RowList = list_get(rows, data_start + r);
+                let row = rl.rows;
+                let cell = "";
+                if c < list_length(row) {
+                    cell = data_trim(str_list_get(row, c));
+                }
+                if csv_is_null_token(cell) { arrow_array_set_null(arr, r); }
+                else { arrow_array_set_f64(arr, r, data_parse_float(cell)); }
+                r = r + 1;
+            }
+            list_push(out_cols, new Series(cname, arr));
+        } else if has_any && all_bool {
+            let arr = arrow_array_new_empty(3, num_data_rows);
+            r = 0;
+            while r < num_data_rows {
+                let rl: RowList = list_get(rows, data_start + r);
+                let row = rl.rows;
+                let cell = "";
+                if c < list_length(row) {
+                    cell = data_trim(str_list_get(row, c));
+                }
+                if csv_is_null_token(cell) { arrow_array_set_null(arr, r); }
+                else { arrow_array_set_bool(arr, r, cell == "true" || cell == "TRUE"); }
+                r = r + 1;
+            }
+            list_push(out_cols, new Series(cname, arr));
+        } else {
+            let strs = str_list_new();
+            let nulls = list_new();
+            r = 0;
+            while r < num_data_rows {
+                let rl: RowList = list_get(rows, data_start + r);
+                let row = rl.rows;
+                let cell = "";
+                if c < list_length(row) {
+                    cell = str_list_get(row, c);
+                }
+                if csv_is_null_token(cell) {
+                    str_list_push(strs, "");
+                    list_push(nulls, 1);
+                } else {
+                    str_list_push(strs, cell);
+                    list_push(nulls, 0);
+                }
+                r = r + 1;
+            }
+            list_push(out_cols, new Series(cname, arrow_array_from_utf8_list(strs, nulls)));
+        }
+        c = c + 1;
+    }
+    return new DataFrame(out_cols, num_data_rows);
+}
+
+func df_to_csv(df: DataFrame) -> string {
+    let out = "";
+    let w = df.width();
+    let c = 0;
+    while c < w {
+        if c > 0 { out = out + ","; }
+        out = out + df.col_at(c).name;
+        c = c + 1;
+    }
+    out = out + "\n";
+    let nr = df.height();
+    let r = 0;
+    while r < nr {
+        c = 0;
+        while c < w {
+            if c > 0 { out = out + ","; }
+            let s = df.col_at(c);
+            if !s.is_null_at(r) {
+                let dt = s.dtype();
+                if dt == 4 {
+                    let v = s.get_str(r);
+                    if string_contains(v, ",") { out = out + "\"" + v + "\""; }
+                    else { out = out + v; }
+                } else if dt == 1 || dt == 5 || dt == 6 {
+                    out = out + to_string(s.get_i64(r));
+                } else if dt == 2 {
+                    out = out + to_string(s.get_f64(r));
+                } else if dt == 3 {
+                    if s.get_bool(r) { out = out + "true"; }
+                    else { out = out + "false"; }
+                }
+            }
+            c = c + 1;
+        }
+        out = out + "\n";
+        r = r + 1;
+    }
+    return out;
+}
+
+// ==============================================================================
+// SECTION 8: Apache Parquet Binary Parser & Writer (PAR1 Format)
+// ==============================================================================
+// Binary Layout:
+//   [0..4]   Magic: "PAR1"
+//   Column Chunks (Data Pages per column):
+//     Page Header: num_values (i32), def_level_bytes (i32), data_bytes (i32)
+//     Definition Levels (bit-packed 1=present, 0=null)
+//     Plain-Encoded Column Values (i64 / f64 / bit-packed bool / i32-len+UTF8)
+//   FileMetaData:
+//     num_rows (i32), num_columns (i32)
+//     Per ColumnChunkMetaData:
+//       name_len (i32), name UTF8, dtype (i32), page_offset (i32), null_count (i32)
+//   Footer:
+//     metadata_len (i32) + "PAR1" (4 bytes)
+
+func df_to_parquet(df: DataFrame) -> ArrowBuffer {
+    let w = df.width();
+    let nr = df.height();
+    let def_bytes = arrow_bitmap_bytes(nr);
+
+    // Measure total size
+    let total = 4; // "PAR1" header
+    let c = 0;
+    let data_sizes = list_new();
+    let meta_size = 8;
+    while c < w {
+        let s = df.col_at(c);
+        let dt = s.dtype();
+        let d_bytes = 0;
+        if dt == 1 || dt == 2 || dt == 5 || dt == 6 {
+            d_bytes = nr * 8;
+        } else if dt == 3 {
+            d_bytes = arrow_bitmap_bytes(nr);
+        } else {
+            let r = 0;
+            while r < nr {
+                d_bytes = d_bytes + 4;
+                if !s.is_null_at(r) {
+                    d_bytes = d_bytes + string_length(s.get_str(r));
+                }
+                r = r + 1;
+            }
+        }
+        list_push(data_sizes, d_bytes);
+        total = total + 12 + def_bytes + d_bytes;
+        meta_size = meta_size + 4 + string_length(s.name) + 12;
+        c = c + 1;
+    }
+    total = total + meta_size + 8; // metadata_len (4) + "PAR1" (4)
+
+    let out = arrow_buffer_new(total);
+    arrow_buf_write_str(out, 0, "PAR1");
+    let cur = 4;
+    let page_offsets = list_new();
+
+    c = 0;
+    while c < w {
+        list_push(page_offsets, cur);
+        let s = df.col_at(c);
+        let dt = s.dtype();
+        let d_bytes: int = list_get(data_sizes, c);
+        arrow_buf_write_i32(out, cur, nr);
+        arrow_buf_write_i32(out, cur + 4, def_bytes);
+        arrow_buf_write_i32(out, cur + 8, d_bytes);
+        cur = cur + 12;
+
+        // Write definition levels (validity bitmap)
+        arrow_copy_bytes(out, cur, s.array.validity, 0, def_bytes);
+        cur = cur + def_bytes;
+
+        // Write plain-encoded values
+        if dt == 1 || dt == 5 || dt == 6 {
+            let r = 0;
+            while r < nr {
+                let v = 0;
+                if !s.is_null_at(r) { v = s.get_i64(r); }
+                unsafe { ptr_write_at(int_to_ptr(out.addr), out.byte_offset + cur + (r * 8), v); }
+                r = r + 1;
+            }
+            cur = cur + d_bytes;
+        } else if dt == 2 {
+            let r = 0;
+            while r < nr {
+                let v = 0.0;
+                if !s.is_null_at(r) { v = s.get_f64(r); }
+                unsafe { ptr_write_f64_at(int_to_ptr(out.addr), out.byte_offset + cur + (r * 8), v); }
+                r = r + 1;
+            }
+            cur = cur + d_bytes;
+        } else if dt == 3 {
+            arrow_copy_bytes(out, cur, s.array.data, 0, d_bytes);
+            cur = cur + d_bytes;
+        } else {
+            let r = 0;
+            while r < nr {
+                if s.is_null_at(r) {
+                    arrow_buf_write_i32(out, cur, 0);
+                    cur = cur + 4;
+                } else {
+                    let st = s.get_str(r);
+                    let sl = string_length(st);
+                    arrow_buf_write_i32(out, cur, sl);
+                    cur = cur + 4;
+                    arrow_buf_write_str(out, cur, st);
+                    cur = cur + sl;
+                }
+                r = r + 1;
+            }
+        }
+        c = c + 1;
+    }
+
+    // Write FileMetaData
+    let meta_start = cur;
+    arrow_buf_write_i32(out, cur, nr);
+    arrow_buf_write_i32(out, cur + 4, w);
+    cur = cur + 8;
+    c = 0;
+    while c < w {
+        let s = df.col_at(c);
+        let nlen = string_length(s.name);
+        arrow_buf_write_i32(out, cur, nlen);
+        cur = cur + 4;
+        arrow_buf_write_str(out, cur, s.name);
+        cur = cur + nlen;
+        arrow_buf_write_i32(out, cur, s.dtype());
+        let poff: int = list_get(page_offsets, c);
+        arrow_buf_write_i32(out, cur + 4, poff);
+        arrow_buf_write_i32(out, cur + 8, s.null_count());
+        cur = cur + 12;
+        c = c + 1;
+    }
+    let mlen = cur - meta_start;
+    arrow_buf_write_i32(out, cur, mlen);
+    arrow_buf_write_str(out, cur + 4, "PAR1");
+    return out;
+}
+
+func df_read_parquet(buf: ArrowBuffer) -> DataFrame {
+    let hdr_magic = arrow_buf_read_str(buf, 0, 4);
+    let ftr_magic = arrow_buf_read_str(buf, buf.len - 4, 4);
+    if hdr_magic != "PAR1" || ftr_magic != "PAR1" {
+        println("ERROR: Invalid Parquet PAR1 magic");
+        return df_new();
+    }
+    let mlen = arrow_buf_read_i32(buf, buf.len - 8);
+    let meta_cur = buf.len - 8 - mlen;
+    let nr = arrow_buf_read_i32(buf, meta_cur);
+    let w = arrow_buf_read_i32(buf, meta_cur + 4);
+    meta_cur = meta_cur + 8;
+
+    let cols = list_new();
+    let c = 0;
+    while c < w {
+        let nlen = arrow_buf_read_i32(buf, meta_cur);
+        meta_cur = meta_cur + 4;
+        let cname = arrow_buf_read_str(buf, meta_cur, nlen);
+        meta_cur = meta_cur + nlen;
+        let dt = arrow_buf_read_i32(buf, meta_cur);
+        let page_off = arrow_buf_read_i32(buf, meta_cur + 4);
+        let null_cnt = arrow_buf_read_i32(buf, meta_cur + 8);
+        meta_cur = meta_cur + 12;
+
+        let num_vals = arrow_buf_read_i32(buf, page_off);
+        let def_bytes = arrow_buf_read_i32(buf, page_off + 4);
+        let d_bytes = arrow_buf_read_i32(buf, page_off + 8);
+        let p_cur = page_off + 12;
+
+        let val_buf = arrow_buffer_new(def_bytes);
+        arrow_copy_bytes(val_buf, 0, buf, p_cur, def_bytes);
+        p_cur = p_cur + def_bytes;
+
+        if dt == 1 || dt == 5 || dt == 6 {
+            let data_buf = arrow_buffer_new(d_bytes);
+            arrow_copy_bytes(data_buf, 0, buf, p_cur, d_bytes);
+            let off_buf = arrow_buffer_new(0);
+            list_push(cols, new Series(cname, new ArrowArray(dt, num_vals, null_cnt, 0, val_buf, data_buf, off_buf)));
+        } else if dt == 2 {
+            let data_buf = arrow_buffer_new(d_bytes);
+            arrow_copy_bytes(data_buf, 0, buf, p_cur, d_bytes);
+            let off_buf = arrow_buffer_new(0);
+            list_push(cols, new Series(cname, new ArrowArray(2, num_vals, null_cnt, 0, val_buf, data_buf, off_buf)));
+        } else if dt == 3 {
+            let data_buf = arrow_buffer_new(d_bytes);
+            arrow_copy_bytes(data_buf, 0, buf, p_cur, d_bytes);
+            let off_buf = arrow_buffer_new(0);
+            list_push(cols, new Series(cname, new ArrowArray(3, num_vals, null_cnt, 0, val_buf, data_buf, off_buf)));
+        } else {
+            let strs = str_list_new();
+            let nulls = list_new();
+            let r = 0;
+            while r < nr {
+                if null_cnt > 0 && !arrow_bitmap_get(val_buf, r) {
+                    str_list_push(strs, "");
+                    list_push(nulls, 1);
+                } else {
+                    let sl = arrow_buf_read_i32(buf, p_cur);
+                    p_cur = p_cur + 4;
+                    str_list_push(strs, arrow_buf_read_str(buf, p_cur, sl));
+                    list_push(nulls, 0);
+                    p_cur = p_cur + sl;
+                }
+                r = r + 1;
+            }
+            list_push(cols, new Series(cname, arrow_array_from_utf8_list(strs, nulls)));
+        }
+        c = c + 1;
+    }
+    return new DataFrame(cols, nr);
+}

@@ -2858,6 +2858,18 @@ fn spr10_nn_modules_suite() {
     assert!(stdout.contains("SPR-10-T01 DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) COMPLETE!"));
 }
 
+#[test]
+fn spr10_data_arrow_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr10_data_arrow.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Arrow Columnar Layout, Validity Bitmap & Zero-Copy Slicing"));
+    assert!(stdout.contains("SUITE 2 PASSED: Zero-Copy Apache Arrow IPC Serialization & Deserialization"));
+    assert!(stdout.contains("SUITE 3 PASSED: SIMD-Accelerated Query Filter & Vector Arithmetic"));
+    assert!(stdout.contains("SUITE 4 PASSED: Polars GroupBy, Hash Join, Sorting & Statistical Aggregators"));
+    assert!(stdout.contains("SUITE 5 PASSED: RFC 4180 CSV & Apache Parquet Binary Parsers/Writers"));
+    assert!(stdout.contains("SPR-10-T03 POLARS DATAFRAME & APACHE ARROW ZERO-COPY IPC COMPLETE!"));
+}
+
 
 
 

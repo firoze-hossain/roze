@@ -379,7 +379,7 @@ s1_rows = [
     [
         ("SPR-10-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Data Science", "Polars-Grade DataFrame & Apache Arrow Zero-Copy IPC",
         "Columnar memory layout, zero-copy Apache Arrow serialization, SIMD query filter/group-by execution, CSV/Parquet parsers, and statistical aggregators.",
-        "Polars 1.18 DataFrame & Apache Arrow", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Polars 1.18 DataFrame & Apache Arrow", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-11-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "Computer Vision", "Computer Vision Pipeline: ResNet & Image Augmentation",

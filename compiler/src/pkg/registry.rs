@@ -524,6 +524,23 @@ impl RegistryClient {
                 },
             ],
         );
+
+        // 17. roze-data
+        self.register_builtin_package(
+            "roze-data",
+            "Polars-Grade DataFrame & Apache Arrow Zero-Copy IPC engine with SIMD query execution, CSV/Parquet parsers, and statistical aggregators",
+            vec![
+                PackageVersionInfo {
+                    version: Version::parse("1.0.0").unwrap(),
+                    dependencies: HashMap::new(),
+                    description: "Polars 1.18 DataFrame, Apache Arrow IPC, Parquet, CSV, and SIMD analytics".to_string(),
+                    checksum: None,
+                    signature: None,
+                    public_key: None,
+                    yanked: false,
+                },
+            ],
+        );
     }
 
     fn register_builtin_package(&mut self, name: &str, desc: &str, versions: Vec<PackageVersionInfo>) {

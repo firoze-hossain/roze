@@ -5783,6 +5783,23 @@ fn native_spr10_nn_modules_suite() {
     assert!(stdout.contains("SPR-10-T01 DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) COMPLETE!"));
 }
 
+#[test]
+fn native_spr10_data_arrow_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr10_data_arrow.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr10_data_arrow.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr10_data_arrow_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Arrow Columnar Layout, Validity Bitmap & Zero-Copy Slicing"));
+    assert!(stdout.contains("SUITE 2 PASSED: Zero-Copy Apache Arrow IPC Serialization & Deserialization"));
+    assert!(stdout.contains("SUITE 3 PASSED: SIMD-Accelerated Query Filter & Vector Arithmetic"));
+    assert!(stdout.contains("SUITE 4 PASSED: Polars GroupBy, Hash Join, Sorting & Statistical Aggregators"));
+    assert!(stdout.contains("SUITE 5 PASSED: RFC 4180 CSV & Apache Parquet Binary Parsers/Writers"));
+    assert!(stdout.contains("SPR-10-T03 POLARS DATAFRAME & APACHE ARROW ZERO-COPY IPC COMPLETE!"));
+}
+
 
 
 

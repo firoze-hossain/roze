@@ -406,7 +406,7 @@ s1_rows = [
     [
         ("SPR-13-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 13 (W25-W26)", 6), "Offensive Networking", "Raw AF_PACKET Network Packet Crafting & Injection",
         "Direct link-layer packet manipulation: Ethernet II, ARP, IPv4, IPv6, TCP, UDP, ICMP crafting. Raw socket descriptor binding, checksum calculation, and wire injection.",
-        "Python Scapy 2.6 / libpcap injection", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Python Scapy 2.6 / libpcap injection", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-13-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 13 (W25-W26)", 6), "Reconnaissance", "Ultra-High-Speed Asynchronous Port & Service Scanner",

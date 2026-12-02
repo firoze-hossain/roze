@@ -394,7 +394,7 @@ s1_rows = [
     [
         ("SPR-11-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "Model Deployment", "Model Serialization: SafeTensors & GGUF / ONNX Exporter",
         "Fast zero-copy model saving and weight loading in SafeTensors format. Dynamic quantizer (INT8/INT4) and export pipeline targeting ONNX and llama.cpp GGUF formats.",
-        "HuggingFace SafeTensors / ONNX / GGUF", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "HuggingFace SafeTensors / ONNX / GGUF", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-12-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 12 (W23-W24)", 5), "Milestone Gate G3", "AI/ML Deep Learning & Data Science Gate",

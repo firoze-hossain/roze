@@ -353,7 +353,8 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         | "torch::simd" | "roze::torch::simd" | "roze-torch::simd" | "roze_torch::simd" | "simd_accel" | "torch_simd"
         | "torch::accel" | "roze::torch::accel" | "roze-torch::accel" | "roze_torch::accel" | "accel"
         | "torch::models" | "roze::torch::models" | "roze-torch::models" | "models" | "torch_models"
-        | "torch::vision" | "roze::torch::vision" | "roze-torch::vision" | "torchvision" | "vision" => {
+        | "torch::vision" | "roze::torch::vision" | "roze-torch::vision" | "torchvision" | "vision"
+        | "torch::deploy" | "roze::torch::deploy" | "roze-torch::deploy" | "onnx" => {
             Some("roze-torch/src/lib.roze".to_string())
         }
         "roze-game.ecs" | "roze-game::ecs" | "roze::game::ecs" | "roze.game.ecs" | "game.ecs" | "game::ecs" | "roze_game_ecs" | "game_ecs" | "ecs" | "bevy" | "bevy_ecs" => {

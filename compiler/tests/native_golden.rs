@@ -5817,6 +5817,22 @@ fn native_spr11_vision_resnet_suite() {
     assert!(stdout.contains("SPR-11-T01 COMPUTER VISION PIPELINE COMPLETE!"));
 }
 
+#[test]
+fn native_spr11_model_deploy_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr11_model_deploy.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr11_model_deploy.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr11_model_deploy_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: SafeTensors Zero-Copy Model Saving & Weight Loading"));
+    assert!(stdout.contains("SUITE 2 PASSED: Dynamic INT8 (Q8_0) & INT4 (Q4_0) Quantization"));
+    assert!(stdout.contains("SUITE 3 PASSED: llama.cpp GGUF v3 Export & Roundtrip Verification"));
+    assert!(stdout.contains("SUITE 4 PASSED: ONNX Protobuf Export & Wire-Format Inspection"));
+    assert!(stdout.contains("SPR-11-T03 MODEL SERIALIZATION & EXPORT COMPLETE!"));
+}
+
 
 
 

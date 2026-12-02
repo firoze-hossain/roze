@@ -1,0 +1,130 @@
+// compiler/tests/fixtures/spr11_model_deploy.roze
+// SPR-11-T03: Model Serialization: SafeTensors, Dynamic INT8/INT4 Quantizer, GGUF v3 & ONNX Exporter
+
+import "onnx";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func approx_eq(a: float, b: float, eps: float) -> bool {
+    let d = a - b;
+    if d < 0.0 { d = 0.0 - d; }
+    return d <= eps;
+}
+
+func test_suite_1_safetensors_save_and_load() {
+    let w1 = tensor_zeros_2d(2, 3);
+    w1.set_2d(0, 0, 1.5); w1.set_2d(0, 2, -2.25); w1.set_2d(1, 1, 3.75);
+    let b1 = tensor_zeros_1d(2);
+    b1.set_1d(0, 0.5); b1.set_1d(1, -0.5);
+
+    let named = list_new();
+    list_push(named, deploy_named_tensor("layer1.weight", w1));
+    list_push(named, deploy_named_tensor("layer1.bias", b1));
+
+    let sf_bytes = safetensors_save_model(named);
+    let sf = safetensors_open_bytes(sf_bytes);
+    let rw1 = safetensors_get_tensor(sf, "layer1.weight");
+    let rb1 = safetensors_get_tensor(sf, "layer1.bias");
+
+    assert_true(rw1.numel() == 6, "SafeTensors weight numel == 6");
+    assert_true(approx_eq(rw1.get_1d(0), 1.5, 0.001), "SafeTensors w1[0] == 1.5");
+    assert_true(approx_eq(rw1.get_1d(2), -2.25, 0.001), "SafeTensors w1[2] == -2.25");
+    assert_true(approx_eq(rb1.get_1d(1), -0.5, 0.001), "SafeTensors b1[1] == -0.5");
+
+    println("SUITE 1 PASSED: SafeTensors Zero-Copy Model Saving & Weight Loading");
+}
+
+func test_suite_2_dynamic_int8_int4_quantization() {
+    let t = tensor_zeros_1d(32);
+    let i = 0;
+    while i < 32 {
+        t.set_1d(i, ((i - 16) * 1.0) * 0.25);
+        i = i + 1;
+    }
+
+    let q8 = quantize_dynamic_int8(t);
+    assert_true(list_length(q8.raw_blocks) == 34, "Q8_0 32 elems == 34 bytes (3.76x smaller than F32)");
+    let d8 = dequantize_tensor(q8);
+    assert_true(approx_eq(d8.get_1d(0), -4.0, 0.08), "INT8 dequant[0] ~ -4.0");
+    assert_true(approx_eq(d8.get_1d(24), 2.0, 0.08), "INT8 dequant[24] ~ 2.0");
+
+    let q4 = quantize_dynamic_int4(t);
+    assert_true(list_length(q4.raw_blocks) == 18, "Q4_0 32 elems == 18 bytes (7.1x smaller than F32)");
+    let d4 = dequantize_tensor(q4);
+    assert_true(approx_eq(d4.get_1d(0), -4.0, 0.5), "INT4 dequant[0] ~ -4.0");
+
+    // Quantized Linear forward pass
+    let lin = nn_linear(32, 4, true);
+    let qlin = quantize_linear_layer(lin, 8);
+    let x = tensor_full(shape_2d(1, 32), 0.1, dtype_float32());
+    let y_fp = lin.forward(x);
+    let y_q8 = qlin.forward(x);
+    assert_true(y_q8.shape.dim0 == 1 && y_q8.shape.dim1 == 4, "QuantizedLinear output (1, 4)");
+    assert_true(approx_eq(y_fp.get_2d(0, 0), y_q8.get_2d(0, 0), 0.05), "QuantizedLinear parity with FP32");
+
+    println("SUITE 2 PASSED: Dynamic INT8 (Q8_0) & INT4 (Q4_0) Quantization");
+}
+
+func test_suite_3_gguf_v3_export_and_parse() {
+    let meta = list_new();
+    list_push(meta, gguf_meta_kv("general.architecture", "llama"));
+    list_push(meta, gguf_meta_kv("general.name", "roze-llama-7b"));
+
+    let w = tensor_zeros_2d(2, 16);
+    w.set_2d(0, 0, 2.0);
+    w.set_2d(1, 5, -1.5);
+
+    let named = list_new();
+    list_push(named, deploy_named_tensor("blk.0.attn_q.weight", w));
+
+    let gguf_bytes = gguf_export_model(meta, named, 8);
+    let gf = gguf_parse(gguf_bytes);
+    assert_true(gf.version == 3, "GGUF version == 3");
+    assert_true(gguf_get_metadata(gf, "general.architecture") == "llama", "GGUF arch == llama");
+    assert_true(gguf_get_metadata(gf, "general.name") == "roze-llama-7b", "GGUF name == roze-llama-7b");
+
+    let rt = gguf_get_tensor(gf, "blk.0.attn_q.weight");
+    assert_true(rt.numel() == 32, "GGUF tensor numel == 32");
+    assert_true(rt.shape.dim0 == 2 && rt.shape.dim1 == 16, "GGUF tensor shape == (2, 16)");
+    assert_true(approx_eq(rt.get_2d(0, 0), 2.0, 0.05), "GGUF tensor[0,0] ~ 2.0");
+    assert_true(approx_eq(rt.get_2d(1, 5), -1.5, 0.05), "GGUF tensor[1,5] ~ -1.5");
+
+    println("SUITE 3 PASSED: llama.cpp GGUF v3 Export & Roundtrip Verification");
+}
+
+func test_suite_4_onnx_protobuf_export() {
+    let nodes = list_new();
+    list_push(nodes, onnx_node("Conv", "conv0", "input", "h1"));
+    list_push(nodes, onnx_node("Relu", "relu0", "h1", "h2"));
+    list_push(nodes, onnx_node("Gemm", "fc0", "h2", "logits"));
+
+    let inits = list_new();
+    let w_conv = tensor_full(shape_4d(4, 3, 3, 3), 0.1, dtype_float32());
+    let w_fc = tensor_full(shape_2d(4, 2), 0.25, dtype_float32());
+    list_push(inits, deploy_named_tensor("conv0.weight", w_conv));
+    list_push(inits, deploy_named_tensor("fc0.weight", w_fc));
+
+    let onnx_bytes = onnx_export_model("RozeVisionNet", nodes, inits);
+    let info = onnx_inspect_model(onnx_bytes);
+    assert_true(info.ir_version == 9, "ONNX IR version == 9");
+    assert_true(info.opset_version == 17, "ONNX opset == 17");
+    assert_true(info.producer_name == "roze-torch", "ONNX producer == roze-torch");
+    assert_true(info.graph_name == "RozeVisionNet", "ONNX graph name == RozeVisionNet");
+    assert_true(info.node_count == 3, "ONNX 3 operator nodes");
+    assert_true(info.initializer_count == 2, "ONNX 2 tensor initializers");
+
+    println("SUITE 4 PASSED: ONNX Protobuf Export & Wire-Format Inspection");
+}
+
+func main() {
+    test_suite_1_safetensors_save_and_load();
+    test_suite_2_dynamic_int8_int4_quantization();
+    test_suite_3_gguf_v3_export_and_parse();
+    test_suite_4_onnx_protobuf_export();
+    println("SPR-11-T03 MODEL SERIALIZATION & EXPORT COMPLETE!");
+}

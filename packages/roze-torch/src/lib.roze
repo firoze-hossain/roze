@@ -5933,7 +5933,7 @@ func safetensors_open_bytes(raw_bytes: list) -> SafetensorsFile {
         }
         if q1 >= 0 && q2 > q1 {
             let key = string_substring(json_str, q1 + 1, q2);
-            if key != "__metadata__" && key != "dtype" && key != "shape" && key != "data_offsets" {
+            if key != "__metadata__" && key != "dtype" && key != "shape" && key != "data_offsets" && key != "F32" && key != "F16" && key != "I32" && key != "I64" {
                 let off_pos = -1;
                 let search_idx = idx;
                 while search_idx < s_len - 12 && off_pos < 0 {
@@ -9945,4 +9945,589 @@ impl MobileNetV3 {
         }
         this.head_conv.eval(); this.fc.eval();
     }
+}
+
+// ==============================================================================
+// SECTION 41: Model Serialization — SafeTensors Saver/Loader, Dynamic INT8/INT4
+//             Quantizer, llama.cpp GGUF v3 & ONNX Protobuf Exporters (SPR-11-T03)
+// ==============================================================================
+
+class NamedTensor {
+    name: string,
+    tensor: Tensor
+}
+
+func deploy_named_tensor(name: string, t: Tensor) -> NamedTensor {
+    return new NamedTensor(name, t);
+}
+
+func deploy_push_str(buf: list, s: string) {
+    let n = string_length(s);
+    let i = 0;
+    while i < n {
+        list_push(buf, string_char_at(s, i) % 256);
+        i = i + 1;
+    }
+}
+
+func deploy_push_u32_le(buf: list, v: int) {
+    list_push(buf, v % 256);
+    list_push(buf, (v / 256) % 256);
+    list_push(buf, (v / 65536) % 256);
+    list_push(buf, (v / 16777216) % 256);
+}
+
+func deploy_push_u64_le(buf: list, v: int) {
+    deploy_push_u32_le(buf, v);
+    deploy_push_u32_le(buf, 0);
+}
+
+func deploy_push_f32_le(buf: list, val: float) {
+    unsafe {
+        let p = alloc(8);
+        ptr_write_f32_at(p, 0, val);
+        list_push(buf, ptr_read_u8_at(p, 0));
+        list_push(buf, ptr_read_u8_at(p, 1));
+        list_push(buf, ptr_read_u8_at(p, 2));
+        list_push(buf, ptr_read_u8_at(p, 3));
+        free(p);
+    }
+}
+
+func deploy_abs_f64(x: float) -> float {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+// ------------------------------------------------------------------------------
+// 41.1 SafeTensors Zero-Copy Model Saver & Multi-Tensor Weight Loader
+// ------------------------------------------------------------------------------
+
+func safetensors_save_model(named_tensors: list) -> list {
+    let n = list_length(named_tensors);
+    let json = "{";
+    let byte_off = 0;
+    let i = 0;
+    while i < n {
+        let nt: NamedTensor = list_get(named_tensors, i);
+        let numel = nt.tensor.numel();
+        let data_bytes = numel * 4;
+        if i > 0 { json = json + ","; }
+        let shape_str = "[";
+        let r = nt.tensor.rank();
+        if r == 0 { shape_str = "[1]"; }
+        else {
+            let d = 0;
+            while d < r {
+                if d > 0 { shape_str = shape_str + ","; }
+                shape_str = shape_str + to_string(nt.tensor.shape.dim(d));
+                d = d + 1;
+            }
+            shape_str = shape_str + "]";
+        }
+        let end_off = byte_off + data_bytes;
+        json = json + "\"" + nt.name + "\":{\"dtype\":\"F32\",\"shape\":" + shape_str + ",\"data_offsets\":[" + to_string(byte_off) + "," + to_string(end_off) + "]}";
+        byte_off = end_off;
+        i = i + 1;
+    }
+    json = json + "}";
+
+    // Pad JSON header to 8-byte alignment per SafeTensors spec
+    while string_length(json) % 8 != 0 {
+        json = json + " ";
+    }
+
+    let out = list_new();
+    deploy_push_u64_le(out, string_length(json));
+    deploy_push_str(out, json);
+
+    i = 0;
+    while i < n {
+        let nt: NamedTensor = list_get(named_tensors, i);
+        let t = tensor_contiguous(nt.tensor);
+        let numel = t.numel();
+        let k = 0;
+        while k < numel {
+            let v = tensor_storage_read_float(t.storage, t.offset + k, t.dtype_id);
+            deploy_push_f32_le(out, v);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 41.2 Dynamic Quantizer (INT8 Q8_0 & INT4 Q4_0 Blockwise Quantization)
+// ------------------------------------------------------------------------------
+
+class QuantizedTensor {
+    qtype: int, // 8 = INT8 (Q8_0), 2 = INT4 (Q4_0)
+    orig_shape: Shape,
+    numel: int,
+    raw_blocks: list,
+    num_blocks: int
+}
+
+func quantize_dynamic_int8(t: Tensor) -> QuantizedTensor {
+    // Symmetric Q8_0: 32-element blocks -> 2-byte f16 scale + 32 signed int8 [-127..127]
+    let ct = tensor_contiguous(t);
+    let numel = ct.numel();
+    let num_blocks = (numel + 31) / 32;
+    let raw_blocks = list_new();
+
+    let b = 0;
+    while b < num_blocks {
+        let start = b * 32;
+        let amax = 0.0;
+        let k = 0;
+        while k < 32 {
+            if start + k < numel {
+                let v = deploy_abs_f64(tensor_storage_read_float(ct.storage, ct.offset + start + k, ct.dtype_id));
+                if v > amax { amax = v; }
+            }
+            k = k + 1;
+        }
+        let scale = amax / 127.0;
+        if scale < 0.0000001 { scale = 0.0000001; }
+        let f16_bits = f32_to_f16_bits(scale);
+        list_push(raw_blocks, f16_bits % 256);
+        list_push(raw_blocks, (f16_bits / 256) % 256);
+
+        k = 0;
+        while k < 32 {
+            let v = 0.0;
+            if start + k < numel {
+                v = tensor_storage_read_float(ct.storage, ct.offset + start + k, ct.dtype_id);
+            }
+            let q = 0;
+            if v >= 0.0 { q = float_to_int((v / scale) + 0.5); }
+            else { q = 0 - float_to_int(((0.0 - v) / scale) + 0.5); }
+            if q > 127 { q = 127; }
+            if q < -127 { q = -127; }
+            if q < 0 { q = q + 256; }
+            list_push(raw_blocks, q);
+            k = k + 1;
+        }
+        b = b + 1;
+    }
+    return new QuantizedTensor(8, ct.shape, numel, raw_blocks, num_blocks);
+}
+
+func quantize_dynamic_int4(t: Tensor) -> QuantizedTensor {
+    // Symmetric Q4_0: 32-element blocks -> 2-byte f16 scale + 16 packed 4-bit nibbles ([-8..7] + 8)
+    let ct = tensor_contiguous(t);
+    let numel = ct.numel();
+    let num_blocks = (numel + 31) / 32;
+    let raw_blocks = list_new();
+
+    let b = 0;
+    while b < num_blocks {
+        let start = b * 32;
+        let amax = 0.0;
+        let k = 0;
+        while k < 32 {
+            if start + k < numel {
+                let v = deploy_abs_f64(tensor_storage_read_float(ct.storage, ct.offset + start + k, ct.dtype_id));
+                if v > amax { amax = v; }
+            }
+            k = k + 1;
+        }
+        let scale = amax / 7.0;
+        if scale < 0.0000001 { scale = 0.0000001; }
+        let f16_bits = f32_to_f16_bits(scale);
+        list_push(raw_blocks, f16_bits % 256);
+        list_push(raw_blocks, (f16_bits / 256) % 256);
+
+        k = 0;
+        while k < 16 {
+            let v0 = 0.0;
+            let v1 = 0.0;
+            if start + k < numel {
+                v0 = tensor_storage_read_float(ct.storage, ct.offset + start + k, ct.dtype_id);
+            }
+            if start + k + 16 < numel {
+                v1 = tensor_storage_read_float(ct.storage, ct.offset + start + k + 16, ct.dtype_id);
+            }
+            let q0 = 0;
+            if v0 >= 0.0 { q0 = float_to_int((v0 / scale) + 0.5); }
+            else { q0 = 0 - float_to_int(((0.0 - v0) / scale) + 0.5); }
+            if q0 > 7 { q0 = 7; }
+            if q0 < -8 { q0 = -8; }
+
+            let q1 = 0;
+            if v1 >= 0.0 { q1 = float_to_int((v1 / scale) + 0.5); }
+            else { q1 = 0 - float_to_int(((0.0 - v1) / scale) + 0.5); }
+            if q1 > 7 { q1 = 7; }
+            if q1 < -8 { q1 = -8; }
+
+            let byte_val = ((q1 + 8) * 16) + (q0 + 8);
+            list_push(raw_blocks, byte_val);
+            k = k + 1;
+        }
+        b = b + 1;
+    }
+    return new QuantizedTensor(2, ct.shape, numel, raw_blocks, num_blocks);
+}
+
+func dequantize_tensor(qt: QuantizedTensor) -> Tensor {
+    let flat = tensor_zeros_1d(qt.numel);
+    if qt.qtype == 8 {
+        flat = gguf_dequantize_q8_0(qt.raw_blocks, 0, qt.numel);
+    } else if qt.qtype == 2 {
+        flat = gguf_dequantize_q4_0(qt.raw_blocks, 0, qt.numel);
+    }
+    return tensor_reshape(flat, qt.orig_shape);
+}
+
+class QuantizedLinear {
+    weight_q: QuantizedTensor,
+    bias: Tensor,
+    has_bias: bool
+}
+
+func quantize_linear_layer(layer: Linear, bits: int) -> QuantizedLinear {
+    let wq = quantize_dynamic_int8(layer.weight);
+    if bits == 4 {
+        wq = quantize_dynamic_int4(layer.weight);
+    }
+    let b = tensor_zeros_1d(1);
+    if layer.has_bias { b = layer.bias; }
+    return new QuantizedLinear(wq, b, layer.has_bias);
+}
+
+impl QuantizedLinear {
+    func forward(x: Tensor) -> Tensor {
+        let w_deq = dequantize_tensor(this.weight_q);
+        let out = tensor_matmul(x, w_deq);
+        if this.has_bias {
+            out = tensor_add(out, tensor_broadcast_to(this.bias, out.shape));
+        }
+        return out;
+    }
+
+    func compressed_bytes() -> int {
+        return list_length(this.weight_q.raw_blocks);
+    }
+}
+
+// ------------------------------------------------------------------------------
+// 41.3 llama.cpp GGUF v3 Model Exporter (Metadata + Q8_0 / Q4_0 / F32 Tensors)
+// ------------------------------------------------------------------------------
+
+class GGUFMetaKV {
+    key: string,
+    str_val: string
+}
+
+func gguf_meta_kv(key: string, val: string) -> GGUFMetaKV {
+    return new GGUFMetaKV(key, val);
+}
+
+func gguf_export_model(meta_kvs: list, named_tensors: list, qtype: int) -> list {
+    // qtype: 8 = Q8_0, 2 = Q4_0
+    let out = list_new();
+    // Magic "GGUF"
+    deploy_push_str(out, "GGUF");
+    // Version 3
+    deploy_push_u32_le(out, 3);
+    let tc = list_length(named_tensors);
+    let mc = list_length(meta_kvs);
+    deploy_push_u64_le(out, tc);
+    deploy_push_u64_le(out, mc);
+
+    // Metadata KVs (type 8 = UTF8 string)
+    let m = 0;
+    while m < mc {
+        let kv: GGUFMetaKV = list_get(meta_kvs, m);
+        deploy_push_u64_le(out, string_length(kv.key));
+        deploy_push_str(out, kv.key);
+        deploy_push_u32_le(out, 8);
+        deploy_push_u64_le(out, string_length(kv.str_val));
+        deploy_push_str(out, kv.str_val);
+        m = m + 1;
+    }
+
+    // Pre-quantize all tensors & compute relative offsets
+    let q_list = list_new();
+    let rel_offsets = list_new();
+    let cur_off = 0;
+    let i = 0;
+    while i < tc {
+        let nt: NamedTensor = list_get(named_tensors, i);
+        let qt = quantize_dynamic_int8(nt.tensor);
+        if qtype == 2 { qt = quantize_dynamic_int4(nt.tensor); }
+        list_push(q_list, qt);
+        list_push(rel_offsets, cur_off);
+        cur_off = cur_off + list_length(qt.raw_blocks);
+        i = i + 1;
+    }
+
+    // Write TensorInfos
+    i = 0;
+    while i < tc {
+        let nt: NamedTensor = list_get(named_tensors, i);
+        let off: int = list_get(rel_offsets, i);
+        deploy_push_u64_le(out, string_length(nt.name));
+        deploy_push_str(out, nt.name);
+        let rank = nt.tensor.rank();
+        if rank == 0 { rank = 1; }
+        deploy_push_u32_le(out, rank);
+        let d = rank - 1;
+        while d >= 0 {
+            deploy_push_u64_le(out, nt.tensor.shape.dim(d));
+            d = d - 1;
+        }
+        deploy_push_u32_le(out, qtype);
+        deploy_push_u64_le(out, off);
+        i = i + 1;
+    }
+
+    // Align tensor data section to 32-byte boundary per GGUF spec
+    while list_length(out) % 32 != 0 {
+        list_push(out, 0);
+    }
+
+    // Write quantized tensor data blocks
+    i = 0;
+    while i < tc {
+        let qt: QuantizedTensor = list_get(q_list, i);
+        let k = 0;
+        let nb = list_length(qt.raw_blocks);
+        while k < nb {
+            let b: int = list_get(qt.raw_blocks, k);
+            list_push(out, b);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 41.4 ONNX Protobuf Exporter & Wire-Format Inspector (IR v9, Opset 17)
+// ------------------------------------------------------------------------------
+// Protobuf Wire Types: 0 = Varint, 2 = Length-Delimited (tag = (field << 3) | wire)
+
+class ONNXNode {
+    op_type: string,
+    name: string,
+    in_name: string,
+    out_name: string
+}
+
+func onnx_node(op_type: string, name: string, in_name: string, out_name: string) -> ONNXNode {
+    return new ONNXNode(op_type, name, in_name, out_name);
+}
+
+func onnx_push_varint(buf: list, val: int) {
+    let v = val;
+    if v == 0 {
+        list_push(buf, 0);
+        return;
+    }
+    while v > 0 {
+        let low = v % 128;
+        v = v / 128;
+        if v > 0 { list_push(buf, low + 128); }
+        else { list_push(buf, low); }
+    }
+}
+
+func onnx_push_tag(buf: list, field_num: int, wire_type: int) {
+    onnx_push_varint(buf, (field_num * 8) + wire_type);
+}
+
+func onnx_push_len_bytes(buf: list, field_num: int, payload: list) {
+    onnx_push_tag(buf, field_num, 2);
+    onnx_push_varint(buf, list_length(payload));
+    let i = 0;
+    let n = list_length(payload);
+    while i < n {
+        let b: int = list_get(payload, i);
+        list_push(buf, b);
+        i = i + 1;
+    }
+}
+
+func onnx_push_str_field(buf: list, field_num: int, s: string) {
+    onnx_push_tag(buf, field_num, 2);
+    onnx_push_varint(buf, string_length(s));
+    deploy_push_str(buf, s);
+}
+
+func onnx_encode_tensor_proto(nt: NamedTensor) -> list {
+    // TensorProto: 1=dims(varint), 2=data_type(1=FLOAT), 8=name, 9=raw_data(bytes)
+    let tp = list_new();
+    let r = nt.tensor.rank();
+    let d = 0;
+    while d < r {
+        onnx_push_tag(tp, 1, 0);
+        onnx_push_varint(tp, nt.tensor.shape.dim(d));
+        d = d + 1;
+    }
+    onnx_push_tag(tp, 2, 0);
+    onnx_push_varint(tp, 1); // TensorProto.FLOAT = 1
+    onnx_push_str_field(tp, 8, nt.name);
+
+    let raw_bytes = list_new();
+    let ct = tensor_contiguous(nt.tensor);
+    let numel = ct.numel();
+    let k = 0;
+    while k < numel {
+        let v = tensor_storage_read_float(ct.storage, ct.offset + k, ct.dtype_id);
+        deploy_push_f32_le(raw_bytes, v);
+        k = k + 1;
+    }
+    onnx_push_len_bytes(tp, 9, raw_bytes);
+    return tp;
+}
+
+func onnx_encode_node_proto(node: ONNXNode) -> list {
+    // NodeProto: 1=input, 2=output, 3=name, 4=op_type
+    let np = list_new();
+    onnx_push_str_field(np, 1, node.in_name);
+    onnx_push_str_field(np, 2, node.out_name);
+    onnx_push_str_field(np, 3, node.name);
+    onnx_push_str_field(np, 4, node.op_type);
+    return np;
+}
+
+func onnx_export_model(graph_name: string, nodes: list, initializers: list) -> list {
+    // GraphProto: 1=node, 2=name, 5=initializer
+    let gp = list_new();
+    let i = 0;
+    while i < list_length(nodes) {
+        let nd: ONNXNode = list_get(nodes, i);
+        onnx_push_len_bytes(gp, 1, onnx_encode_node_proto(nd));
+        i = i + 1;
+    }
+    onnx_push_str_field(gp, 2, graph_name);
+    i = 0;
+    while i < list_length(initializers) {
+        let nt: NamedTensor = list_get(initializers, i);
+        onnx_push_len_bytes(gp, 5, onnx_encode_tensor_proto(nt));
+        i = i + 1;
+    }
+
+    // OperatorSetIdProto: 1=domain(""), 2=version(17)
+    let opset = list_new();
+    onnx_push_str_field(opset, 1, "");
+    onnx_push_tag(opset, 2, 0);
+    onnx_push_varint(opset, 17);
+
+    // ModelProto: 1=ir_version(9), 2=producer_name("roze-torch"), 7=graph, 8=opset_import
+    let mp = list_new();
+    onnx_push_tag(mp, 1, 0);
+    onnx_push_varint(mp, 9);
+    onnx_push_str_field(mp, 2, "roze-torch");
+    onnx_push_len_bytes(mp, 7, gp);
+    onnx_push_len_bytes(mp, 8, opset);
+    return mp;
+}
+
+class ONNXInspection {
+    ir_version: int,
+    producer_name: string,
+    opset_version: int,
+    graph_name: string,
+    node_count: int,
+    initializer_count: int
+}
+
+func onnx_read_varint(buf: list, pos_box: list) -> int {
+    let pos: int = list_get(pos_box, 0);
+    let res = 0;
+    let mul = 1;
+    let reading = true;
+    while pos < list_length(buf) && reading {
+        let b: int = list_get(buf, pos);
+        pos = pos + 1;
+        res = res + ((b % 128) * mul);
+        if b < 128 { reading = false; }
+        else { mul = mul * 128; }
+    }
+    list_set(pos_box, 0, pos);
+    return res;
+}
+
+func onnx_read_str(buf: list, pos: int, slen: int) -> string {
+    let s = "";
+    let i = 0;
+    while i < slen && pos + i < list_length(buf) {
+        let c: int = list_get(buf, pos + i);
+        s = s + string_from_ascii_code(c);
+        i = i + 1;
+    }
+    return s;
+}
+
+func onnx_inspect_model(buf: list) -> ONNXInspection {
+    let ir_ver = 0;
+    let producer = "";
+    let opset_ver = 0;
+    let g_name = "";
+    let node_cnt = 0;
+    let init_cnt = 0;
+
+    let pbox = list_new();
+    list_push(pbox, 0);
+    let total = list_length(buf);
+    let p_cur: int = list_get(pbox, 0);
+    while p_cur < total {
+        let tag = onnx_read_varint(buf, pbox);
+        let fnum = tag / 8;
+        let wtype = tag % 8;
+        if wtype == 0 {
+            let v = onnx_read_varint(buf, pbox);
+            if fnum == 1 { ir_ver = v; }
+        } else if wtype == 2 {
+            let slen = onnx_read_varint(buf, pbox);
+            let start: int = list_get(pbox, 0);
+            if fnum == 2 {
+                producer = onnx_read_str(buf, start, slen);
+            } else if fnum == 8 {
+                let ob = list_new();
+                list_push(ob, start);
+                let o_cur: int = list_get(ob, 0);
+                while o_cur < start + slen {
+                    let otag = onnx_read_varint(buf, ob);
+                    let ofnum = otag / 8;
+                    let ow = otag % 8;
+                    if ow == 0 {
+                        let ov = onnx_read_varint(buf, ob);
+                        if ofnum == 2 { opset_ver = ov; }
+                    } else if ow == 2 {
+                        let osl = onnx_read_varint(buf, ob);
+                        let cur_o: int = list_get(ob, 0);
+                        list_set(ob, 0, cur_o + osl);
+                    }
+                    o_cur = list_get(ob, 0);
+                }
+            } else if fnum == 7 {
+                let gb = list_new();
+                list_push(gb, start);
+                let g_cur: int = list_get(gb, 0);
+                while g_cur < start + slen {
+                    let gtag = onnx_read_varint(buf, gb);
+                    let gfnum = gtag / 8;
+                    let gw = gtag % 8;
+                    if gw == 0 {
+                        let gv = onnx_read_varint(buf, gb);
+                    } else if gw == 2 {
+                        let gsl = onnx_read_varint(buf, gb);
+                        let gstart: int = list_get(gb, 0);
+                        if gfnum == 1 { node_cnt = node_cnt + 1; }
+                        else if gfnum == 2 { g_name = onnx_read_str(buf, gstart, gsl); }
+                        else if gfnum == 5 { init_cnt = init_cnt + 1; }
+                        list_set(gb, 0, gstart + gsl);
+                    }
+                    g_cur = list_get(gb, 0);
+                }
+            }
+            list_set(pbox, 0, start + slen);
+        }
+        p_cur = list_get(pbox, 0);
+    }
+    return new ONNXInspection(ir_ver, producer, opset_ver, g_name, node_cnt, init_cnt);
 }

@@ -359,7 +359,7 @@ s1_rows = [
     [
         ("SPR-09-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 09 (W17-W18)", 5), "Autograd", "Dynamic Computational Graph & Reverse-Mode Autograd",
         "Dynamic Directed Acyclic Graph (DAG) construction, automatic backward propagation (tensor.backward()), gradient accumulation, and leaf tensor tracking.",
-        "PyTorch autograd / JAX Reverse-Mode Diff", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "PyTorch autograd / JAX Reverse-Mode Diff", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-09-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 09 (W17-W18)", 5), "Linear Algebra", "Vectorized Matrix Ops & Einstein Summation (einsum)",

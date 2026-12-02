@@ -1,0 +1,93 @@
+// compiler/tests/fixtures/spr09_autograd.roze
+// ==============================================================================
+// 🌹 ROZE-TORCH — DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD (SPR-09-T02)
+// ==============================================================================
+
+import "roze-torch";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func approx_eq(a: float, b: float, eps: float) -> bool {
+    let diff = a - b;
+    if diff < 0.0 { diff = 0.0 - diff; }
+    return diff <= eps;
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-09-T02: DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD");
+    println("================================================================================");
+
+    // 1. Leaf Tensor Tracking & Dynamic DAG Construction
+    let a = tensor_scalar(3.0, dtype_float32());
+    let b = tensor_scalar(4.0, dtype_float32());
+    let c = tensor_scalar(5.0, dtype_float32());
+    a.set_requires_grad(true);
+    b.set_requires_grad(true);
+    c.set_requires_grad(true);
+
+    let ab = tensor_mul(a, b);
+    let z = tensor_add(ab, c);
+    let dag_ok = a.is_leaf && b.is_leaf && (!ab.is_leaf) && (!z.is_leaf) &&
+                 (ab.grad_fn != null) && (z.grad_fn != null);
+    assert_true(dag_ok, "Dynamic DAG Construction & Leaf Tensor Tracking Verified");
+
+    // 2. Reverse-Mode Backpropagation: z = a*b + c => dz/da = b = 4, dz/db = a = 3, dz/dc = 1
+    z.backward();
+    let backprop_ok = approx_eq(a.get_grad().item(), 4.0, 0.001) &&
+                      approx_eq(b.get_grad().item(), 3.0, 0.001) &&
+                      approx_eq(c.get_grad().item(), 1.0, 0.001);
+    assert_true(backprop_ok, "Reverse-Mode Backpropagation (tensor.backward()) Verified");
+
+    // 3. Branched DAG & Gradient Accumulation across multiple passes + zero_grad
+    // f(x) = x*x + 2*x => df/dx = 2x + 2. At x = 3: df/dx = 8.
+    let x = tensor_scalar(3.0, dtype_float32());
+    x.set_requires_grad(true);
+    let f1 = tensor_add(tensor_mul(x, x), tensor_scale(x, 2.0));
+    f1.backward();
+    let g_pass1 = x.get_grad().item(); // 8.0
+
+    // Second pass without zero_grad accumulates: 8.0 + 8.0 = 16.0
+    let f2 = tensor_add(tensor_mul(x, x), tensor_scale(x, 2.0));
+    f2.backward();
+    let g_pass2 = x.get_grad().item(); // 16.0
+
+    x.zero_grad();
+    let accum_ok = approx_eq(g_pass1, 8.0, 0.001) &&
+                   approx_eq(g_pass2, 16.0, 0.001) &&
+                   (x.get_grad() == null);
+    assert_true(accum_ok, "Branched DAG Gradient Accumulation & zero_grad() Verified");
+
+    // 4. Multi-Dimensional GEMM Matrix Autograd
+    let m_x = tensor_zeros_2d(2, 2);
+    m_x.set_2d(0, 0, 1.0); m_x.set_2d(0, 1, 2.0);
+    m_x.set_2d(1, 0, 3.0); m_x.set_2d(1, 1, 4.0);
+    m_x.set_requires_grad(true);
+
+    let m_w = tensor_ones_2d(2, 2);
+    m_w.set_requires_grad(true);
+
+    let out = tensor_matmul(m_x, m_w);
+    let loss = tensor_sum_tensor(out);
+    loss.backward();
+    // d(sum(X*W))/dX[i,j] = sum_k W[j,k] = 2.0
+    let gemm_ok = approx_eq(m_x.get_grad().get_2d(0, 0), 2.0, 0.001) &&
+                  approx_eq(m_x.get_grad().get_2d(1, 1), 2.0, 0.001);
+    assert_true(gemm_ok, "Multi-Dimensional GEMM Matrix Backpropagation Verified");
+
+    // 5. no_grad() Context Disables Graph Recording
+    let prev_grad = no_grad_scope_begin();
+    let ng_out = tensor_mul(a, b);
+    no_grad_scope_end(prev_grad);
+    let nograd_ok = (!ng_out.requires_grad) && (ng_out.grad_fn == null);
+    assert_true(nograd_ok, "no_grad() Inference Mode Disables DAG Recording Verified");
+
+    println("\n🎉 SPR-09-T02 DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD COMPLETE!");
+}

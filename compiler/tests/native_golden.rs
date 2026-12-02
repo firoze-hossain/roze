@@ -5731,6 +5731,23 @@ fn native_spr07_security_mfa_suite() {
     assert!(stdout.contains("SPR-07-T01 JWT, OAUTH2, RBAC & MFA SECURITY SUITE COMPLETE!"));
 }
 
+#[test]
+fn native_spr09_autograd_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr09_autograd.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr09_autograd.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr09_autograd_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Dynamic DAG Construction & Leaf Tensor Tracking Verified"));
+    assert!(stdout.contains("Reverse-Mode Backpropagation (tensor.backward()) Verified"));
+    assert!(stdout.contains("Branched DAG Gradient Accumulation & zero_grad() Verified"));
+    assert!(stdout.contains("Multi-Dimensional GEMM Matrix Backpropagation Verified"));
+    assert!(stdout.contains("no_grad() Inference Mode Disables DAG Recording Verified"));
+    assert!(stdout.contains("SPR-09-T02 DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD COMPLETE!"));
+}
+
 
 
 

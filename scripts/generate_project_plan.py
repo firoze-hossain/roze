@@ -389,7 +389,7 @@ s1_rows = [
     [
         ("SPR-11-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "NLP & GenAI", "Transformer Attention, RoPE & LLM Inference Engine",
         "Multi-Head Scaled Dot-Product Attention, Rotary Position Embedding (RoPE), Key-Value (KV) cache manager, Byte-Pair Encoding (BPE) tokenizer, and autoregressive generation.",
-        "HuggingFace Transformers / LLaMA / vLLM", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "HuggingFace Transformers / LLaMA / vLLM", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-11-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "Model Deployment", "Model Serialization: SafeTensors & GGUF / ONNX Exporter",

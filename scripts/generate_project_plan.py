@@ -374,7 +374,7 @@ s1_rows = [
     [
         ("SPR-10-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Optimization", "Advanced Optimizers & Loss Functions",
         "Stochastic Gradient Descent with momentum (SGD), Adam, AdamW, RMSprop, AdaGrad, and loss functions (CrossEntropyLoss, MSELoss, BCEWithLogitsLoss).",
-        "PyTorch torch.optim & Loss Functions", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "PyTorch torch.optim & Loss Functions", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-10-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Data Science", "Polars-Grade DataFrame & Apache Arrow Zero-Copy IPC",

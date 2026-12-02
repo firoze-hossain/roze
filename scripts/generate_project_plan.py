@@ -364,7 +364,7 @@ s1_rows = [
     [
         ("SPR-09-T03", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 09 (W17-W18)", 5), "Linear Algebra", "Vectorized Matrix Ops & Einstein Summation (einsum)",
         "Matrix multiplication (GEMM), LU decomposition, singular value decomposition (SVD), Cholesky factor, transpositions, and general Einstein summation notation parser.",
-        "BLAS / LAPACK / PyTorch torch.einsum", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "BLAS / LAPACK / PyTorch torch.einsum", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-10-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Neural Networks", "Deep Learning Neural Network Layers (nn.Module)",

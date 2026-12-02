@@ -7909,3 +7909,711 @@ impl ModelsNamespace {
         return transformer_model_new(vocab_size, seq_len, dim, num_heads, ffn_dim, num_classes);
     }
 }
+
+// ==============================================================================
+// SECTION 16: Vectorized Linear Algebra (LU, Cholesky, SVD) &
+//             General Einstein Summation Parser (SPR-09-T03)
+// ==============================================================================
+
+func la_abs(x: float) -> float {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+// ------------------------------------------------------------------------------
+// 16.1 LU Decomposition with Partial Pivoting (PA = LU) & Linear Solver
+// ------------------------------------------------------------------------------
+
+class LuResult {
+    p: Tensor,
+    l: Tensor,
+    u: Tensor,
+    sign: float,
+    ok: bool,
+}
+
+func linalg_lu(a: Tensor) -> LuResult {
+    let n = a.dim(0);
+    let p = tensor_eye(n, dtype_float32());
+    let l = tensor_eye(n, dtype_float32());
+    let u = tensor_zeros_2d(n, n);
+    let sign = 1.0;
+
+    // Copy A into U
+    let r = 0;
+    while r < n {
+        let c = 0;
+        while c < n {
+            u.set_2d(r, c, a.get_2d(r, c));
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+
+    let k = 0;
+    while k < n {
+        // Partial pivoting: find row >= k with max |U[row, k]|
+        let pivot_row = k;
+        let max_val = la_abs(u.get_2d(k, k));
+        let i = k + 1;
+        while i < n {
+            let v = la_abs(u.get_2d(i, k));
+            if v > max_val {
+                max_val = v;
+                pivot_row = i;
+            }
+            i = i + 1;
+        }
+
+        if max_val < 0.00000001 {
+            return new LuResult(p, l, u, 0.0, false);
+        }
+
+        if pivot_row != k {
+            sign = 0.0 - sign;
+            // Swap rows in U and P
+            let col = 0;
+            while col < n {
+                let tmp_u = u.get_2d(k, col);
+                u.set_2d(k, col, u.get_2d(pivot_row, col));
+                u.set_2d(pivot_row, col, tmp_u);
+
+                let tmp_p = p.get_2d(k, col);
+                p.set_2d(k, col, p.get_2d(pivot_row, col));
+                p.set_2d(pivot_row, col, tmp_p);
+                col = col + 1;
+            }
+            // Swap already-computed L multipliers (cols < k)
+            let lc = 0;
+            while lc < k {
+                let tmp_l = l.get_2d(k, lc);
+                l.set_2d(k, lc, l.get_2d(pivot_row, lc));
+                l.set_2d(pivot_row, lc, tmp_l);
+                lc = lc + 1;
+            }
+        }
+
+        let piv = u.get_2d(k, k);
+        let row = k + 1;
+        while row < n {
+            let factor = u.get_2d(row, k) / piv;
+            l.set_2d(row, k, factor);
+            u.set_2d(row, k, 0.0);
+            let col = k + 1;
+            while col < n {
+                u.set_2d(row, col, u.get_2d(row, col) - factor * u.get_2d(k, col));
+                col = col + 1;
+            }
+            row = row + 1;
+        }
+        k = k + 1;
+    }
+
+    return new LuResult(p, l, u, sign, true);
+}
+
+func linalg_det(a: Tensor) -> float {
+    let lu = linalg_lu(a);
+    if !lu.ok { return 0.0; }
+    let n = a.dim(0);
+    let prod = lu.sign;
+    let i = 0;
+    while i < n {
+        prod = prod * lu.u.get_2d(i, i);
+        i = i + 1;
+    }
+    return prod;
+}
+
+func linalg_lu_solve(lu: LuResult, b: Tensor) -> Tensor {
+    let n = b.dim(0);
+    let pb = tensor_zeros_1d(n);
+    let i = 0;
+    while i < n {
+        let sum = 0.0;
+        let j = 0;
+        while j < n {
+            sum = sum + lu.p.get_2d(i, j) * b.get_1d(j);
+            j = j + 1;
+        }
+        pb.set_1d(i, sum);
+        i = i + 1;
+    }
+
+    // Forward substitution: L * y = P * b
+    let y = tensor_zeros_1d(n);
+    i = 0;
+    while i < n {
+        let sum = pb.get_1d(i);
+        let j = 0;
+        while j < i {
+            sum = sum - lu.l.get_2d(i, j) * y.get_1d(j);
+            j = j + 1;
+        }
+        y.set_1d(i, sum);
+        i = i + 1;
+    }
+
+    // Back substitution: U * x = y
+    let x = tensor_zeros_1d(n);
+    i = n - 1;
+    while i >= 0 {
+        let sum = y.get_1d(i);
+        let j = i + 1;
+        while j < n {
+            sum = sum - lu.u.get_2d(i, j) * x.get_1d(j);
+            j = j + 1;
+        }
+        x.set_1d(i, sum / lu.u.get_2d(i, i));
+        i = i - 1;
+    }
+    return x;
+}
+
+// ------------------------------------------------------------------------------
+// 16.2 Cholesky Factorization (A = L * L^T)
+// ------------------------------------------------------------------------------
+
+class CholeskyResult {
+    l: Tensor,
+    is_spd: bool,
+}
+
+func linalg_cholesky(a: Tensor) -> CholeskyResult {
+    let n = a.dim(0);
+    let l = tensor_zeros_2d(n, n);
+    let i = 0;
+    while i < n {
+        let j = 0;
+        while j <= i {
+            let sum = 0.0;
+            let k = 0;
+            while k < j {
+                sum = sum + l.get_2d(i, k) * l.get_2d(j, k);
+                k = k + 1;
+            }
+            if i == j {
+                let diag = a.get_2d(i, i) - sum;
+                if diag <= 0.0 {
+                    return new CholeskyResult(l, false);
+                }
+                l.set_2d(i, j, torch_sqrt(diag));
+            } else {
+                l.set_2d(i, j, (a.get_2d(i, j) - sum) / l.get_2d(j, j));
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return new CholeskyResult(l, true);
+}
+
+// ------------------------------------------------------------------------------
+// 16.3 Singular Value Decomposition (A = U * diag(S) * V^T) via Jacobi Eigen
+// ------------------------------------------------------------------------------
+
+class SvdResult {
+    u: Tensor,
+    s: Tensor,
+    vt: Tensor,
+}
+
+func linalg_svd(a: Tensor) -> SvdResult {
+    let m = a.dim(0);
+    let n = a.dim(1);
+
+    // Form symmetric Gram matrix G = A^T * A (n x n)
+    let g = tensor_zeros_2d(n, n);
+    let i = 0;
+    while i < n {
+        let j = 0;
+        while j < n {
+            let sum = 0.0;
+            let r = 0;
+            while r < m {
+                sum = sum + a.get_2d(r, i) * a.get_2d(r, j);
+                r = r + 1;
+            }
+            g.set_2d(i, j, sum);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    // Jacobi eigenvalue iterations on G to get V (n x n) and eigenvalues
+    let v = tensor_eye(n, dtype_float32());
+    let sweep = 0;
+    while sweep < 15 {
+        let p = 0;
+        while p < n - 1 {
+            let q = p + 1;
+            while q < n {
+                let gpq = g.get_2d(p, q);
+                if la_abs(gpq) > 0.0000000001 {
+                    let gpp = g.get_2d(p, p);
+                    let gqq = g.get_2d(q, q);
+                    let tau = (gqq - gpp) / (2.0 * gpq);
+                    let t = 0.0;
+                    if tau >= 0.0 {
+                        t = 1.0 / (tau + torch_sqrt(1.0 + tau * tau));
+                    } else {
+                        t = 0.0 - (1.0 / ((0.0 - tau) + torch_sqrt(1.0 + tau * tau)));
+                    }
+                    let c = 1.0 / torch_sqrt(1.0 + t * t);
+                    let s_ang = t * c;
+
+                    g.set_2d(p, p, gpp - t * gpq);
+                    g.set_2d(q, q, gqq + t * gpq);
+                    g.set_2d(p, q, 0.0);
+                    g.set_2d(q, p, 0.0);
+
+                    let r = 0;
+                    while r < n {
+                        if r != p && r != q {
+                            let grp = g.get_2d(r, p);
+                            let grq = g.get_2d(r, q);
+                            g.set_2d(r, p, c * grp - s_ang * grq);
+                            g.set_2d(p, r, g.get_2d(r, p));
+                            g.set_2d(r, q, s_ang * grp + c * grq);
+                            g.set_2d(q, r, g.get_2d(r, q));
+                        }
+                        let vrp = v.get_2d(r, p);
+                        let vrq = v.get_2d(r, q);
+                        v.set_2d(r, p, c * vrp - s_ang * vrq);
+                        v.set_2d(r, q, s_ang * vrp + c * vrq);
+                        r = r + 1;
+                    }
+                }
+                q = q + 1;
+            }
+            p = p + 1;
+        }
+        sweep = sweep + 1;
+    }
+
+    // Extract singular values and sort descending
+    let k = m;
+    if n < k { k = n; }
+    let s_vec = tensor_zeros_1d(n);
+    i = 0;
+    while i < n {
+        let eig = g.get_2d(i, i);
+        if eig < 0.0 { eig = 0.0; }
+        s_vec.set_1d(i, torch_sqrt(eig));
+        i = i + 1;
+    }
+
+    // Sort singular values and V columns descending
+    i = 0;
+    while i < n - 1 {
+        let j = i + 1;
+        while j < n {
+            if s_vec.get_1d(j) > s_vec.get_1d(i) {
+                let tmp_s = s_vec.get_1d(i);
+                s_vec.set_1d(i, s_vec.get_1d(j));
+                s_vec.set_1d(j, tmp_s);
+
+                let r = 0;
+                while r < n {
+                    let tmp_v = v.get_2d(r, i);
+                    v.set_2d(r, i, v.get_2d(r, j));
+                    v.set_2d(r, j, tmp_v);
+                    r = r + 1;
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    let s_out = tensor_zeros_1d(k);
+    let u = tensor_zeros_2d(m, k);
+    let vt = tensor_zeros_2d(k, n);
+
+    let col = 0;
+    while col < k {
+        let sig = s_vec.get_1d(col);
+        s_out.set_1d(col, sig);
+
+        let c_idx = 0;
+        while c_idx < n {
+            vt.set_2d(col, c_idx, v.get_2d(c_idx, col));
+            c_idx = c_idx + 1;
+        }
+
+        if sig > 0.00000001 {
+            let r = 0;
+            while r < m {
+                let sum = 0.0;
+                let j = 0;
+                while j < n {
+                    sum = sum + a.get_2d(r, j) * v.get_2d(j, col);
+                    j = j + 1;
+                }
+                u.set_2d(r, col, sum / sig);
+                r = r + 1;
+            }
+        }
+        col = col + 1;
+    }
+
+    return new SvdResult(u, s_out, vt);
+}
+
+// ------------------------------------------------------------------------------
+// 16.4 General Einstein Summation Notation Parser & Contraction Engine
+// ------------------------------------------------------------------------------
+
+class EinsumStrItem {
+    val: string,
+}
+
+func einsum_find_substr(s: string, sub: string) -> int {
+    let n = string_length(s);
+    let m = string_length(sub);
+    if m == 0 || m > n { return -1; }
+    let i = 0;
+    while i <= n - m {
+        if substring(s, i, i + m) == sub { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func einsum_char_pos(s: string, ch: string) -> int {
+    let n = string_length(s);
+    let i = 0;
+    while i < n {
+        if substring(s, i, i + 1) == ch { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func einsum_get_nd(t: Tensor, idx_list: list) -> float {
+    let r = t.ndim();
+    if r == 1 {
+        let i0: int = list_get(idx_list, 0);
+        return t.get_1d(i0);
+    }
+    if r == 2 {
+        let i0: int = list_get(idx_list, 0);
+        let i1: int = list_get(idx_list, 1);
+        return t.get_2d(i0, i1);
+    }
+    if r == 3 {
+        let i0: int = list_get(idx_list, 0);
+        let i1: int = list_get(idx_list, 1);
+        let i2: int = list_get(idx_list, 2);
+        return t.get_3d(i0, i1, i2);
+    }
+    return t.item();
+}
+
+func einsum_set_nd(t: Tensor, idx_list: list, val: float) {
+    let r = t.ndim();
+    if r == 0 {
+        t.set_1d(0, val);
+    } else if r == 1 {
+        let i0: int = list_get(idx_list, 0);
+        t.set_1d(i0, val);
+    } else if r == 2 {
+        let i0: int = list_get(idx_list, 0);
+        let i1: int = list_get(idx_list, 1);
+        t.set_2d(i0, i1, val);
+    } else if r == 3 {
+        let i0: int = list_get(idx_list, 0);
+        let i1: int = list_get(idx_list, 1);
+        let i2: int = list_get(idx_list, 2);
+        t.set_3d(i0, i1, i2, val);
+    }
+}
+
+func einsum_alloc_for_dims(dims: list) -> Tensor {
+    let r = list_length(dims);
+    if r == 0 { return tensor_scalar(0.0, dtype_float32()); }
+    if r == 1 {
+        let d0: int = list_get(dims, 0);
+        return tensor_zeros_1d(d0);
+    }
+    if r == 2 {
+        let d0: int = list_get(dims, 0);
+        let d1: int = list_get(dims, 1);
+        return tensor_zeros_2d(d0, d1);
+    }
+    let d0: int = list_get(dims, 0);
+    let d1: int = list_get(dims, 1);
+    let d2: int = list_get(dims, 2);
+    return tensor_zeros_3d(d0, d1, d2);
+}
+
+func linalg_einsum_unary(expr: string, a: Tensor) -> Tensor {
+    return linalg_einsum(expr, a, null);
+}
+
+func linalg_einsum(expr: string, a: Tensor, b: Tensor) -> Tensor {
+    let arrow = einsum_find_substr(expr, "->");
+    let lhs = expr;
+    let rhs = "";
+    if arrow != -1 {
+        lhs = substring(expr, 0, arrow);
+        rhs = substring(expr, arrow + 2, string_length(expr));
+    }
+
+    let comma = einsum_find_substr(lhs, ",");
+    let lhs_a = lhs;
+    let lhs_b = "";
+    let has_b = false;
+    if comma != -1 && b != null {
+        lhs_a = substring(lhs, 0, comma);
+        lhs_b = substring(lhs, comma + 1, string_length(lhs));
+        has_b = true;
+    }
+
+    // Collect all unique index labels & their dimension sizes
+    let labels = "";
+    let label_dims: list = [];
+
+    let ia = 0;
+    let na = string_length(lhs_a);
+    while ia < na {
+        let ch = substring(lhs_a, ia, ia + 1);
+        if einsum_char_pos(labels, ch) == -1 {
+            labels = labels + ch;
+            list_push(label_dims, a.dim(ia));
+        }
+        ia = ia + 1;
+    }
+
+    if has_b {
+        let ib = 0;
+        let nb = string_length(lhs_b);
+        while ib < nb {
+            let ch = substring(lhs_b, ib, ib + 1);
+            if einsum_char_pos(labels, ch) == -1 {
+                labels = labels + ch;
+                list_push(label_dims, b.dim(ib));
+            }
+            ib = ib + 1;
+        }
+    }
+
+    let num_labels = string_length(labels);
+    let total_iters = 1;
+    let li = 0;
+    while li < num_labels {
+        let d: int = list_get(label_dims, li);
+        total_iters = total_iters * d;
+        li = li + 1;
+    }
+
+    // Determine output dimensions from rhs
+    let out_dims: list = [];
+    let ri = 0;
+    let nr = string_length(rhs);
+    while ri < nr {
+        let ch = substring(rhs, ri, ri + 1);
+        let pos = einsum_char_pos(labels, ch);
+        let d: int = list_get(label_dims, pos);
+        list_push(out_dims, d);
+        ri = ri + 1;
+    }
+
+    let out = einsum_alloc_for_dims(out_dims);
+
+    // Precompute index maps into labels for A, B, and Out
+    let map_a: list = [];
+    ia = 0;
+    while ia < na {
+        list_push(map_a, einsum_char_pos(labels, substring(lhs_a, ia, ia + 1)));
+        ia = ia + 1;
+    }
+    let map_b: list = [];
+    if has_b {
+        let ib = 0;
+        let nb = string_length(lhs_b);
+        while ib < nb {
+            list_push(map_b, einsum_char_pos(labels, substring(lhs_b, ib, ib + 1)));
+            ib = ib + 1;
+        }
+    }
+    let map_out: list = [];
+    ri = 0;
+    while ri < nr {
+        list_push(map_out, einsum_char_pos(labels, substring(rhs, ri, ri + 1)));
+        ri = ri + 1;
+    }
+
+    // Iterate over full Cartesian index space
+    let cur_coords: list = [];
+    li = 0;
+    while li < num_labels {
+        list_push(cur_coords, 0);
+        li = li + 1;
+    }
+
+    let iter = 0;
+    while iter < total_iters {
+        // Decode iter -> cur_coords
+        let rem = iter;
+        let d_idx = num_labels - 1;
+        while d_idx >= 0 {
+            let dim_sz: int = list_get(label_dims, d_idx);
+            let coord = rem % dim_sz;
+            rem = rem / dim_sz;
+            list_set(cur_coords, d_idx, coord);
+            d_idx = d_idx - 1;
+        }
+
+        // Gather coordinates for A
+        let coords_a: list = [];
+        let k = 0;
+        while k < na {
+            let lpos: int = list_get(map_a, k);
+            let cval: int = list_get(cur_coords, lpos);
+            list_push(coords_a, cval);
+            k = k + 1;
+        }
+        let prod = einsum_get_nd(a, coords_a);
+
+        if has_b {
+            let coords_b: list = [];
+            let nb = list_length(map_b);
+            k = 0;
+            while k < nb {
+                let lpos: int = list_get(map_b, k);
+                let cval: int = list_get(cur_coords, lpos);
+                list_push(coords_b, cval);
+                k = k + 1;
+            }
+            prod = prod * einsum_get_nd(b, coords_b);
+        }
+
+        // Accumulate into output tensor
+        let coords_out: list = [];
+        k = 0;
+        while k < nr {
+            let lpos: int = list_get(map_out, k);
+            let cval: int = list_get(cur_coords, lpos);
+            list_push(coords_out, cval);
+            k = k + 1;
+        }
+
+        if nr == 0 {
+            out.set_1d(0, out.item() + prod);
+        } else {
+            let prev = einsum_get_nd(out, coords_out);
+            einsum_set_nd(out, coords_out, prev + prod);
+        }
+
+        iter = iter + 1;
+    }
+
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 16.5 Subsystem Diagnostics Gate (SPR-09-T03)
+// ------------------------------------------------------------------------------
+
+class Spr09LinalgDiagnostics {
+    lu_solve_det_ok: bool,
+    cholesky_spd_ok: bool,
+    svd_reconstruction_ok: bool,
+    einsum_unary_binary_ok: bool,
+    einsum_batched_ok: bool,
+    all_passed: bool,
+}
+
+func _la_approx(a: float, b: float, eps: float) -> bool {
+    return la_abs(a - b) <= eps;
+}
+
+func _la_status_str(ok: bool) -> string {
+    if ok { return "✅ PASSED"; }
+    return "❌ FAILED";
+}
+
+func _la_overall_str(ok: bool) -> string {
+    if ok { return "✅ 100% OPERATIONAL"; }
+    return "❌ FAILED";
+}
+
+func spr09_linalg_run_diagnostics() -> Spr09LinalgDiagnostics {
+    // 1. LU Decomposition, Solve & Determinant
+    // A = [[2, 1], [5, 3]], det(A) = 1.0, b = [4, 11] => x = [1, 2]
+    let a = tensor_zeros_2d(2, 2);
+    a.set_2d(0, 0, 2.0); a.set_2d(0, 1, 1.0);
+    a.set_2d(1, 0, 5.0); a.set_2d(1, 1, 3.0);
+    let lu = linalg_lu(a);
+    let det_a = linalg_det(a);
+    let b_vec = tensor_zeros_1d(2);
+    b_vec.set_1d(0, 4.0); b_vec.set_1d(1, 11.0);
+    let x_sol = linalg_lu_solve(lu, b_vec);
+    let lu_ok = lu.ok && _la_approx(det_a, 1.0, 0.001) &&
+                _la_approx(x_sol.get_1d(0), 1.0, 0.001) &&
+                _la_approx(x_sol.get_1d(1), 2.0, 0.001);
+
+    // 2. Cholesky Factorization A = L * L^T
+    // SPD Matrix: [[4, 12, -16], [12, 37, -43], [-16, -43, 98]]
+    let spd = tensor_zeros_2d(3, 3);
+    spd.set_2d(0, 0, 4.0);   spd.set_2d(0, 1, 12.0);  spd.set_2d(0, 2, -16.0);
+    spd.set_2d(1, 0, 12.0);  spd.set_2d(1, 1, 37.0);  spd.set_2d(1, 2, -43.0);
+    spd.set_2d(2, 0, -16.0); spd.set_2d(2, 1, -43.0); spd.set_2d(2, 2, 98.0);
+    let chol = linalg_cholesky(spd);
+    let llt = tensor_matmul(chol.l, linalg_einsum_unary("ij->ji", chol.l));
+    let chol_ok = chol.is_spd &&
+                  _la_approx(chol.l.get_2d(0, 0), 2.0, 0.001) &&
+                  _la_approx(chol.l.get_2d(2, 2), 3.0, 0.001) &&
+                  _la_approx(llt.get_2d(1, 2), -43.0, 0.001);
+
+    // 3. Singular Value Decomposition (A = U * diag(S) * Vt)
+    let m_svd = tensor_zeros_2d(2, 2);
+    m_svd.set_2d(0, 0, 3.0); m_svd.set_2d(0, 1, 1.0);
+    m_svd.set_2d(1, 0, 1.0); m_svd.set_2d(1, 1, 3.0);
+    let svd = linalg_svd(m_svd);
+    // Singular values of [[3,1],[1,3]] are 4.0 and 2.0
+    let sig_mat = tensor_zeros_2d(2, 2);
+    sig_mat.set_2d(0, 0, svd.s.get_1d(0));
+    sig_mat.set_2d(1, 1, svd.s.get_1d(1));
+    let recon = tensor_matmul(tensor_matmul(svd.u, sig_mat), svd.vt);
+    let svd_ok = _la_approx(svd.s.get_1d(0), 4.0, 0.001) &&
+                 _la_approx(svd.s.get_1d(1), 2.0, 0.001) &&
+                 _la_approx(recon.get_2d(0, 0), 3.0, 0.001) &&
+                 _la_approx(recon.get_2d(0, 1), 1.0, 0.001);
+
+    // 4. General Einstein Summation: trace, transpose, outer product, GEMM
+    let tr = linalg_einsum_unary("ii->", m_svd); // 3 + 3 = 6
+    let v1 = tensor_zeros_1d(2); v1.set_1d(0, 2.0); v1.set_1d(1, 3.0);
+    let v2 = tensor_zeros_1d(2); v2.set_1d(0, 4.0); v2.set_1d(1, 5.0);
+    let outer = linalg_einsum("i,j->ij", v1, v2); // [[8,10],[12,15]]
+    let gemm_e = linalg_einsum("ij,jk->ik", a, m_svd); // [[7,5],[18,14]]
+    let ein_ok = _la_approx(tr.item(), 6.0, 0.001) &&
+                 _la_approx(outer.get_2d(1, 1), 15.0, 0.001) &&
+                 _la_approx(gemm_e.get_2d(0, 0), 7.0, 0.001) &&
+                 _la_approx(gemm_e.get_2d(1, 0), 18.0, 0.001);
+
+    // 5. Batched 3D Einstein Summation ("bij,bjk->bik")
+    let b1 = tensor_ones_3d(2, 2, 2);
+    let b2 = tensor_ones_3d(2, 2, 2);
+    b1.set_3d(1, 0, 0, 3.0);
+    let bout = linalg_einsum("bij,bjk->bik", b1, b2);
+    let batch_ok = (bout.ndim() == 3) && _la_approx(bout.get_3d(0, 0, 0), 2.0, 0.001) &&
+                   _la_approx(bout.get_3d(1, 0, 0), 4.0, 0.001);
+
+    let all_ok = lu_ok && chol_ok && svd_ok && ein_ok && batch_ok;
+    return new Spr09LinalgDiagnostics(lu_ok, chol_ok, svd_ok, ein_ok, batch_ok, all_ok);
+}
+
+func spr09_linalg_print_report(diag: Spr09LinalgDiagnostics) {
+    println("================================================================================");
+    println("🌹 ROZE-TORCH — LINEAR ALGEBRA (LU, CHOLESKY, SVD) & EINSUM (SPR-09-T03)");
+    println("================================================================================");
+    println("LU Decomposition, Solve & Determinant: " + _la_status_str(diag.lu_solve_det_ok));
+    println("Cholesky Factorization (A = L * L^T):  " + _la_status_str(diag.cholesky_spd_ok));
+    println("Singular Value Decomposition (SVD):    " + _la_status_str(diag.svd_reconstruction_ok));
+    println("Einstein Summation (Trace/Outer/GEMM): " + _la_status_str(diag.einsum_unary_binary_ok));
+    println("Batched 3D Einsum (bij,bjk->bik):      " + _la_status_str(diag.einsum_batched_ok));
+    println("Subsystem Status:                      " + _la_overall_str(diag.all_passed));
+    println("================================================================================");
+}

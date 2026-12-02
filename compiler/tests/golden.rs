@@ -2833,6 +2833,19 @@ fn spr09_autograd_suite() {
     assert!(stdout.contains("SPR-09-T02 DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD COMPLETE!"));
 }
 
+#[test]
+fn spr09_linalg_einsum_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr09_linalg_einsum.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("LU Decomposition, Solve & Determinant: ✅ PASSED"));
+    assert!(stdout.contains("Cholesky Factorization (A = L * L^T):  ✅ PASSED"));
+    assert!(stdout.contains("Singular Value Decomposition (SVD):    ✅ PASSED"));
+    assert!(stdout.contains("Einstein Summation (Trace/Outer/GEMM): ✅ PASSED"));
+    assert!(stdout.contains("Batched 3D Einsum (bij,bjk->bik):      ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-09-T03 VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION COMPLETE!"));
+}
+
 
 
 

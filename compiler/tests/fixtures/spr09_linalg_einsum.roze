@@ -1,0 +1,33 @@
+// compiler/tests/fixtures/spr09_linalg_einsum.roze
+// ==============================================================================
+// 🌹 ROZE-TORCH — VECTORIZED MATRIX OPS & EINSTEIN SUMMATION SUITE (SPR-09-T03)
+// ==============================================================================
+
+import "roze-torch";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-09-T03: VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION");
+    println("================================================================================");
+
+    let diag = spr09_linalg_run_diagnostics();
+    spr09_linalg_print_report(diag);
+
+    assert_true(diag.lu_solve_det_ok, "LU Decomposition, Linear Solver & Determinant Verified");
+    assert_true(diag.cholesky_spd_ok, "Cholesky Factorization (A = L * L^T) Verified");
+    assert_true(diag.svd_reconstruction_ok, "Singular Value Decomposition (SVD) Reconstruction Verified");
+    assert_true(diag.einsum_unary_binary_ok, "Einstein Summation (Trace, Transpose, Outer, GEMM) Verified");
+    assert_true(diag.einsum_batched_ok, "Batched 3D Einstein Summation (bij,bjk->bik) Verified");
+    assert_true(diag.all_passed, "Roze-Torch Linear Algebra & Einsum Engine 100% OPERATIONAL");
+
+    println("\n🎉 SPR-09-T03 VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION COMPLETE!");
+}

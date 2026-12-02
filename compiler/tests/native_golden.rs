@@ -5748,6 +5748,24 @@ fn native_spr09_autograd_suite() {
     assert!(stdout.contains("SPR-09-T02 DYNAMIC COMPUTATIONAL GRAPH & REVERSE-MODE AUTOGRAD COMPLETE!"));
 }
 
+#[test]
+fn native_spr09_linalg_einsum_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr09_linalg_einsum.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr09_linalg_einsum.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr09_linalg_einsum_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("LU Decomposition, Solve & Determinant: ✅ PASSED"));
+    assert!(stdout.contains("Cholesky Factorization (A = L * L^T):  ✅ PASSED"));
+    assert!(stdout.contains("Singular Value Decomposition (SVD):    ✅ PASSED"));
+    assert!(stdout.contains("Einstein Summation (Trace/Outer/GEMM): ✅ PASSED"));
+    assert!(stdout.contains("Batched 3D Einsum (bij,bjk->bik):      ✅ PASSED"));
+    assert!(stdout.contains("Subsystem Status:                      ✅ 100% OPERATIONAL"));
+    assert!(stdout.contains("SPR-09-T03 VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION COMPLETE!"));
+}
+
 
 
 

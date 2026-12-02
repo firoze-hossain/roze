@@ -5766,6 +5766,23 @@ fn native_spr09_linalg_einsum_suite() {
     assert!(stdout.contains("SPR-09-T03 VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION COMPLETE!"));
 }
 
+#[test]
+fn native_spr10_nn_modules_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr10_nn_modules.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr10_nn_modules.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr10_nn_modules_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("nn.Linear Forward & Parameter Tracking Verified"));
+    assert!(stdout.contains("nn.Conv1d 1D Sequence Convolution Verified"));
+    assert!(stdout.contains("nn.Conv2d & nn.MaxPool2d Spatial Pipeline Verified"));
+    assert!(stdout.contains("nn.BatchNorm2d, nn.LayerNorm & nn.Dropout Verified"));
+    assert!(stdout.contains("nn.ReLU, nn.GELU, nn.Sigmoid & nn.Softmax Verified"));
+    assert!(stdout.contains("SPR-10-T01 DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) COMPLETE!"));
+}
+
 
 
 

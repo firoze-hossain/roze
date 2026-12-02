@@ -369,7 +369,7 @@ s1_rows = [
     [
         ("SPR-10-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Neural Networks", "Deep Learning Neural Network Layers (nn.Module)",
         "Composable neural network hierarchy: Linear, Conv1D, Conv2D, MaxPool2D, BatchNorm2d, LayerNorm, Dropout, ReLU, GELU, Sigmoid, and Softmax activation modules.",
-        "PyTorch torch.nn.Module & Layers", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "PyTorch torch.nn.Module & Layers", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-10-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 10 (W19-W20)", 5), "Optimization", "Advanced Optimizers & Loss Functions",

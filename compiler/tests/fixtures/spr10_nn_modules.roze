@@ -1,0 +1,85 @@
+// compiler/tests/fixtures/spr10_nn_modules.roze
+// ==============================================================================
+// 🌹 ROZE-TORCH — DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) (SPR-10-T01)
+// ==============================================================================
+
+import "roze-torch";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("❌ ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    } else {
+        println("✅ " + msg);
+    }
+}
+
+func approx_eq(a: float, b: float, eps: float) -> bool {
+    let diff = a - b;
+    if diff < 0.0 { diff = 0.0 - diff; }
+    return diff <= eps;
+}
+
+func main() {
+    println("================================================================================");
+    println("🌹 EXECUTING SPR-10-T01: DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module)");
+    println("================================================================================");
+
+    let nn = nn_init();
+
+    // 1. nn.Linear + Parameters
+    let lin = nn.Linear(4, 2, true);
+    let x_lin = tensor_ones_2d(2, 4);
+    let y_lin = lin.forward(x_lin);
+    assert_true((y_lin.dim(0) == 2) && (y_lin.dim(1) == 2) && (list_length(lin.parameters()) == 2), "nn.Linear Forward & Parameter Tracking Verified");
+
+    // 2. nn.Conv1d (N, C_in, L) -> (N, C_out, L_out)
+    let c1d = nn.Conv1d(2, 3, 3, 1, 1, true);
+    let x_1d = tensor_ones_3d(1, 2, 6);
+    let y_1d = c1d.forward(x_1d);
+    assert_true((y_1d.dim(0) == 1) && (y_1d.dim(1) == 3) && (y_1d.dim(2) == 6), "nn.Conv1d 1D Sequence Convolution Verified");
+
+    // 3. nn.Conv2d & nn.MaxPool2d
+    let c2d = nn.Conv2d(1, 2, 3, 1, 1, true);
+    let pool = nn.MaxPool2d(2, 2, 0);
+    let x_2d = tensor_ones_4d(1, 1, 4, 4);
+    let y_c2d = c2d.forward(x_2d);
+    let y_pool = pool.forward(y_c2d);
+    assert_true((y_c2d.dim(1) == 2) && (y_c2d.dim(2) == 4) && (y_pool.dim(2) == 2) && (y_pool.dim(3) == 2), "nn.Conv2d & nn.MaxPool2d Spatial Pipeline Verified");
+
+    // 4. nn.BatchNorm2d, nn.LayerNorm & nn.Dropout
+    let bn = nn.BatchNorm2d(2, 0.00001, 0.1);
+    let ln = nn.LayerNorm(4, 0.00001);
+    let drop = nn.Dropout(0.5);
+    let y_bn = bn.forward(y_pool);
+    let y_ln = ln.forward(x_lin);
+    drop.eval();
+    let y_drop = drop.forward(x_lin);
+    assert_true((y_bn.dim(1) == 2) && (y_ln.dim(1) == 4) && approx_eq(y_drop.get_2d(0, 0), 1.0, 0.001), "nn.BatchNorm2d, nn.LayerNorm & nn.Dropout Verified");
+
+    // 5. Activations: ReLU, GELU, Sigmoid & Softmax
+    let act_in = tensor_zeros_2d(1, 3);
+    act_in.set_2d(0, 0, -2.0);
+    act_in.set_2d(0, 1, 0.0);
+    act_in.set_2d(0, 2, 2.0);
+
+    let r_mod = nn.ReLU();
+    let g_mod = nn.GELU();
+    let sig_mod = nn.Sigmoid();
+    let sm_mod = nn.Softmax(1);
+
+    let r_out = r_mod.forward(act_in);
+    let g_out = g_mod.forward(act_in);
+    let sig_out = sig_mod.forward(act_in);
+    let sm_out = sm_mod.forward(act_in);
+
+    let sm_sum = sm_out.get_2d(0, 0) + sm_out.get_2d(0, 1) + sm_out.get_2d(0, 2);
+    let act_ok = approx_eq(r_out.get_2d(0, 0), 0.0, 0.001) &&
+                 approx_eq(r_out.get_2d(0, 2), 2.0, 0.001) &&
+                 (g_out.get_2d(0, 2) > 1.9) &&
+                 approx_eq(sig_out.get_2d(0, 1), 0.5, 0.001) &&
+                 approx_eq(sm_sum, 1.0, 0.001);
+    assert_true(act_ok, "nn.ReLU, nn.GELU, nn.Sigmoid & nn.Softmax Verified");
+
+    println("\n🎉 SPR-10-T01 DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) COMPLETE!");
+}

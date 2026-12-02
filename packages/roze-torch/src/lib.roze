@@ -3655,7 +3655,118 @@ impl Module for Conv2d {
 }
 
 // ------------------------------------------------------------------------------
-// 3. nn.MaxPool2d & nn.AvgPool2d: Spatial Pooling
+// 2b. nn.Conv1d: 1D Temporal / Sequence Convolution (N, C_in, L) -> (N, C_out, L_out)
+// ------------------------------------------------------------------------------
+
+func tensor_conv1d(input: Tensor, weight: Tensor, bias: Tensor, stride: int, padding: int) -> Tensor {
+    let n = input.dim(0);
+    let c_in = input.dim(1);
+    let l_in = input.dim(2);
+
+    let c_out = weight.dim(0);
+    let k_len = weight.dim(2);
+    let l_out = (l_in + 2 * padding - k_len) / stride + 1;
+
+    let out = tensor_zeros_3d(n, c_out, l_out);
+    let b = 0;
+    while b < n {
+        let co = 0;
+        while co < c_out {
+            let b_val = 0.0;
+            if bias != null {
+                b_val = bias.get_1d(co);
+            }
+            let ol = 0;
+            while ol < l_out {
+                let acc = b_val;
+                let ci = 0;
+                while ci < c_in {
+                    let kl = 0;
+                    while kl < k_len {
+                        let in_l = ol * stride - padding + kl;
+                        if in_l >= 0 && in_l < l_in {
+                            acc = acc + input.get_3d(b, ci, in_l) * weight.get_3d(co, ci, kl);
+                        }
+                        kl = kl + 1;
+                    }
+                    ci = ci + 1;
+                }
+                out.set_3d(b, co, ol, acc);
+                ol = ol + 1;
+            }
+            co = co + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+class Conv1d {
+    in_channels: int,
+    out_channels: int,
+    kernel_size: int,
+    stride: int,
+    padding: int,
+    has_bias: bool,
+    weight: Tensor,
+    bias: Tensor,
+    training: bool,
+    params: list,
+}
+
+func nn_conv1d(in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int, bias: bool) -> Conv1d {
+    let weight = tensor_zeros_3d(out_channels, in_channels, kernel_size);
+    let fan_in = in_channels * kernel_size;
+    let fan_out = out_channels * kernel_size;
+    let limit = torch_sqrt(6.0 / ((fan_in + fan_out) * 1.0));
+
+    let co = 0;
+    while co < out_channels {
+        let ci = 0;
+        while ci < in_channels {
+            let kl = 0;
+            while kl < kernel_size {
+                let pseudo_rand = (((co * 11 + ci * 7 + kl * 13) % 100) - 50) / 100.0 * limit;
+                weight.set_3d(co, ci, kl, pseudo_rand);
+                kl = kl + 1;
+            }
+            ci = ci + 1;
+        }
+        co = co + 1;
+    }
+    weight.requires_grad = true;
+
+    let b: Tensor = null;
+    let params = list_new();
+    list_push(params, parameter_new("weight", weight));
+    if bias {
+        b = tensor_zeros_1d(out_channels);
+        b.requires_grad = true;
+        list_push(params, parameter_new("bias", b));
+    }
+    return new Conv1d(in_channels, out_channels, kernel_size, stride, padding, bias, weight, b, true, params);
+}
+
+impl Module for Conv1d {
+    func forward(input: Tensor) -> Tensor {
+        return tensor_conv1d(input, this.weight, this.bias, this.stride, this.padding);
+    }
+
+    func parameters() -> list {
+        return this.params;
+    }
+
+    func zero_grad() {
+        this.weight.zero_grad();
+        if this.has_bias && this.bias != null {
+            this.bias.zero_grad();
+        }
+    }
+
+    func train() { this.training = true; }
+    func eval() { this.training = false; }
+    func is_training() -> bool { return this.training; }
+}
 // ------------------------------------------------------------------------------
 
 class MaxPool2d {
@@ -4482,6 +4593,10 @@ impl NN {
 
     func Conv2d(in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int, bias: bool) -> Conv2d {
         return nn_conv2d(in_channels, out_channels, kernel_size, stride, padding, bias);
+    }
+
+    func Conv1d(in_channels: int, out_channels: int, kernel_size: int, stride: int, padding: int, bias: bool) -> Conv1d {
+        return nn_conv1d(in_channels, out_channels, kernel_size, stride, padding, bias);
     }
 
     func MaxPool2d(kernel_size: int, stride: int, padding: int) -> MaxPool2d {

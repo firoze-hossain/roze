@@ -2846,6 +2846,18 @@ fn spr09_linalg_einsum_suite() {
     assert!(stdout.contains("SPR-09-T03 VECTORIZED LINEAR ALGEBRA & EINSTEIN SUMMATION COMPLETE!"));
 }
 
+#[test]
+fn spr10_nn_modules_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr10_nn_modules.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("nn.Linear Forward & Parameter Tracking Verified"));
+    assert!(stdout.contains("nn.Conv1d 1D Sequence Convolution Verified"));
+    assert!(stdout.contains("nn.Conv2d & nn.MaxPool2d Spatial Pipeline Verified"));
+    assert!(stdout.contains("nn.BatchNorm2d, nn.LayerNorm & nn.Dropout Verified"));
+    assert!(stdout.contains("nn.ReLU, nn.GELU, nn.Sigmoid & nn.Softmax Verified"));
+    assert!(stdout.contains("SPR-10-T01 DEEP LEARNING NEURAL NETWORK LAYERS (nn.Module) COMPLETE!"));
+}
+
 
 
 

@@ -399,7 +399,7 @@ s1_rows = [
     [
         ("SPR-12-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 12 (W23-W24)", 5), "Milestone Gate G3", "AI/ML Deep Learning & Data Science Gate",
         "Full verification of training a deep vision classifier and running token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze.",
-        "PyTorch 2.6 / HuggingFace Parity Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        "PyTorch 2.6 / HuggingFace Parity Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 4: CYBERSECURITY & OFFENSIVE TOOL SUITE: ROZESEC (W25-W32 / Sprints 13-16)

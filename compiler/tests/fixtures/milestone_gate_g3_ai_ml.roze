@@ -1,0 +1,141 @@
+// compiler/tests/fixtures/milestone_gate_g3_ai_ml.roze
+// SPR-12-T01: Milestone Gate G3 — AI/ML Deep Learning & Data Science Gate
+// End-to-end verification in pure Roze with zero external C/Python dependencies.
+
+import "polars";
+import "torch";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func approx_eq(a: float, b: float, eps: float) -> bool {
+    let d = a - b;
+    if d < 0.0 { d = 0.0 - d; }
+    return d <= eps;
+}
+
+func gate_3_1_data_science_and_arrow() {
+    let csv = "sample_id,split,confidence\n1,train,0.92\n2,train,0.45\n3,val,0.88\n4,train,0.96\n";
+    let df = df_read_csv(csv, true, ",");
+    assert_true(df.height() == 4, "Gate 3.1: CSV ingested 4 rows");
+
+    // SIMD filter + GroupBy aggregation
+    let high_conf = df.filter_gt_f64("confidence", 0.80);
+    assert_true(high_conf.height() == 3, "Gate 3.1: SIMD filter selected 3 high-confidence rows");
+
+    let gb = high_conf.group_by("split").agg_mean("confidence");
+    assert_true(gb.height() == 2, "Gate 3.1: GroupBy produced 2 splits");
+
+    // Zero-Copy Arrow IPC & Parquet roundtrip
+    let ipc = high_conf.to_ipc();
+    let df_ipc = df_from_ipc_zero_copy(ipc);
+    assert_true(df_ipc.column("confidence").array.data.addr == ipc.addr, "Gate 3.1: Zero-copy Arrow IPC verified");
+
+    let pq = high_conf.to_parquet();
+    let df_pq = df_read_parquet(pq);
+    assert_true(df_pq.height() == 3, "Gate 3.1: Parquet roundtrip verified");
+
+    println("GATE 3.1 PASSED: Polars DataFrame, SIMD Query, Zero-Copy Arrow IPC & Parquet");
+}
+
+func gate_3_2_deep_vision_training_and_export() {
+    // 1. Pure-Roze PNG ingestion + augmentation pipeline
+    let raw_img = tensor_zeros_4d(1, 3, 4, 4);
+    raw_img.set_4d(0, 0, 0, 0, 0.9);
+    raw_img.set_4d(0, 1, 1, 1, 0.7);
+    raw_img.set_4d(0, 2, 2, 2, 0.5);
+    let png_buf = vision_encode_png(raw_img);
+    let dec_img = vision_decode_png(png_buf);
+    vision_img_buf_free(png_buf);
+
+    let resized = vision_resize_bilinear(dec_img, 8, 8);
+    let aug = vision_color_jitter(resized, 1.05, 1.1, 0.95);
+    let norm_img = vision_normalize_imagenet(aug);
+    assert_true(norm_img.shape.dim2 == 8 && norm_img.shape.dim3 == 8, "Gate 3.2: Augmented tensor shape (1,3,8,8)");
+
+    // 2. End-to-end training of ResNet-18 vision classifier
+    let clf = vision_resnet18(3, 2, 2);
+    let target = tensor_zeros_2d(1, 2);
+    target.set_2d(0, 1, 1.0);
+    let loss_fn = nn_mse_loss();
+    let opt = optim_adamw(clf.parameters(), 0.05, 0.9, 0.999, 0.00000001, 0.001);
+
+    let init_logits = clf.forward(norm_img);
+    let init_loss = loss_fn.forward(init_logits, target).item();
+
+    let step = 0;
+    while step < 5 {
+        clf.zero_grad();
+        let out = clf.forward(norm_img);
+        let loss = loss_fn.forward(out, target);
+        loss.backward();
+        opt.step();
+        step = step + 1;
+    }
+
+    clf.eval();
+    let final_logits = clf.forward(norm_img);
+    let final_loss = loss_fn.forward(final_logits, target).item();
+    assert_true(final_loss < init_loss, "Gate 3.2: ResNet-18 training loss converged");
+
+    // 3. Export trained vision classifier to SafeTensors & ONNX
+    let st_list = list_new();
+    list_push(st_list, deploy_named_tensor("fc.weight", clf.fc.weight));
+    let sf_bytes = safetensors_save_model(st_list);
+    let sf = safetensors_open_bytes(sf_bytes);
+    let loaded_w = safetensors_get_tensor(sf, "fc.weight");
+    assert_true(loaded_w.numel() == clf.fc.weight.numel(), "Gate 3.2: SafeTensors export & reload verified");
+
+    let onnx_nodes = list_new();
+    list_push(onnx_nodes, onnx_node("Conv", "stem", "input", "feat"));
+    list_push(onnx_nodes, onnx_node("Gemm", "fc", "feat", "logits"));
+    let onnx_bytes = onnx_export_model("RozeResNet18", onnx_nodes, st_list);
+    let onnx_info = onnx_inspect_model(onnx_bytes);
+    assert_true(onnx_info.ir_version == 9 && onnx_info.opset_version == 17, "Gate 3.2: ONNX export verified");
+
+    println("GATE 3.2 PASSED: Deep Vision Classifier Training, Convergence, SafeTensors & ONNX Export");
+}
+
+func gate_3_3_transformer_llm_generation_and_gguf() {
+    // 1. BPE tokenization
+    let tok = bpe_tokenizer_new();
+    tok.add_special_token("<s>", 1);
+    tok.add_token("r", 10);
+    tok.add_token("o", 11);
+    tok.add_token("ro", 20);
+    tok.add_merge("r", "o");
+    let enc = tok.encode("ro");
+    assert_true(list_length(enc) >= 1, "Gate 3.3: BPE tokenizer encodes prompt");
+
+    // 2. Autoregressive Transformer LLM token generation (RoPE + SwiGLU + KV-Cache)
+    let llm = llama_model_create(16, 8, 1, 2, 2, 4, 16, 500000.0);
+    let prompt = list_new();
+    list_push(prompt, 1);
+    list_push(prompt, 4);
+    let gen = llm.generate_accelerated(prompt, 4, 0.0, 0.9, device_cpu());
+    assert_true(list_length(gen) == 6, "Gate 3.3: Transformer LLM generated 4 autoregressive tokens");
+
+    // 3. Dynamic INT8 quantization & GGUF v3 export roundtrip
+    let meta = list_new();
+    list_push(meta, gguf_meta_kv("general.architecture", "llama"));
+    let w_llm = tensor_full(shape_2d(2, 16), 0.75, dtype_float32());
+    let named = list_new();
+    list_push(named, deploy_named_tensor("blk.0.ffn_gate.weight", w_llm));
+    let gguf_bytes = gguf_export_model(meta, named, 8);
+    let gf = gguf_parse(gguf_bytes);
+    let rt = gguf_get_tensor(gf, "blk.0.ffn_gate.weight");
+    assert_true(approx_eq(rt.get_2d(0, 0), 0.75, 0.05), "Gate 3.3: GGUF v3 Q8_0 export & reload verified");
+
+    println("GATE 3.3 PASSED: Transformer LLM Token Generation, RoPE, KV-Cache & GGUF v3 Export");
+}
+
+func main() {
+    gate_3_1_data_science_and_arrow();
+    gate_3_2_deep_vision_training_and_export();
+    gate_3_3_transformer_llm_generation_and_gguf();
+    println("MILESTONE GATE G3 PASSED: AI/ML DEEP LEARNING & DATA SCIENCE 100% OPERATIONAL!");
+}

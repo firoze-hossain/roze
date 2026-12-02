@@ -5833,6 +5833,21 @@ fn native_spr11_model_deploy_suite() {
     assert!(stdout.contains("SPR-11-T03 MODEL SERIALIZATION & EXPORT COMPLETE!"));
 }
 
+#[test]
+fn native_milestone_gate_g3_ai_ml_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("milestone_gate_g3_ai_ml.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read milestone_gate_g3_ai_ml.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("milestone_gate_g3_ai_ml_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE 3.1 PASSED: Polars DataFrame, SIMD Query, Zero-Copy Arrow IPC & Parquet"));
+    assert!(stdout.contains("GATE 3.2 PASSED: Deep Vision Classifier Training, Convergence, SafeTensors & ONNX Export"));
+    assert!(stdout.contains("GATE 3.3 PASSED: Transformer LLM Token Generation, RoPE, KV-Cache & GGUF v3 Export"));
+    assert!(stdout.contains("MILESTONE GATE G3 PASSED: AI/ML DEEP LEARNING & DATA SCIENCE 100% OPERATIONAL!"));
+}
+
 
 
 

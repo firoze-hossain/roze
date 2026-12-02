@@ -2893,6 +2893,16 @@ fn spr11_model_deploy_suite() {
     assert!(stdout.contains("SPR-11-T03 MODEL SERIALIZATION & EXPORT COMPLETE!"));
 }
 
+#[test]
+fn milestone_gate_g3_ai_ml_suite() {
+    let (stdout, stderr, ok) = run_fixture("milestone_gate_g3_ai_ml.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE 3.1 PASSED: Polars DataFrame, SIMD Query, Zero-Copy Arrow IPC & Parquet"));
+    assert!(stdout.contains("GATE 3.2 PASSED: Deep Vision Classifier Training, Convergence, SafeTensors & ONNX Export"));
+    assert!(stdout.contains("GATE 3.3 PASSED: Transformer LLM Token Generation, RoPE, KV-Cache & GGUF v3 Export"));
+    assert!(stdout.contains("MILESTONE GATE G3 PASSED: AI/ML DEEP LEARNING & DATA SCIENCE 100% OPERATIONAL!"));
+}
+
 
 
 

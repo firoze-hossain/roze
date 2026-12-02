@@ -5800,6 +5800,23 @@ fn native_spr10_data_arrow_suite() {
     assert!(stdout.contains("SPR-10-T03 POLARS DATAFRAME & APACHE ARROW ZERO-COPY IPC COMPLETE!"));
 }
 
+#[test]
+fn native_spr11_vision_resnet_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr11_vision_resnet.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr11_vision_resnet.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr11_vision_resnet_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: PNG & JPEG Image Tensor Ingestion"));
+    assert!(stdout.contains("SUITE 2 PASSED: Bilinear Resize, Color Jitter, Flip, Crop & ImageNet Normalization"));
+    assert!(stdout.contains("SUITE 3 PASSED: ResNet-18 [2,2,2,2] Forward, Backward & AdamW Optimization"));
+    assert!(stdout.contains("SUITE 4 PASSED: ResNet-50 Bottleneck [3,4,6,3] Forward & Backward"));
+    assert!(stdout.contains("SUITE 5 PASSED: MobileNetV3 (MBConv, SEBlock, HardSwish) Forward, Backward & Optimization"));
+    assert!(stdout.contains("SPR-11-T01 COMPUTER VISION PIPELINE COMPLETE!"));
+}
+
 
 
 

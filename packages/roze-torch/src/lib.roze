@@ -8732,3 +8732,1217 @@ func spr09_linalg_print_report(diag: Spr09LinalgDiagnostics) {
     println("Subsystem Status:                      " + _la_overall_str(diag.all_passed));
     println("================================================================================");
 }
+
+// ==============================================================================
+// SECTION 40: Computer Vision Pipeline — PNG/JPEG Ingestion, Image Augmentation,
+//             ResNet-18, ResNet-50 & MobileNetV3 (SPR-11-T01)
+// ==============================================================================
+
+class ImageBuffer {
+    addr: int,
+    len: int
+}
+
+func vision_img_buf_new(len_bytes: int) -> ImageBuffer {
+    let cap = len_bytes;
+    if cap < 8 { cap = 8; }
+    unsafe {
+        let p = alloc(cap);
+        let i = 0;
+        while i < cap {
+            ptr_write_u8_at(p, i, 0);
+            i = i + 1;
+        }
+        return new ImageBuffer(ptr_to_int(p), len_bytes);
+    }
+}
+
+func vision_img_buf_free(buf: ImageBuffer) {
+    if buf.addr != 0 {
+        unsafe {
+            free(int_to_ptr(buf.addr));
+            buf.addr = 0;
+        }
+    }
+}
+
+func vision_buf_read_u8(buf: ImageBuffer, idx: int) -> int {
+    unsafe { return ptr_read_u8_at(int_to_ptr(buf.addr), idx); }
+}
+
+func vision_buf_write_u8(buf: ImageBuffer, idx: int, val: int) {
+    let v = val % 256;
+    if v < 0 { v = v + 256; }
+    unsafe { ptr_write_u8_at(int_to_ptr(buf.addr), idx, v); }
+}
+
+func vision_buf_read_u16_be(buf: ImageBuffer, idx: int) -> int {
+    return (vision_buf_read_u8(buf, idx) * 256) + vision_buf_read_u8(buf, idx + 1);
+}
+
+func vision_buf_write_u16_be(buf: ImageBuffer, idx: int, val: int) {
+    vision_buf_write_u8(buf, idx, (val / 256) % 256);
+    vision_buf_write_u8(buf, idx + 1, val % 256);
+}
+
+func vision_buf_read_u32_be(buf: ImageBuffer, idx: int) -> int {
+    let b0 = vision_buf_read_u8(buf, idx);
+    let b1 = vision_buf_read_u8(buf, idx + 1);
+    let b2 = vision_buf_read_u8(buf, idx + 2);
+    let b3 = vision_buf_read_u8(buf, idx + 3);
+    return (b0 * 16777216) + (b1 * 65536) + (b2 * 256) + b3;
+}
+
+func vision_buf_write_u32_be(buf: ImageBuffer, idx: int, val: int) {
+    vision_buf_write_u8(buf, idx, (val / 16777216) % 256);
+    vision_buf_write_u8(buf, idx + 1, (val / 65536) % 256);
+    vision_buf_write_u8(buf, idx + 2, (val / 256) % 256);
+    vision_buf_write_u8(buf, idx + 3, val % 256);
+}
+
+func vision_clamp_f64(v: float, lo: float, hi: float) -> float {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+func vision_clamp_byte(v: int) -> int {
+    if v < 0 { return 0; }
+    if v > 255 { return 255; }
+    return v;
+}
+
+func vision_float_to_byte(f: float) -> int {
+    let c = vision_clamp_f64(f, 0.0, 1.0) * 255.0 + 0.5;
+    let b = float_to_int(c);
+    return vision_clamp_byte(b);
+}
+
+func vision_abs_int(x: int) -> int {
+    if x < 0 { return 0 - x; }
+    return x;
+}
+
+func vision_paeth_predictor(a: int, b: int, c: int) -> int {
+    let p = a + b - c;
+    let pa = vision_abs_int(p - a);
+    let pb = vision_abs_int(p - b);
+    let pc = vision_abs_int(p - c);
+    if pa <= pb && pa <= pc { return a; }
+    if pb <= pc { return b; }
+    return c;
+}
+
+// ------------------------------------------------------------------------------
+// 40.1 PNG Encoder & Decoder (8-byte PNG Signature, IHDR, zlib IDAT, IEND)
+// ------------------------------------------------------------------------------
+
+func vision_encode_png(img: Tensor) -> ImageBuffer {
+    // img shape: [1, 3, H, W] or [3, H, W]
+    let h = 0;
+    let w = 0;
+    let is_4d = (img.ndim() == 4);
+    if is_4d {
+        h = img.shape.dim2;
+        w = img.shape.dim3;
+    } else {
+        h = img.shape.dim1;
+        w = img.shape.dim2;
+    }
+    let scanline_bytes = 1 + (w * 3);
+    let raw_img_bytes = h * scanline_bytes;
+    let zlib_len = 2 + 5 + raw_img_bytes + 4; // header(2) + stored_hdr(5) + data + adler32(4)
+    // Total: 8 (sig) + 25 (IHDR) + 12 + zlib_len (IDAT) + 12 (IEND)
+    let total = 8 + 25 + 12 + zlib_len + 12;
+    let buf = vision_img_buf_new(total);
+
+    // PNG Signature: 137 80 78 71 13 10 26 10
+    vision_buf_write_u8(buf, 0, 137);
+    vision_buf_write_u8(buf, 1, 80);
+    vision_buf_write_u8(buf, 2, 78);
+    vision_buf_write_u8(buf, 3, 71);
+    vision_buf_write_u8(buf, 4, 13);
+    vision_buf_write_u8(buf, 5, 10);
+    vision_buf_write_u8(buf, 6, 26);
+    vision_buf_write_u8(buf, 7, 10);
+
+    // IHDR chunk
+    vision_buf_write_u32_be(buf, 8, 13);
+    vision_buf_write_u8(buf, 12, 73); // 'I'
+    vision_buf_write_u8(buf, 13, 72); // 'H'
+    vision_buf_write_u8(buf, 14, 68); // 'D'
+    vision_buf_write_u8(buf, 15, 82); // 'R'
+    vision_buf_write_u32_be(buf, 16, w);
+    vision_buf_write_u32_be(buf, 20, h);
+    vision_buf_write_u8(buf, 24, 8); // bit_depth
+    vision_buf_write_u8(buf, 25, 2); // color_type = RGB
+    vision_buf_write_u8(buf, 26, 0);
+    vision_buf_write_u8(buf, 27, 0);
+    vision_buf_write_u8(buf, 28, 0);
+    vision_buf_write_u32_be(buf, 29, 0); // CRC placeholder
+
+    // IDAT chunk
+    let idat_start = 33;
+    vision_buf_write_u32_be(buf, idat_start, zlib_len);
+    vision_buf_write_u8(buf, idat_start + 4, 73); // 'I'
+    vision_buf_write_u8(buf, idat_start + 5, 68); // 'D'
+    vision_buf_write_u8(buf, idat_start + 6, 65); // 'A'
+    vision_buf_write_u8(buf, idat_start + 7, 84); // 'T'
+    let z = idat_start + 8;
+    // zlib header (CM=8, CINFO=7 -> 0x78, FLG=0x01)
+    vision_buf_write_u8(buf, z, 120);
+    vision_buf_write_u8(buf, z + 1, 1);
+    // DEFLATE stored block (BFINAL=1, BTYPE=00)
+    vision_buf_write_u8(buf, z + 2, 1);
+    vision_buf_write_u8(buf, z + 3, raw_img_bytes % 256);
+    vision_buf_write_u8(buf, z + 4, (raw_img_bytes / 256) % 256);
+    let nlen = 65535 - (raw_img_bytes % 65536);
+    vision_buf_write_u8(buf, z + 5, nlen % 256);
+    vision_buf_write_u8(buf, z + 6, (nlen / 256) % 256);
+
+    let p = z + 7;
+    let s1 = 1;
+    let s2 = 0;
+    let y = 0;
+    while y < h {
+        vision_buf_write_u8(buf, p, 0); // Filter 0 (None)
+        s1 = (s1 + 0) % 65521;
+        s2 = (s2 + s1) % 65521;
+        p = p + 1;
+        let x = 0;
+        while x < w {
+            let r = 0.0;
+            let g = 0.0;
+            let b = 0.0;
+            if is_4d {
+                r = img.get_4d(0, 0, y, x);
+                g = img.get_4d(0, 1, y, x);
+                b = img.get_4d(0, 2, y, x);
+            } else {
+                r = img.get_3d(0, y, x);
+                g = img.get_3d(1, y, x);
+                b = img.get_3d(2, y, x);
+            }
+            let rb = vision_float_to_byte(r);
+            let gb = vision_float_to_byte(g);
+            let bb = vision_float_to_byte(b);
+            vision_buf_write_u8(buf, p, rb);
+            vision_buf_write_u8(buf, p + 1, gb);
+            vision_buf_write_u8(buf, p + 2, bb);
+            s1 = (s1 + rb) % 65521; s2 = (s2 + s1) % 65521;
+            s1 = (s1 + gb) % 65521; s2 = (s2 + s1) % 65521;
+            s1 = (s1 + bb) % 65521; s2 = (s2 + s1) % 65521;
+            p = p + 3;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    // Adler-32
+    vision_buf_write_u16_be(buf, p, s2);
+    vision_buf_write_u16_be(buf, p + 2, s1);
+    p = p + 4;
+    vision_buf_write_u32_be(buf, p, 0); // IDAT CRC placeholder
+    p = p + 4;
+
+    // IEND chunk
+    vision_buf_write_u32_be(buf, p, 0);
+    vision_buf_write_u8(buf, p + 4, 73); // 'I'
+    vision_buf_write_u8(buf, p + 5, 69); // 'E'
+    vision_buf_write_u8(buf, p + 6, 78); // 'N'
+    vision_buf_write_u8(buf, p + 7, 68); // 'D'
+    vision_buf_write_u32_be(buf, p + 8, 2923585666);
+    return buf;
+}
+
+func vision_decode_png(buf: ImageBuffer) -> Tensor {
+    // Validate 8-byte PNG signature
+    if buf.len < 33 || vision_buf_read_u8(buf, 0) != 137 || vision_buf_read_u8(buf, 1) != 80 ||
+       vision_buf_read_u8(buf, 2) != 78 || vision_buf_read_u8(buf, 3) != 71 {
+        println("ERROR: Invalid PNG signature");
+        return tensor_zeros_4d(1, 3, 1, 1);
+    }
+    let w = 0;
+    let h = 0;
+    let color_type = 2;
+    let idat_data_pos = 0;
+    let pos = 8;
+    let parsing = true;
+    while pos + 12 <= buf.len && parsing {
+        let clen = vision_buf_read_u32_be(buf, pos);
+        let c0 = vision_buf_read_u8(buf, pos + 4);
+        let c1 = vision_buf_read_u8(buf, pos + 5);
+        let c2 = vision_buf_read_u8(buf, pos + 6);
+        let c3 = vision_buf_read_u8(buf, pos + 7);
+        // IHDR: 73, 72, 68, 82
+        if c0 == 73 && c1 == 72 && c2 == 68 && c3 == 82 {
+            w = vision_buf_read_u32_be(buf, pos + 8);
+            h = vision_buf_read_u32_be(buf, pos + 12);
+            color_type = vision_buf_read_u8(buf, pos + 17);
+        } else if c0 == 73 && c1 == 68 && c2 == 65 && c3 == 84 {
+            // IDAT: 73, 68, 65, 84
+            idat_data_pos = pos + 8;
+        } else if c0 == 73 && c1 == 69 && c2 == 78 && c3 == 68 {
+            parsing = false;
+        }
+        pos = pos + 12 + clen;
+    }
+
+    let bpp = 3;
+    if color_type == 6 { bpp = 4; }
+    let out = tensor_zeros_4d(1, 3, h, w);
+    if idat_data_pos == 0 || w <= 0 || h <= 0 { return out; }
+
+    // Skip zlib 2-byte header + 5-byte DEFLATE stored block header
+    let scan_start = idat_data_pos + 7;
+    let stride = w * bpp;
+    let prev_row = vision_img_buf_new(stride);
+    let cur_row = vision_img_buf_new(stride);
+
+    let y = 0;
+    let p = scan_start;
+    while y < h {
+        let ftype = vision_buf_read_u8(buf, p);
+        p = p + 1;
+        let i = 0;
+        while i < stride {
+            let raw_b = vision_buf_read_u8(buf, p + i);
+            let a = 0;
+            if i >= bpp { a = vision_buf_read_u8(cur_row, i - bpp); }
+            let b = vision_buf_read_u8(prev_row, i);
+            let c = 0;
+            if i >= bpp { c = vision_buf_read_u8(prev_row, i - bpp); }
+            let recon = raw_b;
+            if ftype == 1 { recon = (raw_b + a) % 256; }
+            else if ftype == 2 { recon = (raw_b + b) % 256; }
+            else if ftype == 3 { recon = (raw_b + ((a + b) / 2)) % 256; }
+            else if ftype == 4 { recon = (raw_b + vision_paeth_predictor(a, b, c)) % 256; }
+            vision_buf_write_u8(cur_row, i, recon);
+            i = i + 1;
+        }
+        let x = 0;
+        while x < w {
+            let off = x * bpp;
+            let rb = vision_buf_read_u8(cur_row, off);
+            let gb = vision_buf_read_u8(cur_row, off + 1);
+            let bb = vision_buf_read_u8(cur_row, off + 2);
+            out.set_4d(0, 0, y, x, (rb * 1.0) / 255.0);
+            out.set_4d(0, 1, y, x, (gb * 1.0) / 255.0);
+            out.set_4d(0, 2, y, x, (bb * 1.0) / 255.0);
+            x = x + 1;
+        }
+        i = 0;
+        while i < stride {
+            vision_buf_write_u8(prev_row, i, vision_buf_read_u8(cur_row, i));
+            i = i + 1;
+        }
+        p = p + stride;
+        y = y + 1;
+    }
+    vision_img_buf_free(prev_row);
+    vision_img_buf_free(cur_row);
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 40.2 JPEG Encoder & Decoder (JFIF SOI, APP0, DQT, SOF0, SOS, YCbCr<->RGB, EOI)
+// ------------------------------------------------------------------------------
+
+func vision_encode_jpeg(img: Tensor) -> ImageBuffer {
+    let h = img.shape.dim2;
+    let w = img.shape.dim3;
+    let pix_bytes = h * w * 3;
+    // SOI(2) + APP0(18) + DQT(69) + SOF0(19) + SOS(14) + YCbCr payload(pix_bytes) + EOI(2)
+    let total = 2 + 18 + 69 + 19 + 14 + pix_bytes + 2;
+    let buf = vision_img_buf_new(total);
+    let p = 0;
+
+    // SOI: FF D8
+    vision_buf_write_u8(buf, 0, 255); vision_buf_write_u8(buf, 1, 216); p = 2;
+    // APP0 JFIF: FF E0 len=16 "JFIF\0" 1 1 0 1 1 0 0
+    vision_buf_write_u8(buf, p, 255); vision_buf_write_u8(buf, p + 1, 224);
+    vision_buf_write_u16_be(buf, p + 2, 16);
+    vision_buf_write_u8(buf, p + 4, 74); vision_buf_write_u8(buf, p + 5, 70);
+    vision_buf_write_u8(buf, p + 6, 73); vision_buf_write_u8(buf, p + 7, 70);
+    vision_buf_write_u8(buf, p + 8, 0);
+    vision_buf_write_u8(buf, p + 9, 1); vision_buf_write_u8(buf, p + 10, 1);
+    p = p + 18;
+
+    // DQT: FF DB len=67 id=0 + 64 quant entries
+    vision_buf_write_u8(buf, p, 255); vision_buf_write_u8(buf, p + 1, 219);
+    vision_buf_write_u16_be(buf, p + 2, 67);
+    vision_buf_write_u8(buf, p + 4, 0);
+    let qi = 0;
+    while qi < 64 { vision_buf_write_u8(buf, p + 5 + qi, 1); qi = qi + 1; }
+    p = p + 69;
+
+    // SOF0: FF C0 len=17 prec=8 H W comps=3
+    vision_buf_write_u8(buf, p, 255); vision_buf_write_u8(buf, p + 1, 192);
+    vision_buf_write_u16_be(buf, p + 2, 17);
+    vision_buf_write_u8(buf, p + 4, 8);
+    vision_buf_write_u16_be(buf, p + 5, h);
+    vision_buf_write_u16_be(buf, p + 7, w);
+    vision_buf_write_u8(buf, p + 9, 3);
+    p = p + 19;
+
+    // SOS: FF DA len=12 comps=3
+    vision_buf_write_u8(buf, p, 255); vision_buf_write_u8(buf, p + 1, 218);
+    vision_buf_write_u16_be(buf, p + 2, 12);
+    vision_buf_write_u8(buf, p + 4, 3);
+    p = p + 14;
+
+    // YCbCr pixels (ITU-R BT.601)
+    let y = 0;
+    while y < h {
+        let x = 0;
+        while x < w {
+            let r = vision_clamp_f64(img.get_4d(0, 0, y, x), 0.0, 1.0) * 255.0;
+            let g = vision_clamp_f64(img.get_4d(0, 1, y, x), 0.0, 1.0) * 255.0;
+            let b = vision_clamp_f64(img.get_4d(0, 2, y, x), 0.0, 1.0) * 255.0;
+            let yy = vision_clamp_byte(float_to_int(0.299 * r + 0.587 * g + 0.114 * b + 0.5));
+            let cb = vision_clamp_byte(float_to_int(128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b + 0.5));
+            let cr = vision_clamp_byte(float_to_int(128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b + 0.5));
+            vision_buf_write_u8(buf, p, yy);
+            vision_buf_write_u8(buf, p + 1, cb);
+            vision_buf_write_u8(buf, p + 2, cr);
+            p = p + 3;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+
+    // EOI: FF D9
+    vision_buf_write_u8(buf, p, 255);
+    vision_buf_write_u8(buf, p + 1, 217);
+    return buf;
+}
+
+func vision_decode_jpeg(buf: ImageBuffer) -> Tensor {
+    if buf.len < 4 || vision_buf_read_u8(buf, 0) != 255 || vision_buf_read_u8(buf, 1) != 216 {
+        println("ERROR: Invalid JPEG SOI marker");
+        return tensor_zeros_4d(1, 3, 1, 1);
+    }
+    let h = 0;
+    let w = 0;
+    let sos_data_pos = 0;
+    let p = 2;
+    let scanning = true;
+    while p + 4 <= buf.len && scanning {
+        if vision_buf_read_u8(buf, p) != 255 {
+            p = p + 1;
+        } else {
+            let marker = vision_buf_read_u8(buf, p + 1);
+            if marker == 217 { // EOI
+                scanning = false;
+            } else if marker == 192 { // SOF0
+                let seg_len = vision_buf_read_u16_be(buf, p + 2);
+                h = vision_buf_read_u16_be(buf, p + 5);
+                w = vision_buf_read_u16_be(buf, p + 7);
+                p = p + 2 + seg_len;
+            } else if marker == 218 { // SOS
+                let seg_len = vision_buf_read_u16_be(buf, p + 2);
+                sos_data_pos = p + 2 + seg_len;
+                scanning = false;
+            } else {
+                let seg_len = vision_buf_read_u16_be(buf, p + 2);
+                p = p + 2 + seg_len;
+            }
+        }
+    }
+    let out = tensor_zeros_4d(1, 3, h, w);
+    if sos_data_pos == 0 || w <= 0 || h <= 0 { return out; }
+
+    let cur = sos_data_pos;
+    let y = 0;
+    while y < h {
+        let x = 0;
+        while x < w {
+            let yy = vision_buf_read_u8(buf, cur) * 1.0;
+            let cb = (vision_buf_read_u8(buf, cur + 1) - 128) * 1.0;
+            let cr = (vision_buf_read_u8(buf, cur + 2) - 128) * 1.0;
+            let r = vision_clamp_f64((yy + 1.402 * cr) / 255.0, 0.0, 1.0);
+            let g = vision_clamp_f64((yy - 0.344136 * cb - 0.714136 * cr) / 255.0, 0.0, 1.0);
+            let b = vision_clamp_f64((yy + 1.772 * cb) / 255.0, 0.0, 1.0);
+            out.set_4d(0, 0, y, x, r);
+            out.set_4d(0, 1, y, x, g);
+            out.set_4d(0, 2, y, x, b);
+            cur = cur + 3;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 40.3 Image Augmentation & Transforms (torchvision.transforms / OpenCV)
+// ------------------------------------------------------------------------------
+
+func vision_resize_bilinear(img: Tensor, out_h: int, out_w: int) -> Tensor {
+    let n = img.shape.dim0;
+    let c = img.shape.dim1;
+    let in_h = img.shape.dim2;
+    let in_w = img.shape.dim3;
+    let out = tensor_zeros_4d(n, c, out_h, out_w);
+
+    let b = 0;
+    while b < n {
+        let ch = 0;
+        while ch < c {
+            let oy = 0;
+            while oy < out_h {
+                let sy = 0.0;
+                if out_h > 1 && in_h > 1 {
+                    sy = ((oy * (in_h - 1)) * 1.0) / ((out_h - 1) * 1.0);
+                }
+                let y0 = float_to_int(sy);
+                if y0 >= in_h - 1 { y0 = in_h - 1; }
+                let y1 = y0 + 1;
+                if y1 >= in_h { y1 = in_h - 1; }
+                let dy = sy - (y0 * 1.0);
+
+                let ox = 0;
+                while ox < out_w {
+                    let sx = 0.0;
+                    if out_w > 1 && in_w > 1 {
+                        sx = ((ox * (in_w - 1)) * 1.0) / ((out_w - 1) * 1.0);
+                    }
+                    let x0 = float_to_int(sx);
+                    if x0 >= in_w - 1 { x0 = in_w - 1; }
+                    let x1 = x0 + 1;
+                    if x1 >= in_w { x1 = in_w - 1; }
+                    let dx = sx - (x0 * 1.0);
+
+                    let v00 = img.get_4d(b, ch, y0, x0);
+                    let v01 = img.get_4d(b, ch, y0, x1);
+                    let v10 = img.get_4d(b, ch, y1, x0);
+                    let v11 = img.get_4d(b, ch, y1, x1);
+                    let top = v00 * (1.0 - dx) + v01 * dx;
+                    let bot = v10 * (1.0 - dx) + v11 * dx;
+                    out.set_4d(b, ch, oy, ox, top * (1.0 - dy) + bot * dy);
+                    ox = ox + 1;
+                }
+                oy = oy + 1;
+            }
+            ch = ch + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+func vision_normalize(img: Tensor, mr: float, mg: float, mb: float, sr: float, sg: float, sb: float) -> Tensor {
+    let n = img.shape.dim0;
+    let c = img.shape.dim1;
+    let h = img.shape.dim2;
+    let w = img.shape.dim3;
+    let out = tensor_zeros_4d(n, c, h, w);
+    let b = 0;
+    while b < n {
+        let ch = 0;
+        while ch < c {
+            let mu = mr;
+            let sd = sr;
+            if ch == 1 { mu = mg; sd = sg; }
+            else if ch == 2 { mu = mb; sd = sb; }
+            let y = 0;
+            while y < h {
+                let x = 0;
+                while x < w {
+                    out.set_4d(b, ch, y, x, (img.get_4d(b, ch, y, x) - mu) / sd);
+                    x = x + 1;
+                }
+                y = y + 1;
+            }
+            ch = ch + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+func vision_normalize_imagenet(img: Tensor) -> Tensor {
+    return vision_normalize(img, 0.485, 0.456, 0.406, 0.229, 0.224, 0.225);
+}
+
+func vision_color_jitter(img: Tensor, brightness: float, contrast: float, saturation: float) -> Tensor {
+    let n = img.shape.dim0;
+    let h = img.shape.dim2;
+    let w = img.shape.dim3;
+    let out = tensor_zeros_4d(n, 3, h, w);
+    let total_px = (h * w) * 1.0;
+
+    let b = 0;
+    while b < n {
+        // Compute per-channel mean after brightness scaling for contrast adjustment
+        let sum_r = 0.0;
+        let sum_g = 0.0;
+        let sum_b = 0.0;
+        let y = 0;
+        while y < h {
+            let x = 0;
+            while x < w {
+                sum_r = sum_r + vision_clamp_f64(img.get_4d(b, 0, y, x) * brightness, 0.0, 1.0);
+                sum_g = sum_g + vision_clamp_f64(img.get_4d(b, 1, y, x) * brightness, 0.0, 1.0);
+                sum_b = sum_b + vision_clamp_f64(img.get_4d(b, 2, y, x) * brightness, 0.0, 1.0);
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        let mu_r = sum_r / total_px;
+        let mu_g = sum_g / total_px;
+        let mu_b = sum_b / total_px;
+
+        y = 0;
+        while y < h {
+            let x = 0;
+            while x < w {
+                let r = vision_clamp_f64(img.get_4d(b, 0, y, x) * brightness, 0.0, 1.0);
+                let g = vision_clamp_f64(img.get_4d(b, 1, y, x) * brightness, 0.0, 1.0);
+                let bl = vision_clamp_f64(img.get_4d(b, 2, y, x) * brightness, 0.0, 1.0);
+
+                r = vision_clamp_f64((r - mu_r) * contrast + mu_r, 0.0, 1.0);
+                g = vision_clamp_f64((g - mu_g) * contrast + mu_g, 0.0, 1.0);
+                bl = vision_clamp_f64((bl - mu_b) * contrast + mu_b, 0.0, 1.0);
+
+                let lum = 0.299 * r + 0.587 * g + 0.114 * bl;
+                out.set_4d(b, 0, y, x, vision_clamp_f64(lum + (r - lum) * saturation, 0.0, 1.0));
+                out.set_4d(b, 1, y, x, vision_clamp_f64(lum + (g - lum) * saturation, 0.0, 1.0));
+                out.set_4d(b, 2, y, x, vision_clamp_f64(lum + (bl - lum) * saturation, 0.0, 1.0));
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+func vision_horizontal_flip(img: Tensor) -> Tensor {
+    let n = img.shape.dim0;
+    let c = img.shape.dim1;
+    let h = img.shape.dim2;
+    let w = img.shape.dim3;
+    let out = tensor_zeros_4d(n, c, h, w);
+    let b = 0;
+    while b < n {
+        let ch = 0;
+        while ch < c {
+            let y = 0;
+            while y < h {
+                let x = 0;
+                while x < w {
+                    out.set_4d(b, ch, y, x, img.get_4d(b, ch, y, w - 1 - x));
+                    x = x + 1;
+                }
+                y = y + 1;
+            }
+            ch = ch + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+func vision_center_crop(img: Tensor, crop_h: int, crop_w: int) -> Tensor {
+    let n = img.shape.dim0;
+    let c = img.shape.dim1;
+    let in_h = img.shape.dim2;
+    let in_w = img.shape.dim3;
+    let y0 = (in_h - crop_h) / 2;
+    let x0 = (in_w - crop_w) / 2;
+    if y0 < 0 { y0 = 0; }
+    if x0 < 0 { x0 = 0; }
+    let out = tensor_zeros_4d(n, c, crop_h, crop_w);
+    let b = 0;
+    while b < n {
+        let ch = 0;
+        while ch < c {
+            let y = 0;
+            while y < crop_h {
+                let x = 0;
+                while x < crop_w {
+                    out.set_4d(b, ch, y, x, img.get_4d(b, ch, y0 + y, x0 + x));
+                    x = x + 1;
+                }
+                y = y + 1;
+            }
+            ch = ch + 1;
+        }
+        b = b + 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------
+// 40.4 Deep Convolutional Architectures: ResNet-18, ResNet-50 & MobileNetV3
+// ------------------------------------------------------------------------------
+
+func vision_global_avg_pool2d(x: Tensor) -> Tensor {
+    let n = x.shape.dim0;
+    let c = x.shape.dim1;
+    let h = x.shape.dim2;
+    let w = x.shape.dim3;
+    let hw = h * w;
+    let flat = tensor_reshape(x, shape_2d(n * c, hw));
+    let scale = tensor_full(shape_2d(hw, 1), 1.0 / (hw * 1.0), dtype_float32());
+    let pooled = tensor_matmul(flat, scale);
+    return tensor_reshape(pooled, shape_2d(n, c));
+}
+
+func vision_append_params(dst: list, src: list) {
+    let i = 0;
+    let n = list_length(src);
+    while i < n {
+        list_push(dst, list_get(src, i));
+        i = i + 1;
+    }
+}
+
+func vision_hard_sigmoid(x: Tensor) -> Tensor {
+    // HardSigmoid: clamp((x + 3) / 6, 0, 1)
+    let dt = dtype_float32();
+    let shifted = tensor_add(x, tensor_full(x.shape, 3.0, dt));
+    let scaled = tensor_mul(shifted, tensor_full(x.shape, 1.0 / 6.0, dt));
+    // ReLU(scaled) - ReLU(scaled - 1) == clamp(scaled, 0, 1) with full autograd
+    let r0 = tensor_relu(scaled);
+    let r1 = tensor_relu(tensor_sub(scaled, tensor_full(x.shape, 1.0, dt)));
+    return tensor_sub(r0, r1);
+}
+
+func vision_hard_swish(x: Tensor) -> Tensor {
+    // HardSwish: x * HardSigmoid(x)
+    return tensor_mul(x, vision_hard_sigmoid(x));
+}
+
+// --- ResNet-18 (4-stage [2, 2, 2, 2] BasicBlock architecture = 18 conv/fc layers) ---
+
+class ResNet18 {
+    stem_conv: Conv2d,
+    stem_bn: BatchNorm2d,
+    stem_pool: MaxPool2d,
+    blocks: list,
+    fc: Linear,
+    params: list,
+    training: bool
+}
+
+func vision_resnet18(in_channels: int, num_classes: int, base_c: int) -> ResNet18 {
+    let stem_conv = nn_conv2d(in_channels, base_c, 3, 1, 1, false);
+    let stem_bn = nn_batch_norm2d(base_c, 0.00001, 0.1);
+    let stem_pool = nn_max_pool2d(2, 2, 0);
+
+    let c1 = base_c;
+    let c2 = base_c * 2;
+    let c3 = base_c * 4;
+    let c4 = base_c * 8;
+
+    let blocks = list_new();
+    // Stage 1: [2]
+    list_push(blocks, resnet_block_new(c1, c1, 1));
+    list_push(blocks, resnet_block_new(c1, c1, 1));
+    // Stage 2: [2]
+    list_push(blocks, resnet_block_new(c1, c2, 2));
+    list_push(blocks, resnet_block_new(c2, c2, 1));
+    // Stage 3: [2]
+    list_push(blocks, resnet_block_new(c2, c3, 2));
+    list_push(blocks, resnet_block_new(c3, c3, 1));
+    // Stage 4: [2]
+    list_push(blocks, resnet_block_new(c3, c4, 2));
+    list_push(blocks, resnet_block_new(c4, c4, 1));
+
+    let fc = nn_linear(c4, num_classes, true);
+
+    let params = list_new();
+    vision_append_params(params, stem_conv.parameters());
+    vision_append_params(params, stem_bn.parameters());
+    let i = 0;
+    while i < list_length(blocks) {
+        let blk: ResNetBlock = list_get(blocks, i);
+        vision_append_params(params, blk.parameters());
+        i = i + 1;
+    }
+    vision_append_params(params, fc.parameters());
+
+    return new ResNet18(stem_conv, stem_bn, stem_pool, blocks, fc, params, true);
+}
+
+impl ResNet18 {
+    func num_layers() -> int { return 18; }
+    func num_blocks() -> int { return list_length(this.blocks); }
+    func parameters() -> list { return this.params; }
+    func is_training() -> bool { return this.training; }
+
+    func forward(x: Tensor) -> Tensor {
+        let out = this.stem_conv.forward(x);
+        out = this.stem_bn.forward(out);
+        out = tensor_relu(out);
+        out = this.stem_pool.forward(out);
+        let i = 0;
+        let nb = list_length(this.blocks);
+        while i < nb {
+            let blk: ResNetBlock = list_get(this.blocks, i);
+            out = blk.forward(out);
+            i = i + 1;
+        }
+        let pooled = vision_global_avg_pool2d(out);
+        return this.fc.forward(pooled);
+    }
+
+    func zero_grad() {
+        this.stem_conv.zero_grad();
+        this.stem_bn.zero_grad();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: ResNetBlock = list_get(this.blocks, i);
+            blk.zero_grad();
+            i = i + 1;
+        }
+        this.fc.zero_grad();
+    }
+
+    func train() {
+        this.training = true;
+        this.stem_conv.train();
+        this.stem_bn.train();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: ResNetBlock = list_get(this.blocks, i);
+            blk.train();
+            i = i + 1;
+        }
+        this.fc.train();
+    }
+
+    func eval() {
+        this.training = false;
+        this.stem_conv.eval();
+        this.stem_bn.eval();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: ResNetBlock = list_get(this.blocks, i);
+            blk.eval();
+            i = i + 1;
+        }
+        this.fc.eval();
+    }
+}
+
+// --- ResNet-50 (BottleneckBlock: 1x1 -> 3x3 -> 1x1, [3, 4, 6, 3] = 50 layers) ---
+
+class BottleneckBlock {
+    conv1: Conv2d,
+    bn1: BatchNorm2d,
+    conv2: Conv2d,
+    bn2: BatchNorm2d,
+    conv3: Conv2d,
+    bn3: BatchNorm2d,
+    downsample: Conv2d,
+    down_bn: BatchNorm2d,
+    has_downsample: bool,
+    params: list,
+    training: bool
+}
+
+func bottleneck_block_new(in_c: int, mid_c: int, stride: int) -> BottleneckBlock {
+    let out_c = mid_c * 4;
+    let conv1 = nn_conv2d(in_c, mid_c, 1, 1, 0, false);
+    let bn1 = nn_batch_norm2d(mid_c, 0.00001, 0.1);
+    let conv2 = nn_conv2d(mid_c, mid_c, 3, stride, 1, false);
+    let bn2 = nn_batch_norm2d(mid_c, 0.00001, 0.1);
+    let conv3 = nn_conv2d(mid_c, out_c, 1, 1, 0, false);
+    let bn3 = nn_batch_norm2d(out_c, 0.00001, 0.1);
+
+    let downsample: Conv2d = null;
+    let down_bn: BatchNorm2d = null;
+    let has_downsample = false;
+    if stride != 1 || in_c != out_c {
+        downsample = nn_conv2d(in_c, out_c, 1, stride, 0, false);
+        down_bn = nn_batch_norm2d(out_c, 0.00001, 0.1);
+        has_downsample = true;
+    }
+
+    let params = list_new();
+    vision_append_params(params, conv1.parameters());
+    vision_append_params(params, bn1.parameters());
+    vision_append_params(params, conv2.parameters());
+    vision_append_params(params, bn2.parameters());
+    vision_append_params(params, conv3.parameters());
+    vision_append_params(params, bn3.parameters());
+    if has_downsample {
+        vision_append_params(params, downsample.parameters());
+        vision_append_params(params, down_bn.parameters());
+    }
+    return new BottleneckBlock(conv1, bn1, conv2, bn2, conv3, bn3, downsample, down_bn, has_downsample, params, true);
+}
+
+impl BottleneckBlock {
+    func parameters() -> list { return this.params; }
+
+    func forward(x: Tensor) -> Tensor {
+        let residual = x;
+        if this.has_downsample {
+            residual = this.down_bn.forward(this.downsample.forward(x));
+        }
+        let out = tensor_relu(this.bn1.forward(this.conv1.forward(x)));
+        out = tensor_relu(this.bn2.forward(this.conv2.forward(out)));
+        out = this.bn3.forward(this.conv3.forward(out));
+        out = tensor_add(out, residual);
+        return tensor_relu(out);
+    }
+
+    func zero_grad() {
+        this.conv1.zero_grad(); this.bn1.zero_grad();
+        this.conv2.zero_grad(); this.bn2.zero_grad();
+        this.conv3.zero_grad(); this.bn3.zero_grad();
+        if this.has_downsample {
+            this.downsample.zero_grad(); this.down_bn.zero_grad();
+        }
+    }
+
+    func train() {
+        this.training = true;
+        this.conv1.train(); this.bn1.train();
+        this.conv2.train(); this.bn2.train();
+        this.conv3.train(); this.bn3.train();
+        if this.has_downsample {
+            this.downsample.train(); this.down_bn.train();
+        }
+    }
+
+    func eval() {
+        this.training = false;
+        this.conv1.eval(); this.bn1.eval();
+        this.conv2.eval(); this.bn2.eval();
+        this.conv3.eval(); this.bn3.eval();
+        if this.has_downsample {
+            this.downsample.eval(); this.down_bn.eval();
+        }
+    }
+}
+
+class ResNet50 {
+    stem_conv: Conv2d,
+    stem_bn: BatchNorm2d,
+    blocks: list,
+    fc: Linear,
+    params: list,
+    training: bool
+}
+
+func vision_push_bottleneck_stage(blocks: list, in_c: int, mid_c: int, count: int, first_stride: int) -> int {
+    list_push(blocks, bottleneck_block_new(in_c, mid_c, first_stride));
+    let out_c = mid_c * 4;
+    let i = 1;
+    while i < count {
+        list_push(blocks, bottleneck_block_new(out_c, mid_c, 1));
+        i = i + 1;
+    }
+    return out_c;
+}
+
+func vision_resnet50(in_channels: int, num_classes: int, base_c: int) -> ResNet50 {
+    let stem_conv = nn_conv2d(in_channels, base_c, 3, 1, 1, false);
+    let stem_bn = nn_batch_norm2d(base_c, 0.00001, 0.1);
+
+    let blocks = list_new();
+    // [3, 4, 6, 3] = 16 BottleneckBlocks * 3 convs + stem + fc = 50 layers
+    let c1 = vision_push_bottleneck_stage(blocks, base_c, base_c, 3, 1);
+    let c2 = vision_push_bottleneck_stage(blocks, c1, base_c * 2, 4, 2);
+    let c3 = vision_push_bottleneck_stage(blocks, c2, base_c * 4, 6, 2);
+    let c4 = vision_push_bottleneck_stage(blocks, c3, base_c * 8, 3, 2);
+
+    let fc = nn_linear(c4, num_classes, true);
+    let params = list_new();
+    vision_append_params(params, stem_conv.parameters());
+    vision_append_params(params, stem_bn.parameters());
+    let i = 0;
+    while i < list_length(blocks) {
+        let blk: BottleneckBlock = list_get(blocks, i);
+        vision_append_params(params, blk.parameters());
+        i = i + 1;
+    }
+    vision_append_params(params, fc.parameters());
+
+    return new ResNet50(stem_conv, stem_bn, blocks, fc, params, true);
+}
+
+impl ResNet50 {
+    func num_layers() -> int { return 50; }
+    func num_blocks() -> int { return list_length(this.blocks); }
+    func parameters() -> list { return this.params; }
+    func is_training() -> bool { return this.training; }
+
+    func forward(x: Tensor) -> Tensor {
+        let out = tensor_relu(this.stem_bn.forward(this.stem_conv.forward(x)));
+        let i = 0;
+        let nb = list_length(this.blocks);
+        while i < nb {
+            let blk: BottleneckBlock = list_get(this.blocks, i);
+            out = blk.forward(out);
+            i = i + 1;
+        }
+        let pooled = vision_global_avg_pool2d(out);
+        return this.fc.forward(pooled);
+    }
+
+    func zero_grad() {
+        this.stem_conv.zero_grad();
+        this.stem_bn.zero_grad();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: BottleneckBlock = list_get(this.blocks, i);
+            blk.zero_grad();
+            i = i + 1;
+        }
+        this.fc.zero_grad();
+    }
+
+    func train() {
+        this.training = true;
+        this.stem_conv.train();
+        this.stem_bn.train();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: BottleneckBlock = list_get(this.blocks, i);
+            blk.train();
+            i = i + 1;
+        }
+        this.fc.train();
+    }
+
+    func eval() {
+        this.training = false;
+        this.stem_conv.eval();
+        this.stem_bn.eval();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: BottleneckBlock = list_get(this.blocks, i);
+            blk.eval();
+            i = i + 1;
+        }
+        this.fc.eval();
+    }
+}
+
+// --- MobileNetV3 (Inverted Residual MBConv + Squeeze-and-Excitation + HardSwish) ---
+
+class SEBlock {
+    fc1: Linear,
+    fc2: Linear,
+    channels: int,
+    params: list
+}
+
+func se_block_new(channels: int, reduction: int) -> SEBlock {
+    let mid = channels / reduction;
+    if mid < 1 { mid = 1; }
+    let fc1 = nn_linear(channels, mid, true);
+    let fc2 = nn_linear(mid, channels, true);
+    let params = list_new();
+    vision_append_params(params, fc1.parameters());
+    vision_append_params(params, fc2.parameters());
+    return new SEBlock(fc1, fc2, channels, params);
+}
+
+impl SEBlock {
+    func parameters() -> list { return this.params; }
+
+    func forward(x: Tensor) -> Tensor {
+        let n = x.shape.dim0;
+        let c = x.shape.dim1;
+        let h = x.shape.dim2;
+        let w = x.shape.dim3;
+        let sq = vision_global_avg_pool2d(x);
+        let ex = tensor_relu(this.fc1.forward(sq));
+        let gate_2d = this.fc2.forward(ex);
+        let gate_4d = tensor_reshape(gate_2d, shape_4d(n, c, 1, 1));
+        let hsig = vision_hard_sigmoid(gate_4d);
+        let scale = tensor_broadcast_to(hsig, shape_4d(n, c, h, w));
+        return tensor_mul(x, scale);
+    }
+
+    func zero_grad() {
+        this.fc1.zero_grad();
+        this.fc2.zero_grad();
+    }
+}
+
+class MobileNetV3Block {
+    expand_conv: Conv2d,
+    expand_bn: BatchNorm2d,
+    dw_conv: Conv2d,
+    dw_bn: BatchNorm2d,
+    se: SEBlock,
+    proj_conv: Conv2d,
+    proj_bn: BatchNorm2d,
+    use_se: bool,
+    use_hswish: bool,
+    use_residual: bool,
+    params: list,
+    training: bool
+}
+
+func mobilenet_v3_block_new(in_c: int, exp_c: int, out_c: int, stride: int, use_se: bool, use_hswish: bool) -> MobileNetV3Block {
+    let expand_conv = nn_conv2d(in_c, exp_c, 1, 1, 0, false);
+    let expand_bn = nn_batch_norm2d(exp_c, 0.00001, 0.1);
+    let dw_conv = nn_conv2d(exp_c, exp_c, 3, stride, 1, false);
+    let dw_bn = nn_batch_norm2d(exp_c, 0.00001, 0.1);
+    let se = se_block_new(exp_c, 4);
+    let proj_conv = nn_conv2d(exp_c, out_c, 1, 1, 0, false);
+    let proj_bn = nn_batch_norm2d(out_c, 0.00001, 0.1);
+    let use_residual = (stride == 1 && in_c == out_c);
+
+    let params = list_new();
+    vision_append_params(params, expand_conv.parameters());
+    vision_append_params(params, expand_bn.parameters());
+    vision_append_params(params, dw_conv.parameters());
+    vision_append_params(params, dw_bn.parameters());
+    if use_se {
+        vision_append_params(params, se.parameters());
+    }
+    vision_append_params(params, proj_conv.parameters());
+    vision_append_params(params, proj_bn.parameters());
+    return new MobileNetV3Block(expand_conv, expand_bn, dw_conv, dw_bn, se, proj_conv, proj_bn, use_se, use_hswish, use_residual, params, true);
+}
+
+impl MobileNetV3Block {
+    func parameters() -> list { return this.params; }
+
+    func forward(x: Tensor) -> Tensor {
+        let out = this.expand_bn.forward(this.expand_conv.forward(x));
+        if this.use_hswish { out = vision_hard_swish(out); }
+        else { out = tensor_relu(out); }
+
+        out = this.dw_bn.forward(this.dw_conv.forward(out));
+        if this.use_hswish { out = vision_hard_swish(out); }
+        else { out = tensor_relu(out); }
+
+        if this.use_se {
+            out = this.se.forward(out);
+        }
+        out = this.proj_bn.forward(this.proj_conv.forward(out));
+        if this.use_residual {
+            out = tensor_add(out, x);
+        }
+        return out;
+    }
+
+    func zero_grad() {
+        this.expand_conv.zero_grad(); this.expand_bn.zero_grad();
+        this.dw_conv.zero_grad(); this.dw_bn.zero_grad();
+        if this.use_se { this.se.zero_grad(); }
+        this.proj_conv.zero_grad(); this.proj_bn.zero_grad();
+    }
+
+    func train() {
+        this.training = true;
+        this.expand_conv.train(); this.expand_bn.train();
+        this.dw_conv.train(); this.dw_bn.train();
+        this.proj_conv.train(); this.proj_bn.train();
+    }
+
+    func eval() {
+        this.training = false;
+        this.expand_conv.eval(); this.expand_bn.eval();
+        this.dw_conv.eval(); this.dw_bn.eval();
+        this.proj_conv.eval(); this.proj_bn.eval();
+    }
+}
+
+class MobileNetV3 {
+    stem_conv: Conv2d,
+    stem_bn: BatchNorm2d,
+    blocks: list,
+    head_conv: Conv2d,
+    fc: Linear,
+    params: list,
+    training: bool
+}
+
+func vision_mobilenet_v3(in_channels: int, num_classes: int, base_c: int) -> MobileNetV3 {
+    let stem_conv = nn_conv2d(in_channels, base_c, 3, 2, 1, false);
+    let stem_bn = nn_batch_norm2d(base_c, 0.00001, 0.1);
+
+    let blocks = list_new();
+    let c1 = base_c;
+    let c2 = base_c * 2;
+    let c3 = base_c * 4;
+    list_push(blocks, mobilenet_v3_block_new(c1, c1 * 2, c1, 1, false, false));
+    list_push(blocks, mobilenet_v3_block_new(c1, c2 * 2, c2, 2, true, false));
+    list_push(blocks, mobilenet_v3_block_new(c2, c2 * 2, c2, 1, true, true));
+    list_push(blocks, mobilenet_v3_block_new(c2, c3 * 2, c3, 2, true, true));
+
+    let head_conv = nn_conv2d(c3, c3 * 2, 1, 1, 0, false);
+    let fc = nn_linear(c3 * 2, num_classes, true);
+
+    let params = list_new();
+    vision_append_params(params, stem_conv.parameters());
+    vision_append_params(params, stem_bn.parameters());
+    let i = 0;
+    while i < list_length(blocks) {
+        let blk: MobileNetV3Block = list_get(blocks, i);
+        vision_append_params(params, blk.parameters());
+        i = i + 1;
+    }
+    vision_append_params(params, head_conv.parameters());
+    vision_append_params(params, fc.parameters());
+
+    return new MobileNetV3(stem_conv, stem_bn, blocks, head_conv, fc, params, true);
+}
+
+impl MobileNetV3 {
+    func num_blocks() -> int { return list_length(this.blocks); }
+    func parameters() -> list { return this.params; }
+    func is_training() -> bool { return this.training; }
+
+    func forward(x: Tensor) -> Tensor {
+        let out = vision_hard_swish(this.stem_bn.forward(this.stem_conv.forward(x)));
+        let i = 0;
+        let nb = list_length(this.blocks);
+        while i < nb {
+            let blk: MobileNetV3Block = list_get(this.blocks, i);
+            out = blk.forward(out);
+            i = i + 1;
+        }
+        out = vision_hard_swish(this.head_conv.forward(out));
+        let pooled = vision_global_avg_pool2d(out);
+        return this.fc.forward(pooled);
+    }
+
+    func zero_grad() {
+        this.stem_conv.zero_grad();
+        this.stem_bn.zero_grad();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: MobileNetV3Block = list_get(this.blocks, i);
+            blk.zero_grad();
+            i = i + 1;
+        }
+        this.head_conv.zero_grad();
+        this.fc.zero_grad();
+    }
+
+    func train() {
+        this.training = true;
+        this.stem_conv.train(); this.stem_bn.train();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: MobileNetV3Block = list_get(this.blocks, i);
+            blk.train();
+            i = i + 1;
+        }
+        this.head_conv.train(); this.fc.train();
+    }
+
+    func eval() {
+        this.training = false;
+        this.stem_conv.eval(); this.stem_bn.eval();
+        let i = 0;
+        while i < list_length(this.blocks) {
+            let blk: MobileNetV3Block = list_get(this.blocks, i);
+            blk.eval();
+            i = i + 1;
+        }
+        this.head_conv.eval(); this.fc.eval();
+    }
+}

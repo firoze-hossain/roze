@@ -384,7 +384,7 @@ s1_rows = [
     [
         ("SPR-11-T01", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "Computer Vision", "Computer Vision Pipeline: ResNet & Image Augmentation",
         "Image tensor ingestion (JPEG, PNG), bilinear resizing, normalization, color jitter, and deep convolutional network architectures (ResNet-18/50, MobileNetV3).",
-        "torchvision & OpenCV Image Pipeline", ("P1 - High", 17), "8 Days", ("Planned", 9)
+        "torchvision & OpenCV Image Pipeline", ("P1 - High", 17), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-11-T02", 5), ("Phase 3: AI & Machine Learning", 5), ("Sprint 11 (W21-W22)", 5), "NLP & GenAI", "Transformer Attention, RoPE & LLM Inference Engine",

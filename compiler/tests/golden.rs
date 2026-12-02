@@ -2903,6 +2903,17 @@ fn milestone_gate_g3_ai_ml_suite() {
     assert!(stdout.contains("MILESTONE GATE G3 PASSED: AI/ML DEEP LEARNING & DATA SCIENCE 100% OPERATIONAL!"));
 }
 
+#[test]
+fn spr13_sniffer_dpi_pcap_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr13_sniffer_dpi_pcap.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: BPF Filter Expression Parser & Packet Evaluator"));
+    assert!(stdout.contains("SUITE 2 PASSED: HTTP/1.1, SSH & SMB2/3 Deep Packet Inspection"));
+    assert!(stdout.contains("SUITE 3 PASSED: TLS ClientHello SNI & DNS Deep Packet Inspection"));
+    assert!(stdout.contains("SUITE 4 PASSED: Nanosecond PCAP (0xA1B23C4D) Reader & Writer"));
+    assert!(stdout.contains("SPR-13-T03 NETWORK SNIFFER, DPI & NANOSECOND PCAP ENGINE COMPLETE!"));
+}
+
 
 
 

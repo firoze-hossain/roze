@@ -416,7 +416,7 @@ s1_rows = [
     [
         ("SPR-13-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 13 (W25-W26)", 6), "Network Analysis", "Network Sniffer, Deep Packet Inspection & PCAP Engine",
         "Promiscuous mode traffic capture, BPF filter parsing, protocol dissection (HTTP, DNS, TLS SNI, SSH, SMB), and PCAP file reader/writer with nanosecond timestamps.",
-        "Wireshark TShark & tcpdump / libpcap", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Wireshark TShark & tcpdump / libpcap", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-14-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Reverse Engineering", "Capstone-Grade Multi-Arch Binary Disassembler",

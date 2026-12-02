@@ -6456,3 +6456,540 @@ func sec_scan_run_discovery(scope: ScanScope, config: WorkerPoolConfig, target_c
 
     return asset_discovery_report_new(scope.authorized_by, inventory, telemetry, scope.audit_events);
 }
+
+// ==============================================================================
+// 13. Network Sniffer, BPF Filter Parser, DPI (HTTP, DNS, TLS SNI, SSH, SMB)
+//     & Nanosecond PCAP Reader/Writer (SPR-13-T03)
+// ==============================================================================
+
+func dpi_read_u8(addr: int, off: int) -> int {
+    unsafe { return ptr_read_u8_at(int_to_ptr(addr), off); }
+}
+
+func dpi_write_u8(addr: int, off: int, val: int) {
+    let v = val % 256;
+    if v < 0 { v = v + 256; }
+    unsafe { ptr_write_u8_at(int_to_ptr(addr), off, v); }
+}
+
+func dpi_read_u16_be(addr: int, off: int) -> int {
+    return (dpi_read_u8(addr, off) * 256) + dpi_read_u8(addr, off + 1);
+}
+
+func dpi_read_u32_le(addr: int, off: int) -> int {
+    let b0 = dpi_read_u8(addr, off);
+    let b1 = dpi_read_u8(addr, off + 1);
+    let b2 = dpi_read_u8(addr, off + 2);
+    let b3 = dpi_read_u8(addr, off + 3);
+    return b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+}
+
+func dpi_write_u32_le(addr: int, off: int, val: int) {
+    dpi_write_u8(addr, off, val % 256);
+    dpi_write_u8(addr, off + 1, (val / 256) % 256);
+    dpi_write_u8(addr, off + 2, (val / 65536) % 256);
+    dpi_write_u8(addr, off + 3, (val / 16777216) % 256);
+}
+
+func dpi_read_u16_le(addr: int, off: int) -> int {
+    return dpi_read_u8(addr, off) + (dpi_read_u8(addr, off + 1) * 256);
+}
+
+func dpi_write_u16_le(addr: int, off: int, val: int) {
+    dpi_write_u8(addr, off, val % 256);
+    dpi_write_u8(addr, off + 1, (val / 256) % 256);
+}
+
+func dpi_read_ascii(addr: int, off: int, slen: int) -> string {
+    if slen <= 0 { return ""; }
+    unsafe {
+        let tmp = alloc(slen + 1);
+        let src = int_to_ptr(addr);
+        let i = 0;
+        while i < slen {
+            ptr_write_u8_at(tmp, i, ptr_read_u8_at(src, off + i));
+            i = i + 1;
+        }
+        ptr_write_u8_at(tmp, slen, 0);
+        let out = c_str_from_ptr(tmp);
+        free(tmp);
+        return out;
+    }
+}
+
+func dpi_parse_int(s: string) -> int {
+    let n = string_length(s);
+    let i = 0;
+    let res = 0;
+    while i < n {
+        let c = string_char_at(s, i);
+        if c >= 48 && c <= 57 {
+            res = (res * 10) + (c - 48);
+        }
+        i = i + 1;
+    }
+    return res;
+}
+
+// ------------------------------------------------------------------------------
+// 13.1 BPF Filter Expression Parser & Evaluator (tcpdump / libpcap syntax)
+// ------------------------------------------------------------------------------
+
+class BpfToken {
+    val: string
+}
+
+class BpfClause {
+    negated: bool,
+    proto: string,   // "", "tcp", "udp", "icmp", "arp", "ip", "ip6"
+    dir: string,     // "", "src", "dst"
+    port: int,       // -1 if unset
+    host: string     // "" if unset
+}
+
+class BpfFilter {
+    expr: string,
+    clauses: List,   // OR-joined list of BpfClauseGroup (AND-joined BpfClause)
+    is_or_mode: bool
+}
+
+func bpf_tokenize(expr: string) -> List {
+    let toks = list_new();
+    let n = string_length(expr);
+    let i = 0;
+    let start = -1;
+    while i < n {
+        let c = string_char_at(expr, i);
+        if c == 32 || c == 9 {
+            if start >= 0 {
+                list_push(toks, new BpfToken(string_substring(expr, start, i)));
+                start = -1;
+            }
+        } else {
+            if start < 0 { start = i; }
+        }
+        i = i + 1;
+    }
+    if start >= 0 {
+        list_push(toks, new BpfToken(string_substring(expr, start, n)));
+    }
+    return toks;
+}
+
+func bpf_parse(expr: string) -> BpfFilter {
+    let toks = bpf_tokenize(expr);
+    let nt = list_length(toks);
+    let clauses = list_new();
+    let is_or = false;
+
+    let cur_neg = false;
+    let cur_proto = "";
+    let cur_dir = "";
+    let cur_port = -1;
+    let cur_host = "";
+    let has_pending = false;
+
+    let i = 0;
+    while i < nt {
+        let bt: BpfToken = list_get(toks, i);
+        let t = bt.val;
+        if t == "and" || t == "&&" {
+            if has_pending {
+                list_push(clauses, new BpfClause(cur_neg, cur_proto, cur_dir, cur_port, cur_host));
+                cur_neg = false; cur_proto = ""; cur_dir = ""; cur_port = -1; cur_host = "";
+                has_pending = false;
+            }
+        } else if t == "or" || t == "||" {
+            is_or = true;
+            if has_pending {
+                list_push(clauses, new BpfClause(cur_neg, cur_proto, cur_dir, cur_port, cur_host));
+                cur_neg = false; cur_proto = ""; cur_dir = ""; cur_port = -1; cur_host = "";
+                has_pending = false;
+            }
+        } else if t == "not" || t == "!" {
+            cur_neg = true;
+            has_pending = true;
+        } else if t == "tcp" || t == "udp" || t == "icmp" || t == "arp" || t == "ip" || t == "ip6" {
+            cur_proto = t;
+            has_pending = true;
+        } else if t == "src" || t == "dst" {
+            cur_dir = t;
+            has_pending = true;
+        } else if t == "port" && i + 1 < nt {
+            i = i + 1;
+            let pt: BpfToken = list_get(toks, i);
+            cur_port = dpi_parse_int(pt.val);
+            has_pending = true;
+        } else if t == "host" && i + 1 < nt {
+            i = i + 1;
+            let ht: BpfToken = list_get(toks, i);
+            cur_host = ht.val;
+            has_pending = true;
+        }
+        i = i + 1;
+    }
+    if has_pending {
+        list_push(clauses, new BpfClause(cur_neg, cur_proto, cur_dir, cur_port, cur_host));
+    }
+    return new BpfFilter(expr, clauses, is_or);
+}
+
+func bpf_clause_matches(cl: BpfClause, parsed: ParsedPacket) -> bool {
+    let ok = true;
+    if cl.proto != "" {
+        if cl.proto == "tcp" && !parsed.has_tcp { ok = false; }
+        if cl.proto == "udp" && !parsed.has_udp { ok = false; }
+        if cl.proto == "icmp" && !parsed.has_icmp && !parsed.has_icmpv6 { ok = false; }
+        if cl.proto == "arp" && !parsed.has_arp { ok = false; }
+        if cl.proto == "ip" && !parsed.has_ipv4 { ok = false; }
+        if cl.proto == "ip6" && !parsed.has_ipv6 { ok = false; }
+    }
+    if cl.port >= 0 {
+        let sp = -1;
+        let dp = -1;
+        if parsed.has_tcp { sp = parsed.tcp.src_port; dp = parsed.tcp.dst_port; }
+        else if parsed.has_udp { sp = parsed.udp.src_port; dp = parsed.udp.dst_port; }
+        if cl.dir == "src" {
+            if sp != cl.port { ok = false; }
+        } else if cl.dir == "dst" {
+            if dp != cl.port { ok = false; }
+        } else {
+            if sp != cl.port && dp != cl.port { ok = false; }
+        }
+    }
+    if cl.host != "" {
+        let sip = "";
+        let dip = "";
+        if parsed.has_ipv4 { sip = ipv4_to_string(parsed.ip.src); dip = ipv4_to_string(parsed.ip.dst); }
+        else if parsed.has_ipv6 { sip = ipv6_to_string(parsed.ipv6.src); dip = ipv6_to_string(parsed.ipv6.dst); }
+        if cl.dir == "src" {
+            if sip != cl.host { ok = false; }
+        } else if cl.dir == "dst" {
+            if dip != cl.host { ok = false; }
+        } else {
+            if sip != cl.host && dip != cl.host { ok = false; }
+        }
+    }
+    if cl.negated { return !ok; }
+    return ok;
+}
+
+func bpf_match_packet(flt: BpfFilter, parsed: ParsedPacket) -> bool {
+    let nc = list_length(flt.clauses);
+    if nc == 0 { return true; }
+    let i = 0;
+    if flt.is_or_mode {
+        while i < nc {
+            let cl: BpfClause = list_get(flt.clauses, i);
+            if bpf_clause_matches(cl, parsed) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    while i < nc {
+        let cl: BpfClause = list_get(flt.clauses, i);
+        if !bpf_clause_matches(cl, parsed) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------------------
+// 13.2 Deep Packet Inspection (HTTP, DNS, TLS SNI, SSH, SMB2/3)
+// ------------------------------------------------------------------------------
+
+class HttpDpiInfo {
+    is_http: bool,
+    method: string,
+    path: string,
+    host: string,
+    status_code: int
+}
+
+func dpi_find_substr(hay: string, needle: string) -> int {
+    let hl = string_length(hay);
+    let nl = string_length(needle);
+    if nl == 0 || hl < nl { return -1; }
+    let i = 0;
+    while i <= hl - nl {
+        if string_substring(hay, i, i + nl) == needle { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func http_dissect(addr: int, off: int, plen: int) -> HttpDpiInfo {
+    if plen < 12 { return new HttpDpiInfo(false, "", "", "", 0); }
+    let txt = dpi_read_ascii(addr, off, plen);
+    let is_req = string_starts_with(txt, "GET ") || string_starts_with(txt, "POST ") ||
+                 string_starts_with(txt, "PUT ") || string_starts_with(txt, "HEAD ") ||
+                 string_starts_with(txt, "DELETE ");
+    let is_resp = string_starts_with(txt, "HTTP/1.");
+    if !is_req && !is_resp {
+        return new HttpDpiInfo(false, "", "", "", 0);
+    }
+    let method = "";
+    let path = "";
+    let status = 0;
+    if is_req {
+        let sp1 = dpi_find_substr(txt, " ");
+        if sp1 > 0 {
+            method = string_substring(txt, 0, sp1);
+            let rest = string_substring(txt, sp1 + 1, string_length(txt));
+            let sp2 = dpi_find_substr(rest, " ");
+            if sp2 > 0 { path = string_substring(rest, 0, sp2); }
+        }
+    } else {
+        let sp1 = dpi_find_substr(txt, " ");
+        if sp1 > 0 && sp1 + 4 <= string_length(txt) {
+            status = dpi_parse_int(string_substring(txt, sp1 + 1, sp1 + 4));
+        }
+    }
+    let host = "";
+    let hpos = dpi_find_substr(txt, "Host: ");
+    if hpos >= 0 {
+        let hstart = hpos + 6;
+        let hend = hstart;
+        while hend < string_length(txt) && string_char_at(txt, hend) != 13 && string_char_at(txt, hend) != 10 {
+            hend = hend + 1;
+        }
+        host = string_substring(txt, hstart, hend);
+    }
+    return new HttpDpiInfo(true, method, path, host, status);
+}
+
+class TlsSniInfo {
+    is_tls: bool,
+    handshake_type: int,
+    tls_version: int,
+    sni_hostname: string
+}
+
+func tls_sni_dissect(addr: int, off: int, plen: int) -> TlsSniInfo {
+    // TLS Record: ContentType=0x16 (22), Version(2), Length(2), HandshakeType=0x01 (1)
+    if plen < 43 { return new TlsSniInfo(false, 0, 0, ""); }
+    let ctype = dpi_read_u8(addr, off);
+    let rec_ver = dpi_read_u16_be(addr, off + 1);
+    let hs_type = dpi_read_u8(addr, off + 5);
+    if ctype != 22 || hs_type != 1 {
+        return new TlsSniInfo(false, hs_type, rec_ver, "");
+    }
+    let cur = off + 9; // past Record(5) + HandshakeHdr(4)
+    let client_ver = dpi_read_u16_be(addr, cur);
+    cur = cur + 2 + 32; // version(2) + random(32)
+    if cur >= off + plen { return new TlsSniInfo(true, hs_type, client_ver, ""); }
+    let sid_len = dpi_read_u8(addr, cur);
+    cur = cur + 1 + sid_len;
+    if cur + 2 > off + plen { return new TlsSniInfo(true, hs_type, client_ver, ""); }
+    let cs_len = dpi_read_u16_be(addr, cur);
+    cur = cur + 2 + cs_len;
+    if cur + 1 > off + plen { return new TlsSniInfo(true, hs_type, client_ver, ""); }
+    let comp_len = dpi_read_u8(addr, cur);
+    cur = cur + 1 + comp_len;
+    if cur + 2 > off + plen { return new TlsSniInfo(true, hs_type, client_ver, ""); }
+    let ext_total = dpi_read_u16_be(addr, cur);
+    cur = cur + 2;
+    let ext_end = cur + ext_total;
+    if ext_end > off + plen { ext_end = off + plen; }
+
+    while cur + 4 <= ext_end {
+        let ext_type = dpi_read_u16_be(addr, cur);
+        let ext_len = dpi_read_u16_be(addr, cur + 2);
+        cur = cur + 4;
+        if ext_type == 0 && cur + 5 <= ext_end {
+            // SNI extension: list_len(2), name_type(1 == 0), name_len(2), host_bytes
+            let name_type = dpi_read_u8(addr, cur + 2);
+            let name_len = dpi_read_u16_be(addr, cur + 3);
+            if name_type == 0 && cur + 5 + name_len <= ext_end {
+                let sni = dpi_read_ascii(addr, cur + 5, name_len);
+                return new TlsSniInfo(true, hs_type, client_ver, sni);
+            }
+        }
+        cur = cur + ext_len;
+    }
+    return new TlsSniInfo(true, hs_type, client_ver, "");
+}
+
+class SshDpiInfo {
+    is_ssh: bool,
+    banner: string,
+    proto_version: string,
+    software: string
+}
+
+func ssh_dissect(addr: int, off: int, plen: int) -> SshDpiInfo {
+    if plen < 8 { return new SshDpiInfo(false, "", "", ""); }
+    let txt = dpi_read_ascii(addr, off, plen);
+    if !string_starts_with(txt, "SSH-") {
+        return new SshDpiInfo(false, "", "", "");
+    }
+    let end = 0;
+    while end < string_length(txt) && string_char_at(txt, end) != 13 && string_char_at(txt, end) != 10 {
+        end = end + 1;
+    }
+    let banner = string_substring(txt, 0, end);
+    let pver = "";
+    let sw = "";
+    let d1 = dpi_find_substr(banner, "-");
+    if d1 >= 0 {
+        let after1 = string_substring(banner, d1 + 1, string_length(banner));
+        let d2 = dpi_find_substr(after1, "-");
+        if d2 > 0 {
+            pver = string_substring(after1, 0, d2);
+            sw = string_substring(after1, d2 + 1, string_length(after1));
+        }
+    }
+    return new SshDpiInfo(true, banner, pver, sw);
+}
+
+class SmbDpiInfo {
+    is_smb: bool,
+    dialect_major: int,
+    command: int,
+    command_name: string,
+    message_id: int
+}
+
+func smb_command_name(cmd: int) -> string {
+    if cmd == 0 { return "NEGOTIATE"; }
+    if cmd == 1 { return "SESSION_SETUP"; }
+    if cmd == 2 { return "LOGOFF"; }
+    if cmd == 3 { return "TREE_CONNECT"; }
+    if cmd == 4 { return "TREE_DISCONNECT"; }
+    if cmd == 5 { return "CREATE"; }
+    if cmd == 6 { return "CLOSE"; }
+    if cmd == 8 { return "READ"; }
+    if cmd == 9 { return "WRITE"; }
+    return "CMD_" + int_to_str(cmd);
+}
+
+func smb_dissect(addr: int, off: int, plen: int) -> SmbDpiInfo {
+    // Support optional 4-byte NetBIOS Session header (0x00 + 3-byte len) before 0xFE 'S' 'M' 'B'
+    let smb_off = off;
+    if plen >= 68 && dpi_read_u8(addr, off) == 0 && dpi_read_u8(addr, off + 4) == 254 {
+        smb_off = off + 4;
+    }
+    if (smb_off - off) + 64 > plen {
+        return new SmbDpiInfo(false, 0, 0, "", 0);
+    }
+    let m0 = dpi_read_u8(addr, smb_off);
+    let m1 = dpi_read_u8(addr, smb_off + 1);
+    let m2 = dpi_read_u8(addr, smb_off + 2);
+    let m3 = dpi_read_u8(addr, smb_off + 3);
+    if m0 == 254 && m1 == 83 && m2 == 77 && m3 == 66 {
+        let cmd = dpi_read_u16_le(addr, smb_off + 12);
+        let msg_id = dpi_read_u32_le(addr, smb_off + 24);
+        return new SmbDpiInfo(true, 2, cmd, smb_command_name(cmd), msg_id);
+    }
+    if m0 == 255 && m1 == 83 && m2 == 77 && m3 == 66 {
+        let cmd = dpi_read_u8(addr, smb_off + 4);
+        return new SmbDpiInfo(true, 1, cmd, "SMB1_" + int_to_str(cmd), 0);
+    }
+    return new SmbDpiInfo(false, 0, 0, "", 0);
+}
+
+// ------------------------------------------------------------------------------
+// 13.3 Nanosecond PCAP Reader & Writer (Magic 0xA1B23C4D, ts_sec + ts_nsec)
+// ------------------------------------------------------------------------------
+
+class PcapNanoRecord {
+    ts_sec: int,
+    ts_nsec: int,
+    packet: RawPacket
+}
+
+class PcapNanoCapture {
+    is_nanosec: bool,
+    snaplen: int,
+    linktype: int,
+    records: List
+}
+
+class PcapNanoBuffer {
+    addr: int,
+    len: int
+}
+
+func pcap_nano_write_buffer(records: List, snaplen: int) -> PcapNanoBuffer {
+    let n = list_length(records);
+    let total = 24;
+    let i = 0;
+    while i < n {
+        let rec: PcapNanoRecord = list_get(records, i);
+        total = total + 16 + rec.packet.length;
+        i = i + 1;
+    }
+    unsafe {
+        let p = alloc(total);
+        let addr = ptr_to_int(p);
+        // 24-byte Global Header with Nanosecond Magic 0xA1B23C4D (LE: 4D 3C B2 A1)
+        dpi_write_u8(addr, 0, 77);
+        dpi_write_u8(addr, 1, 60);
+        dpi_write_u8(addr, 2, 178);
+        dpi_write_u8(addr, 3, 161);
+        dpi_write_u16_le(addr, 4, 2);
+        dpi_write_u16_le(addr, 6, 4);
+        dpi_write_u32_le(addr, 8, 0);
+        dpi_write_u32_le(addr, 12, 0);
+        dpi_write_u32_le(addr, 16, snaplen);
+        dpi_write_u32_le(addr, 20, 1); // LINKTYPE_ETHERNET
+
+        let cur = 24;
+        i = 0;
+        while i < n {
+            let rec: PcapNanoRecord = list_get(records, i);
+            let pkt = rec.packet;
+            dpi_write_u32_le(addr, cur, rec.ts_sec);
+            dpi_write_u32_le(addr, cur + 4, rec.ts_nsec);
+            dpi_write_u32_le(addr, cur + 8, pkt.length);
+            dpi_write_u32_le(addr, cur + 12, pkt.length);
+            cur = cur + 16;
+
+            let p_addr = ptr_to_int(pkt.ptr);
+            let k = 0;
+            while k < pkt.length {
+                dpi_write_u8(addr, cur + k, dpi_read_u8(p_addr, k));
+                k = k + 1;
+            }
+            cur = cur + pkt.length;
+            i = i + 1;
+        }
+        return new PcapNanoBuffer(addr, total);
+    }
+}
+
+func pcap_nano_read_buffer(buf: PcapNanoBuffer) -> PcapNanoCapture {
+    let records = list_new();
+    if buf.len < 24 { return new PcapNanoCapture(false, 0, 0, records); }
+    let is_ns = (dpi_read_u8(buf.addr, 0) == 77 && dpi_read_u8(buf.addr, 1) == 60 &&
+                 dpi_read_u8(buf.addr, 2) == 178 && dpi_read_u8(buf.addr, 3) == 161);
+    let snaplen = dpi_read_u32_le(buf.addr, 16);
+    let linktype = dpi_read_u32_le(buf.addr, 20);
+
+    let cur = 24;
+    while cur + 16 <= buf.len {
+        let ts_sec = dpi_read_u32_le(buf.addr, cur);
+        let ts_sub = dpi_read_u32_le(buf.addr, cur + 4);
+        let incl_len = dpi_read_u32_le(buf.addr, cur + 8);
+        cur = cur + 16;
+        if cur + incl_len > buf.len {
+            cur = buf.len;
+        } else {
+            let ns = ts_sub;
+            if !is_ns { ns = ts_sub * 1000; }
+            unsafe {
+                let pdata = alloc(incl_len);
+                let p_addr = ptr_to_int(pdata);
+                let k = 0;
+                while k < incl_len {
+                    dpi_write_u8(p_addr, k, dpi_read_u8(buf.addr, cur + k));
+                    k = k + 1;
+                }
+                let rp = new RawPacket(pdata, incl_len, incl_len);
+                list_push(records, new PcapNanoRecord(ts_sec, ns, rp));
+            }
+            cur = cur + incl_len;
+        }
+    }
+    return new PcapNanoCapture(is_ns, snaplen, linktype, records);
+}

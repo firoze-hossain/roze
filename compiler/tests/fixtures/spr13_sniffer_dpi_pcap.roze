@@ -1,0 +1,136 @@
+// compiler/tests/fixtures/spr13_sniffer_dpi_pcap.roze
+// SPR-13-T03: Network Sniffer, BPF Filter Parser, DPI (HTTP, DNS, TLS SNI, SSH, SMB) & Nanosecond PCAP
+
+import "raw_net";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func test_suite_1_bpf_parser_and_eval() {
+    let tcp_pkt = Ether() / IP("10.0.0.10", "10.0.0.20") / TCP(51234, 443, "S");
+    let raw_tcp = tcp_pkt.to_raw();
+    let parsed_tcp = dissect_packet(raw_tcp.ptr, raw_tcp.length);
+
+    let f_match = bpf_parse("tcp and dst port 443 and src host 10.0.0.10");
+    let f_miss = bpf_parse("tcp and dst port 80");
+    let f_or = bpf_parse("udp port 53 or tcp port 443");
+
+    assert_true(bpf_match_packet(f_match, parsed_tcp), "BPF tcp+dst port+src host matches");
+    assert_true(!bpf_match_packet(f_miss, parsed_tcp), "BPF dst port 80 rejects port 443");
+    assert_true(bpf_match_packet(f_or, parsed_tcp), "BPF OR filter matches tcp port 443");
+
+    println("SUITE 1 PASSED: BPF Filter Expression Parser & Packet Evaluator");
+}
+
+func test_suite_2_http_ssh_smb_dpi() {
+    // 1. HTTP/1.1 DPI
+    let http_str = "GET /api/v1/health HTTP/1.1\r\nHost: api.roze.dev\r\n\r\n";
+    let hlen = string_length(http_str);
+    unsafe {
+        let hp = alloc(hlen);
+        let ha = ptr_to_int(hp);
+        let i = 0;
+        while i < hlen {
+            dpi_write_u8(ha, i, string_char_at(http_str, i));
+            i = i + 1;
+        }
+        let hinfo = http_dissect(ha, 0, hlen);
+        free(hp);
+        assert_true(hinfo.is_http, "HTTP detected");
+        assert_true(hinfo.method == "GET", "HTTP method == GET");
+        assert_true(hinfo.path == "/api/v1/health", "HTTP path == /api/v1/health");
+        assert_true(hinfo.host == "api.roze.dev", "HTTP Host == api.roze.dev");
+    }
+
+    // 2. SSH Banner DPI
+    let ssh_str = "SSH-2.0-OpenSSH_9.6p1 Ubuntu\r\n";
+    let slen = string_length(ssh_str);
+    unsafe {
+        let sp = alloc(slen);
+        let sa = ptr_to_int(sp);
+        let j = 0;
+        while j < slen {
+            dpi_write_u8(sa, j, string_char_at(ssh_str, j));
+            j = j + 1;
+        }
+        let sinfo = ssh_dissect(sa, 0, slen);
+        free(sp);
+        assert_true(sinfo.is_ssh, "SSH detected");
+        assert_true(sinfo.proto_version == "2.0", "SSH proto == 2.0");
+        assert_true(sinfo.software == "OpenSSH_9.6p1 Ubuntu", "SSH software parsed");
+    }
+
+    // 3. SMB2/3 DPI (0xFE 'S' 'M' 'B', command=3 TREE_CONNECT, message_id=42)
+    unsafe {
+        let mp = alloc(64);
+        let ma = ptr_to_int(mp);
+        let k = 0;
+        while k < 64 { dpi_write_u8(ma, k, 0); k = k + 1; }
+        dpi_write_u8(ma, 0, 254); dpi_write_u8(ma, 1, 83); dpi_write_u8(ma, 2, 77); dpi_write_u8(ma, 3, 66);
+        dpi_write_u16_le(ma, 12, 3);
+        dpi_write_u32_le(ma, 24, 42);
+        let minfo = smb_dissect(ma, 0, 64);
+        free(mp);
+        assert_true(minfo.is_smb, "SMB2/3 detected");
+        assert_true(minfo.dialect_major == 2, "SMB dialect == 2");
+        assert_true(minfo.command == 3 && minfo.command_name == "TREE_CONNECT", "SMB command == TREE_CONNECT");
+        assert_true(minfo.message_id == 42, "SMB message_id == 42");
+    }
+
+    println("SUITE 2 PASSED: HTTP/1.1, SSH & SMB2/3 Deep Packet Inspection");
+}
+
+func test_suite_3_tls_sni_and_dns_dpi() {
+    // Craft TLS ClientHello with SNI extension
+    let tls_pkt = TLSClientHello_sni("secure.roze.dev");
+    let raw_tls = tls_pkt.to_raw();
+    unsafe {
+        let tinfo = tls_sni_dissect(ptr_to_int(raw_tls.ptr), 0, raw_tls.length);
+        assert_true(tinfo.is_tls, "TLS ClientHello detected");
+        assert_true(tinfo.handshake_type == 1, "TLS HandshakeType == 1");
+        assert_true(tinfo.sni_hostname == "secure.roze.dev", "TLS SNI == secure.roze.dev");
+    }
+
+    // DNS query dissection
+    let dns_pkt = Ether() / IP("10.0.0.1", "8.8.8.8") / UDP(5353, 53) / DNS_Query("api.roze.dev", 1);
+    let raw_dns = dns_pkt.to_raw();
+    let dinfo = dns_dissect(raw_dns.ptr, 42, raw_dns.length - 42);
+    assert_true(dinfo.qdcount == 1, "DNS qdcount == 1");
+
+    println("SUITE 3 PASSED: TLS ClientHello SNI & DNS Deep Packet Inspection");
+}
+
+func test_suite_4_nanosec_pcap_reader_writer() {
+    let p1 = (Ether() / IP("10.0.0.1", "10.0.0.2") / TCP(1234, 80, "S")).to_raw();
+    let p2 = (Ether() / IP("10.0.0.2", "10.0.0.1") / TCP(80, 1234, "SA")).to_raw();
+
+    let recs = list_new();
+    list_push(recs, new PcapNanoRecord(1733140000, 123456789, p1));
+    list_push(recs, new PcapNanoRecord(1733140001, 987654321, p2));
+
+    let buf = pcap_nano_write_buffer(recs, 65535);
+    assert_true(dpi_read_u8(buf.addr, 0) == 77 && dpi_read_u8(buf.addr, 3) == 161, "PCAP nanosecond magic 0xA1B23C4D");
+
+    let cap = pcap_nano_read_buffer(buf);
+    assert_true(cap.is_nanosec, "PCAP parsed as nanosecond resolution");
+    assert_true(list_length(cap.records) == 2, "PCAP restored 2 packets");
+    let r0: PcapNanoRecord = list_get(cap.records, 0);
+    let r1: PcapNanoRecord = list_get(cap.records, 1);
+    assert_true(r0.ts_sec == 1733140000 && r0.ts_nsec == 123456789, "PCAP record 0 nanosecond timestamp");
+    assert_true(r1.ts_sec == 1733140001 && r1.ts_nsec == 987654321, "PCAP record 1 nanosecond timestamp");
+    assert_true(r0.packet.length == p1.length, "PCAP record 0 payload length preserved");
+
+    println("SUITE 4 PASSED: Nanosecond PCAP (0xA1B23C4D) Reader & Writer");
+}
+
+func main() {
+    test_suite_1_bpf_parser_and_eval();
+    test_suite_2_http_ssh_smb_dpi();
+    test_suite_3_tls_sni_and_dns_dpi();
+    test_suite_4_nanosec_pcap_reader_writer();
+    println("SPR-13-T03 NETWORK SNIFFER, DPI & NANOSECOND PCAP ENGINE COMPLETE!");
+}

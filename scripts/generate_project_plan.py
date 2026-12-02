@@ -411,7 +411,7 @@ s1_rows = [
     [
         ("SPR-13-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 13 (W25-W26)", 6), "Reconnaissance", "Ultra-High-Speed Asynchronous Port & Service Scanner",
         "SYN stealth scan, FIN/NULL/XMAS scans, banner grabbing, OS fingerprinting via TCP window heuristics, and async scanning engine capable of 100,000 packets/sec.",
-        "Nmap 7.95 & Masscan Port Scanner", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Nmap 7.95 & Masscan Port Scanner", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-13-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 13 (W25-W26)", 6), "Network Analysis", "Network Sniffer, Deep Packet Inspection & PCAP Engine",

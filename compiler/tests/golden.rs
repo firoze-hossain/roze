@@ -2934,6 +2934,17 @@ fn spr14_forensics_hardening_suite() {
     assert!(stdout.contains("SPR-14-T03 DEFENSIVE MEMORY FORENSICS & BINARY SECURITY ANALYZER COMPLETE!"));
 }
 
+#[test]
+fn spr15_payload_analyzer_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr15_payload_analyzer.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Payload Inspection, Byte Frequency, Entropy & Classification"));
+    assert!(stdout.contains("SUITE 2 PASSED: Encoding Detection (XOR, XTEA, Base64, Hex)"));
+    assert!(stdout.contains("SUITE 3 PASSED: Polymorphic Comparison & Null-Byte Boundary Validation"));
+    assert!(stdout.contains("SUITE 4 PASSED: Process Injection Detection, YARA Rules, External Tools & Reports"));
+    assert!(stdout.contains("SPR-15-T02 DEFENSIVE PAYLOAD, ENCODING & INJECTION ANALYZER COMPLETE!"));
+}
+
 
 
 

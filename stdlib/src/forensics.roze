@@ -2997,3 +2997,825 @@ func forensics_ext_parse_volatility_output(vol_output: string) -> List {
     }
     return findings;
 }
+
+// ============================================================================
+// Section 18: Payload Analysis & Classification Engine (SPR-15-T02)
+// ============================================================================
+
+class ByteFrequencyProfile {
+    total_bytes: int,
+    unique_bytes: int,
+    printable_count: int,
+    null_count: int,
+    high_byte_count: int,
+    histogram: List
+}
+
+class PayloadInspection {
+    is_valid: bool,
+    size_bytes: int,
+    format: string,
+    entropy_scaled: int,
+    freq: ByteFrequencyProfile,
+    classification: string,
+    confidence_pct: int,
+    evidence: string,
+    hex_preview: string,
+    has_decoder_stub: bool,
+    findings: List
+}
+
+func forensics_payload_byte_frequency(bytes: List) -> ByteFrequencyProfile {
+    let hist = list_new();
+    let i = 0;
+    while i < 256 {
+        list_push(hist, 0);
+        i = i + 1;
+    }
+    let n = list_length(bytes);
+    let printable = 0;
+    let nulls = 0;
+    let high_b = 0;
+    i = 0;
+    while i < n {
+        let b: int = list_get(bytes, i);
+        let idx = b % 256;
+        if idx < 0 { idx = idx + 256; }
+        let cur: int = list_get(hist, idx);
+        list_set(hist, idx, cur + 1);
+        if idx == 0 { nulls = nulls + 1; }
+        if (idx >= 32 && idx <= 126) || idx == 9 || idx == 10 || idx == 13 {
+            printable = printable + 1;
+        }
+        if idx >= 128 { high_b = high_b + 1; }
+        i = i + 1;
+    }
+    let uniq = 0;
+    i = 0;
+    while i < 256 {
+        let c: int = list_get(hist, i);
+        if c > 0 { uniq = uniq + 1; }
+        i = i + 1;
+    }
+    return new ByteFrequencyProfile(n, uniq, printable, nulls, high_b, hist);
+}
+
+func forensics_detect_decoder_stub_pattern(bytes: List) -> bool {
+    let n = list_length(bytes);
+    if n < 4 { return false; }
+    // Check for call-pop (E8 00 00 00 00 58..5F) or xor+loop (30/31 ... E2) or syscall;ret (0F 05 C3)
+    let i = 0;
+    while i + 5 < n {
+        let b0: int = list_get(bytes, i);
+        let b1: int = list_get(bytes, i + 1);
+        let b2: int = list_get(bytes, i + 2);
+        let b3: int = list_get(bytes, i + 3);
+        let b4: int = list_get(bytes, i + 4);
+        let b5: int = list_get(bytes, i + 5);
+        if b0 == 232 && b1 == 0 && b2 == 0 && b3 == 0 && b4 == 0 && b5 >= 88 && b5 <= 95 {
+            return true;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i + 2 < n {
+        let b0: int = list_get(bytes, i);
+        let b1: int = list_get(bytes, i + 1);
+        let b2: int = list_get(bytes, i + 2);
+        if b0 == 15 && b1 == 5 && b2 == 195 { return true; } // syscall; ret
+        if (b0 == 48 || b0 == 49 || b0 == 128) && b2 == 226 { return true; } // xor ..., loop
+        i = i + 1;
+    }
+    return false;
+}
+
+func forensics_identify_binary_format(bytes: List) -> string {
+    let n = list_length(bytes);
+    if n == 0 { return "EMPTY"; }
+    if n >= 4 && read_u8(bytes, 0) == 127 && read_u8(bytes, 1) == 69 && read_u8(bytes, 2) == 76 && read_u8(bytes, 3) == 70 {
+        return "ELF";
+    }
+    if n >= 2 && read_u8(bytes, 0) == 77 && read_u8(bytes, 1) == 90 {
+        return "PE";
+    }
+    if n >= 4 && read_u8(bytes, 0) == 207 && read_u8(bytes, 1) == 250 && read_u8(bytes, 2) == 237 && read_u8(bytes, 3) == 254 {
+        return "MACHO";
+    }
+    if n >= 4 && read_u8(bytes, 0) == 0 && read_u8(bytes, 1) == 97 && read_u8(bytes, 2) == 115 && read_u8(bytes, 3) == 109 {
+        return "WASM";
+    }
+    let fp = forensics_payload_byte_frequency(bytes);
+    if fp.printable_count == n { return "ASCII_TEXT"; }
+    return "RAW_BINARY";
+}
+
+func forensics_payload_inspect(bytes: List, max_hex_bytes: int) -> PayloadInspection {
+    let n = list_length(bytes);
+    let freq = forensics_payload_byte_frequency(bytes);
+    let findings = list_new();
+    if n == 0 {
+        list_push(findings, sec_finding_new(
+            "PAY-000", "PAYLOAD_ANALYSIS", "LOW",
+            "Empty payload buffer",
+            "Supplied payload contains 0 bytes.",
+            "Provide a non-empty binary or text sample for inspection."
+        ));
+        return new PayloadInspection(false, 0, "EMPTY", 0, freq, "Raw binary", 100, "Empty 0-byte buffer", "", false, findings);
+    }
+
+    let fmt = forensics_identify_binary_format(bytes);
+    let ent = sec_forensics_entropy(bytes);
+    let hex_prev = forensics_hex_dump(bytes, 0, max_hex_bytes);
+    let has_stub = forensics_detect_decoder_stub_pattern(bytes);
+
+    let cls = "Raw binary";
+    let conf = 70;
+    let ev = "Format=" + fmt + ", size=" + int_to_str(n) + "B, entropy=" + int_to_str(ent) + "/8000.";
+
+    if has_stub {
+        cls = "Suspicious decoder stub";
+        conf = 85;
+        ev = ev + " Matched x86/x64 call-pop or xor-loop/syscall-ret stub sequence.";
+        list_push(findings, sec_finding_new(
+            "PAY-STUB", "PAYLOAD_CLASSIFICATION", "HIGH",
+            "Suspicious decoder stub sequence detected",
+            ev,
+            "Disassemble offline in a sandboxed environment and verify provenance."
+        ));
+    } else if ent >= 7200 {
+        cls = "High-entropy region";
+        conf = 80;
+        ev = ev + " Shannon entropy >= 7.2 bits/byte (compressed, encrypted, or packed data; not assumed malicious without signature evidence).";
+        list_push(findings, sec_finding_new(
+            "PAY-ENT", "PAYLOAD_ENTROPY", "MEDIUM",
+            "High-entropy binary payload detected",
+            ev,
+            "Inspect for legitimate compression/encryption vs packing."
+        ));
+    } else if fmt == "ELF" || fmt == "PE" || fmt == "MACHO" || fmt == "WASM" {
+        cls = "Unknown executable content";
+        conf = 75;
+        ev = ev + " Valid executable header (" + fmt + ") without known malware signature.";
+        list_push(findings, sec_finding_new(
+            "PAY-EXEC", "PAYLOAD_FORMAT", "INFORMATIONAL",
+            "Executable binary format identified: " + fmt,
+            ev,
+            "Run binary hardening audit and signature scan."
+        ));
+    } else if fmt == "ASCII_TEXT" {
+        cls = "Encoded binary";
+        conf = 65;
+        ev = ev + " Pure printable ASCII payload; candidate for Base64/Hex encoding analysis.";
+    }
+
+    return new PayloadInspection(true, n, fmt, ent, freq, cls, conf, ev, hex_prev, has_stub, findings);
+}
+
+// ============================================================================
+// Section 19: Encoding Detection Engine (XOR, XTEA, Base64, Hex) (SPR-15-T02)
+// ============================================================================
+
+class EncodingAnalysis {
+    xor_detected: bool,
+    xor_key_len: int,
+    xor_key_byte: int,
+    xor_printable_pct: int,
+    xor_decoded_preview: string,
+    xtea_detected: bool,
+    base64_detected: bool,
+    base64_decoded_preview: string,
+    hex_detected: bool,
+    hex_decoded_preview: string,
+    high_entropy_regions: int,
+    summary: string,
+    findings: List
+}
+
+func forensics_xor_u8(a: int, b: int) -> int {
+    let res = 0;
+    let p2 = 1;
+    let bit = 0;
+    while bit < 8 {
+        let ba = (a / p2) % 2;
+        let bb = (b / p2) % 2;
+        if (ba + bb) % 2 == 1 {
+            res = res + p2;
+        }
+        p2 = p2 * 2;
+        bit = bit + 1;
+    }
+    return res;
+}
+
+func forensics_is_printable_byte(b: int) -> bool {
+    return (b >= 32 && b <= 126) || b == 9 || b == 10 || b == 13;
+}
+
+func forensics_bytes_to_preview(bytes: List, max_len: int) -> string {
+    let n = list_length(bytes);
+    if n > max_len { n = max_len; }
+    let s = "";
+    let i = 0;
+    while i < n {
+        let b: int = list_get(bytes, i);
+        if b >= 32 && b <= 126 { s = s + ascii_char(b); }
+        else { s = s + "."; }
+        i = i + 1;
+    }
+    return s;
+}
+
+func forensics_detect_single_byte_xor(bytes: List) -> List {
+    // Returns [best_key, best_pct] using frequency-weighted printable ASCII scoring
+    let n = list_length(bytes);
+    let out = list_new();
+    if n < 4 {
+        list_push(out, 0);
+        list_push(out, 0);
+        return out;
+    }
+
+    let best_key = 0;
+    let best_pct = 0;
+    let best_score = -999999;
+    let key = 1;
+    while key < 256 {
+        let print_cnt = 0;
+        let score = 0;
+        let j = 0;
+        while j < n {
+            let b: int = list_get(bytes, j);
+            let dec = forensics_xor_u8(b, key);
+            if forensics_is_printable_byte(dec) {
+                print_cnt = print_cnt + 1;
+                if (dec >= 97 && dec <= 122) || dec == 32 {
+                    score = score + 4;
+                    // Extra bonus for high-frequency English letters e,t,a,o,i,n,s,r
+                    if dec == 101 || dec == 116 || dec == 97 || dec == 111 || dec == 105 || dec == 110 || dec == 115 || dec == 114 {
+                        score = score + 2;
+                    }
+                } else if (dec >= 65 && dec <= 90) || (dec >= 48 && dec <= 57) || dec == 46 || dec == 47 || dec == 58 {
+                    score = score + 2;
+                } else {
+                    score = score + 1;
+                }
+            } else {
+                score = score - 10;
+            }
+            j = j + 1;
+        }
+        let pct = (print_cnt * 100) / n;
+        if score > best_score {
+            best_score = score;
+            best_pct = pct;
+            best_key = key;
+        }
+        key = key + 1;
+    }
+    list_push(out, best_key);
+    list_push(out, best_pct);
+    return out;
+}
+
+func forensics_detect_xtea_signature(bytes: List) -> bool {
+    // XTEA delta 0x9E3779B9 (LE: B9 79 37 9E, BE: 9E 37 79 B9) or -delta 0x61C88647 (LE: 47 86 C8 61)
+    let p_le = parse_hex_pattern_bytes("B9 79 37 9E");
+    if pattern_find(bytes, p_le) >= 0 { return true; }
+    let p_be = parse_hex_pattern_bytes("9E 37 79 B9");
+    if pattern_find(bytes, p_be) >= 0 { return true; }
+    let p_neg = parse_hex_pattern_bytes("47 86 C8 61");
+    if pattern_find(bytes, p_neg) >= 0 { return true; }
+    return false;
+}
+
+func forensics_b64_val(c: int) -> int {
+    if c >= 65 && c <= 90 { return c - 65; }
+    if c >= 97 && c <= 122 { return c - 97 + 26; }
+    if c >= 48 && c <= 57 { return c - 48 + 52; }
+    if c == 43 { return 62; }
+    if c == 47 { return 63; }
+    return -1;
+}
+
+func forensics_encoding_is_base64(bytes: List) -> bool {
+    let n = list_length(bytes);
+    if n < 8 || (n % 4) != 0 { return false; }
+    let i = 0;
+    while i < n {
+        let c: int = list_get(bytes, i);
+        if c == 61 {
+            if i < n - 2 { return false; }
+        } else if forensics_b64_val(c) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+func forensics_encoding_decode_base64(bytes: List) -> List {
+    let out = list_new();
+    let n = list_length(bytes);
+    if !forensics_encoding_is_base64(bytes) { return out; }
+    let i = 0;
+    while i + 3 < n {
+        let c0: int = list_get(bytes, i);
+        let c1: int = list_get(bytes, i + 1);
+        let c2: int = list_get(bytes, i + 2);
+        let c3: int = list_get(bytes, i + 3);
+        let v0 = forensics_b64_val(c0);
+        let v1 = forensics_b64_val(c1);
+        let v2 = 0;
+        let v3 = 0;
+        if c2 != 61 { v2 = forensics_b64_val(c2); }
+        if c3 != 61 { v3 = forensics_b64_val(c3); }
+        let triple = (v0 * 262144) + (v1 * 4096) + (v2 * 64) + v3;
+        list_push(out, (triple / 65536) % 256);
+        if c2 != 61 { list_push(out, (triple / 256) % 256); }
+        if c3 != 61 { list_push(out, triple % 256); }
+        i = i + 4;
+    }
+    return out;
+}
+
+func forensics_encoding_is_hex(bytes: List) -> bool {
+    let n = list_length(bytes);
+    if n < 8 || (n % 2) != 0 { return false; }
+    let i = 0;
+    while i < n {
+        let c: int = list_get(bytes, i);
+        if parse_hex_digit(c) < 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+func forensics_encoding_decode_hex(bytes: List) -> List {
+    let out = list_new();
+    let n = list_length(bytes);
+    if !forensics_encoding_is_hex(bytes) { return out; }
+    let i = 0;
+    while i + 1 < n {
+        let b0: int = list_get(bytes, i);
+        let b1: int = list_get(bytes, i + 1);
+        let d0 = parse_hex_digit(b0);
+        let d1 = parse_hex_digit(b1);
+        list_push(out, (d0 * 16) + d1);
+        i = i + 2;
+    }
+    return out;
+}
+
+func forensics_encoding_analyze(bytes: List) -> EncodingAnalysis {
+    let n = list_length(bytes);
+    let findings = list_new();
+    let xor_det = false;
+    let xor_klen = 0;
+    let xor_kbyte = 0;
+    let xor_pct = 0;
+    let xor_prev = "";
+
+    let hex_det = forensics_encoding_is_hex(bytes);
+    let hex_prev = "";
+    if hex_det {
+        let dec_hex = forensics_encoding_decode_hex(bytes);
+        hex_prev = forensics_bytes_to_preview(dec_hex, 64);
+        list_push(findings, sec_finding_new(
+            "ENC-HEX", "ENCODING_DETECTION", "LOW",
+            "Hexadecimal-encoded payload detected",
+            "Valid hex string (" + int_to_str(n) + " chars) safely decoded offline.",
+            "Inspect decoded binary bytes."
+        ));
+    }
+
+    let b64_det = false;
+    let b64_prev = "";
+    if !hex_det && forensics_encoding_is_base64(bytes) {
+        b64_det = true;
+        let dec_b64 = forensics_encoding_decode_base64(bytes);
+        b64_prev = forensics_bytes_to_preview(dec_b64, 64);
+        list_push(findings, sec_finding_new(
+            "ENC-B64", "ENCODING_DETECTION", "LOW",
+            "Base64-encoded payload detected",
+            "Valid Base64 payload (" + int_to_str(n) + " chars) safely decoded offline.",
+            "Inspect decoded Base64 contents for secondary indicators."
+        ));
+    }
+
+    if !b64_det && !hex_det && n >= 8 {
+        let xr = forensics_detect_single_byte_xor(bytes);
+        let k: int = list_get(xr, 0);
+        let pct: int = list_get(xr, 1);
+        if pct >= 85 && k != 0 {
+            xor_det = true;
+            xor_klen = 1;
+            xor_kbyte = k;
+            xor_pct = pct;
+            let dec = list_new();
+            let i = 0;
+            while i < n {
+                let b: int = list_get(bytes, i);
+                list_push(dec, forensics_xor_u8(b, k));
+                i = i + 1;
+            }
+            xor_prev = forensics_bytes_to_preview(dec, 64);
+            list_push(findings, sec_finding_new(
+                "ENC-XOR", "ENCODING_DETECTION", "MEDIUM",
+                "Single-byte XOR encoding detected (key=0x" + forensics_int_to_hex(k) + ")",
+                "XOR decoding with key 0x" + forensics_int_to_hex(k) + " yields " + int_to_str(pct) + "% printable ASCII.",
+                "Inspect decoded strings for C2/URL/command indicators."
+            ));
+        }
+    }
+
+    let xtea_det = forensics_detect_xtea_signature(bytes);
+    if xtea_det {
+        list_push(findings, sec_finding_new(
+            "ENC-XTEA", "ENCODING_DETECTION", "MEDIUM",
+            "XTEA cipher delta constant (0x9E3779B9 / 0x61C88647) detected",
+            "Binary contains standard TEA/XTEA round key-schedule constant.",
+            "Determine whether XTEA is used for legitimate encryption or payload obfuscation."
+        ));
+    }
+
+    let hi_regs = 0;
+    if n >= 64 {
+        let packed = detect_packed_entropy_regions(bytes, 64, 32, 7000);
+        hi_regs = list_length(packed);
+    }
+
+    let sum_s = "xor=" + bool_to_str(xor_det) + ", xtea=" + bool_to_str(xtea_det) +
+                ", base64=" + bool_to_str(b64_det) + ", hex=" + bool_to_str(hex_det);
+    return new EncodingAnalysis(xor_det, xor_klen, xor_kbyte, xor_pct, xor_prev, xtea_det, b64_det, b64_prev, hex_det, hex_prev, hi_regs, sum_s, findings);
+}
+
+func bool_to_str(b: bool) -> string {
+    if b { return "true"; }
+    return "false";
+}
+
+// ============================================================================
+// Section 20: Polymorphic Malware & Similarity Detection (SPR-15-T02)
+// ============================================================================
+
+class PolymorphicComparison {
+    sample_a_size: int,
+    sample_b_size: int,
+    histogram_similarity_pct: int,
+    entropy_delta: int,
+    shared_bigram_pct: int,
+    both_have_decoder_stub: bool,
+    relationship: string,
+    findings: List
+}
+
+func forensics_polymorphic_compare(sample_a: List, sample_b: List) -> PolymorphicComparison {
+    let na = list_length(sample_a);
+    let nb = list_length(sample_b);
+    let findings = list_new();
+    if na == 0 || nb == 0 {
+        return new PolymorphicComparison(na, nb, 0, 0, 0, false, "UNRELATED", findings);
+    }
+
+    let fa = forensics_payload_byte_frequency(sample_a);
+    let fb = forensics_payload_byte_frequency(sample_b);
+
+    // Normalized L1 histogram similarity (0..100%)
+    let l1_diff_x1000 = 0;
+    let i = 0;
+    while i < 256 {
+        let ca: int = list_get(fa.histogram, i);
+        let cb: int = list_get(fb.histogram, i);
+        let pa = (ca * 1000) / na;
+        let pb = (cb * 1000) / nb;
+        let d = pa - pb;
+        if d < 0 { d = 0 - d; }
+        l1_diff_x1000 = l1_diff_x1000 + d;
+        i = i + 1;
+    }
+    let hist_sim = 100 - (l1_diff_x1000 / 20);
+    if hist_sim < 0 { hist_sim = 0; }
+
+    let ea = sec_forensics_entropy(sample_a);
+    let eb = sec_forensics_entropy(sample_b);
+    let ent_delta = ea - eb;
+    if ent_delta < 0 { ent_delta = 0 - ent_delta; }
+
+    // 2-gram overlap
+    let bg_a = map_new();
+    let total_bg_a = 0;
+    i = 0;
+    while i + 1 < na {
+        let b0: int = list_get(sample_a, i);
+        let b1: int = list_get(sample_a, i + 1);
+        let key = (b0 * 256) + b1;
+        if !map_has(bg_a, key) {
+            map_set(bg_a, key, 1);
+            total_bg_a = total_bg_a + 1;
+        }
+        i = i + 1;
+    }
+    let bg_b_seen = map_new();
+    let shared_bg = 0;
+    let total_bg_b = 0;
+    i = 0;
+    while i + 1 < nb {
+        let b0: int = list_get(sample_b, i);
+        let b1: int = list_get(sample_b, i + 1);
+        let key = (b0 * 256) + b1;
+        if !map_has(bg_b_seen, key) {
+            map_set(bg_b_seen, key, 1);
+            total_bg_b = total_bg_b + 1;
+            if map_has(bg_a, key) { shared_bg = shared_bg + 1; }
+        }
+        i = i + 1;
+    }
+    let union_bg = total_bg_a + total_bg_b - shared_bg;
+    let bg_pct = 0;
+    if union_bg > 0 { bg_pct = (shared_bg * 100) / union_bg; }
+
+    let stub_a = forensics_detect_decoder_stub_pattern(sample_a);
+    let stub_b = forensics_detect_decoder_stub_pattern(sample_b);
+    let both_stubs = (stub_a && stub_b);
+
+    let rel = "UNRELATED";
+    if both_stubs && ent_delta <= 800 && hist_sim >= 60 {
+        rel = "LIKELY_POLYMORPHIC_VARIANT";
+        list_push(findings, sec_finding_new(
+            "POLY-001", "POLYMORPHIC_ANALYSIS", "HIGH",
+            "Samples exhibit polymorphic variant characteristics",
+            "Both samples contain decoder stubs with histogram similarity=" + int_to_str(hist_sim) + "% and entropy delta=" + int_to_str(ent_delta) + ".",
+            "Cluster samples under the same malware family and write behavioral YARA signatures."
+        ));
+    } else if hist_sim >= 70 && bg_pct >= 30 {
+        rel = "STRUCTURALLY_SIMILAR";
+        list_push(findings, sec_finding_new(
+            "POLY-002", "POLYMORPHIC_ANALYSIS", "MEDIUM",
+            "Samples share strong structural byte-level similarity",
+            "Histogram similarity=" + int_to_str(hist_sim) + "%, 2-gram Jaccard=" + int_to_str(bg_pct) + "%.",
+            "Compare disassembled CFG and strings across both binaries."
+        ));
+    }
+
+    return new PolymorphicComparison(na, nb, hist_sim, ent_delta, bg_pct, both_stubs, rel, findings);
+}
+
+// ============================================================================
+// Section 21: Null-Byte & Payload Boundary Validation (SPR-15-T02)
+// ============================================================================
+
+class NullByteReport {
+    total_bytes: int,
+    null_count: int,
+    first_null_offset: int,
+    null_positions: List,
+    is_truncated_cstr: bool,
+    boundary_valid: bool,
+    findings: List
+}
+
+func forensics_binary_find_null_bytes(bytes: List, max_expected_len: int) -> NullByteReport {
+    let n = list_length(bytes);
+    let positions = list_new();
+    let findings = list_new();
+    let first_null = -1;
+    let i = 0;
+    while i < n {
+        let b: int = list_get(bytes, i);
+        if b == 0 {
+            if first_null < 0 { first_null = i; }
+            list_push(positions, i);
+        }
+        i = i + 1;
+    }
+    let nc = list_length(positions);
+    let truncated = (first_null >= 0 && first_null < n - 1);
+    let b_valid = true;
+    if max_expected_len > 0 && n > max_expected_len {
+        b_valid = false;
+        list_push(findings, sec_finding_new(
+            "NULL-BOUND", "BOUNDARY_VALIDATION", "HIGH",
+            "Payload exceeds maximum expected buffer boundary",
+            "Payload length " + int_to_str(n) + " > max_expected_len " + int_to_str(max_expected_len) + ".",
+            "Enforce strict length-bounded copy and reject oversized input."
+        ));
+    }
+    if truncated {
+        list_push(findings, sec_finding_new(
+            "NULL-TRUNC", "NULL_BYTE_ANALYSIS", "MEDIUM",
+            "Embedded null byte causes early C-string truncation",
+            "Found " + int_to_str(nc) + " null byte(s), starting at offset " + int_to_str(first_null) + " of " + int_to_str(n) + ".",
+            "Use length-prefixed buffers instead of null-terminated C strings for binary data."
+        ));
+    }
+    return new NullByteReport(n, nc, first_null, positions, truncated, b_valid, findings);
+}
+
+// ============================================================================
+// Section 22: Defensive Process Injection Detection (SPR-15-T02)
+// ============================================================================
+
+class InjectionAnalysis {
+    suspicious_api_count: int,
+    matched_apis: string,
+    rwx_transition_count: int,
+    remote_thread_indicators: int,
+    risk_level: string,
+    findings: List
+}
+
+func forensics_check_api_indicator(bytes: List, telemetry_text: string, api_name: string) -> bool {
+    if str_contains(telemetry_text, api_name) { return true; }
+    if list_length(bytes) >= string_length(api_name) {
+        if forensics_bytes_contains_ascii(bytes, api_name) { return true; }
+    }
+    return false;
+}
+
+func forensics_injection_analyze(bytes: List, telemetry_text: string, regions: List) -> InjectionAnalysis {
+    let findings = list_new();
+    let api_cnt = 0;
+    let matched = "";
+    let remote_cnt = 0;
+    let rwx_cnt = 0;
+
+    let apis = list_new();
+    // Use ascii check directly via helper calls (no string in List!)
+    if forensics_check_api_indicator(bytes, telemetry_text, "VirtualAllocEx") {
+        api_cnt = api_cnt + 1; matched = matched + "VirtualAllocEx ";
+    }
+    if forensics_check_api_indicator(bytes, telemetry_text, "WriteProcessMemory") {
+        api_cnt = api_cnt + 1; matched = matched + "WriteProcessMemory ";
+    }
+    if forensics_check_api_indicator(bytes, telemetry_text, "CreateRemoteThread") {
+        api_cnt = api_cnt + 1; remote_cnt = remote_cnt + 1; matched = matched + "CreateRemoteThread ";
+    }
+    if forensics_check_api_indicator(bytes, telemetry_text, "NtWriteVirtualMemory") {
+        api_cnt = api_cnt + 1; matched = matched + "NtWriteVirtualMemory ";
+    }
+    if forensics_check_api_indicator(bytes, telemetry_text, "NtCreateThreadEx") {
+        api_cnt = api_cnt + 1; remote_cnt = remote_cnt + 1; matched = matched + "NtCreateThreadEx ";
+    }
+    if forensics_check_api_indicator(bytes, telemetry_text, "QueueUserAPC") {
+        api_cnt = api_cnt + 1; remote_cnt = remote_cnt + 1; matched = matched + "QueueUserAPC ";
+    }
+
+    if api_cnt >= 2 {
+        let sev = "HIGH";
+        if remote_cnt > 0 { sev = "CRITICAL"; }
+        list_push(findings, sec_finding_new(
+            "INJ-API", "PROCESS_INJECTION", sev,
+            "Cross-process memory/thread injection API cluster detected",
+            "Detected " + int_to_str(api_cnt) + " injection-associated APIs: " + matched,
+            "Audit process telemetry, enable EDR API hooking/ETW-Ti monitoring, and restrict SeDebugPrivilege."
+        ));
+    } else if api_cnt == 1 {
+        list_push(findings, sec_finding_new(
+            "INJ-API-1", "PROCESS_INJECTION", "MEDIUM",
+            "Single process-manipulation API reference detected",
+            "Detected reference to: " + matched,
+            "Verify whether usage is legitimate debugging/instrumentation."
+        ));
+    }
+
+    if str_contains(telemetry_text, "PAGE_EXECUTE_READWRITE") || str_contains(telemetry_text, "RW->RX") {
+        rwx_cnt = rwx_cnt + 1;
+        list_push(findings, sec_finding_new(
+            "INJ-TRANS", "MEMORY_TRANSITION", "HIGH",
+            "Suspicious memory protection transition reported in telemetry",
+            "Telemetry indicates RW->RX or PAGE_EXECUTE_READWRITE transition.",
+            "Correlate VirtualProtect/mprotect events with unbacked memory regions."
+        ));
+    }
+
+    let ri = 0;
+    while ri < list_length(regions) {
+        let r: MemoryRegion = list_get(regions, ri);
+        if memory_region_is_rwx(r) {
+            rwx_cnt = rwx_cnt + 1;
+            list_push(findings, sec_finding_new(
+                "INJ-RWX", "PROCESS_MEMORY", "CRITICAL",
+                "Unbacked/RWX memory region in target process map: " + r.pathname,
+                "Region 0x" + forensics_int_to_hex(r.start_addr) + " has RWX permissions (" + r.perms + ").",
+                "Inspect region contents for unbacked reflective DLLs or injected code."
+            ));
+        }
+        ri = ri + 1;
+    }
+
+    let risk = "LOW";
+    if remote_cnt > 0 || rwx_cnt > 0 { risk = "CRITICAL"; }
+    else if api_cnt >= 2 { risk = "HIGH"; }
+    else if api_cnt == 1 { risk = "MEDIUM"; }
+
+    return new InjectionAnalysis(api_cnt, matched, rwx_cnt, remote_cnt, risk, findings);
+}
+
+// ============================================================================
+// Section 23: YARA-Style Signatures & Optional External Tool Bridges
+// ============================================================================
+
+class YaraRule {
+    name: string,
+    author: string,
+    severity: string,
+    description: string,
+    pattern_hex: string,
+    ascii_literal: string,
+    allow_high_entropy_fp: bool
+}
+
+class YaraMatch {
+    rule_name: string,
+    severity: string,
+    offset: int,
+    explanation: string
+}
+
+func yara_rule_new(name: string, author: string, severity: string, description: string, pattern_hex: string, ascii_literal: string) -> YaraRule {
+    return new YaraRule(name, author, severity, description, pattern_hex, ascii_literal, false);
+}
+
+func forensics_yara_scan(bytes: List, rules: List) -> List {
+    let matches = list_new();
+    let nr = list_length(rules);
+    let i = 0;
+    while i < nr {
+        let r: YaraRule = list_get(rules, i);
+        let hit_off = -1;
+        let how = "";
+        if string_length(r.pattern_hex) > 0 {
+            let pat = parse_hex_pattern_bytes(r.pattern_hex);
+            let mask = list_new();
+            let k = 0;
+            while k < list_length(pat) {
+                let pb: int = list_get(pat, k);
+                if pb < 0 { list_push(mask, 0); } else { list_push(mask, 1); }
+                k = k + 1;
+            }
+            let offs = pattern_find_wildcard(bytes, pat, mask);
+            if list_length(offs) > 0 {
+                let o0: int = list_get(offs, 0);
+                hit_off = o0;
+                how = "hex pattern {" + r.pattern_hex + "}";
+            }
+        }
+        if hit_off < 0 && string_length(r.ascii_literal) > 0 {
+            if forensics_bytes_contains_ascii(bytes, r.ascii_literal) {
+                hit_off = 0;
+                how = "ascii literal \"" + r.ascii_literal + "\"";
+            }
+        }
+        if hit_off >= 0 {
+            list_push(matches, new YaraMatch(
+                r.name, r.severity, hit_off,
+                "Rule '" + r.name + "' matched via " + how + ": " + r.description
+            ));
+        }
+        i = i + 1;
+    }
+    return matches;
+}
+
+func forensics_yara_export_json(rules: List) -> string {
+    let j = "{\n  \"yara_rules\": [\n";
+    let n = list_length(rules);
+    let i = 0;
+    while i < n {
+        let r: YaraRule = list_get(rules, i);
+        j = j + "    {\"name\": \"" + r.name + "\", \"author\": \"" + r.author + "\", \"severity\": \"" + r.severity + "\", \"pattern_hex\": \"" + r.pattern_hex + "\", \"ascii_literal\": \"" + r.ascii_literal + "\"}";
+        if i + 1 < n { j = j + ","; }
+        j = j + "\n";
+        i = i + 1;
+    }
+    j = j + "  ]\n}";
+    return j;
+}
+
+func forensics_ext_check_yara() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("yara");
+    if r.installed { return r; }
+    return new ExternalToolResult("yara", false, r.exit_code, r.stdout, r.stderr,
+        "Optional external 'yara' binary not found in PATH; built-in Roze YARA-style pattern engine active.", list_new());
+}
+
+func forensics_ext_check_radare2() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("r2");
+    if r.installed { return r; }
+    return new ExternalToolResult("radare2", false, r.exit_code, r.stdout, r.stderr,
+        "Optional 'r2' (radare2) not found in PATH; built-in Roze disassembler & CFG active.", list_new());
+}
+
+func forensics_ext_check_ghidra() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("analyzeHeadless");
+    if r.installed { return r; }
+    return new ExternalToolResult("ghidra", false, r.exit_code, r.stdout, r.stderr,
+        "Optional Ghidra 'analyzeHeadless' not found in PATH; built-in Roze binary analyzer active.", list_new());
+}
+
+func forensics_ext_check_capstone() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("cstool");
+    if r.installed { return r; }
+    return new ExternalToolResult("capstone", false, r.exit_code, r.stdout, r.stderr,
+        "Optional Capstone 'cstool' not found in PATH; built-in Roze multi-arch decoder active.", list_new());
+}

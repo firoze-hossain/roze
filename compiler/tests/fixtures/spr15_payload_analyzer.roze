@@ -1,0 +1,147 @@
+// compiler/tests/fixtures/spr15_payload_analyzer.roze
+// SPR-15-T02: Defensive Payload Analysis, Encoding Detection, Polymorphic & Injection Analyzer
+
+import "roze.sec.forensics";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func str_to_bytes(s: string) -> List {
+    let b = list_new();
+    let i = 0;
+    while i < string_length(s) {
+        list_push(b, string_char_at(s, i));
+        i = i + 1;
+    }
+    return b;
+}
+
+func test_suite_1_payload_inspection_and_entropy() {
+    // 1. Empty binary
+    let emp = forensics_payload_inspect(list_new(), 32);
+    assert_true(!emp.is_valid && emp.format == "EMPTY", "Empty binary flagged");
+
+    // 2. Large high-entropy binary (1024 pseudo-random bytes)
+    let large = list_new();
+    let i = 0;
+    while i < 1024 {
+        list_push(large, (i * 73 + 19) % 256);
+        i = i + 1;
+    }
+    let l_insp = forensics_payload_inspect(large, 32);
+    assert_true(l_insp.is_valid && l_insp.size_bytes == 1024, "Large binary size == 1024");
+    assert_true(l_insp.entropy_scaled >= 7000, "High entropy >= 7.0 bits/byte");
+    assert_true(l_insp.classification == "High-entropy region", "High entropy classified neutrally (not blindly malware)");
+
+    // 3. Suspicious decoder stub (call $+5; pop rbx)
+    let stub = list_new();
+    list_push(stub, 232); list_push(stub, 0); list_push(stub, 0); list_push(stub, 0); list_push(stub, 0); list_push(stub, 91);
+    list_push(stub, 144); list_push(stub, 144);
+    let s_insp = forensics_payload_inspect(stub, 16);
+    assert_true(s_insp.has_decoder_stub && s_insp.classification == "Suspicious decoder stub", "Decoder stub detected");
+
+    println("SUITE 1 PASSED: Payload Inspection, Byte Frequency, Entropy & Classification");
+}
+
+func test_suite_2_encoding_detection() {
+    // 1. Single-byte XOR detection & safe offline decode
+    let plain = str_to_bytes("http://telemetry.roze.internal/status");
+    let xor_buf = list_new();
+    let i = 0;
+    while i < list_length(plain) {
+        let pb: int = list_get(plain, i);
+        list_push(xor_buf, forensics_xor_u8(pb, 90)); // key = 0x5A (90)
+        i = i + 1;
+    }
+    let e_xor = forensics_encoding_analyze(xor_buf);
+    assert_true(e_xor.xor_detected && e_xor.xor_key_byte == 90, "XOR key 0x5A detected");
+    assert_true(str_contains(e_xor.xor_decoded_preview, "telemetry.roze.internal"), "XOR safely decoded offline");
+
+    // 2. XTEA delta constant signature (0x9E3779B9 LE: B9 79 37 9E)
+    let xtea_buf = parse_hex_pattern_bytes("90 90 B9 79 37 9E 00 00");
+    let e_xtea = forensics_encoding_analyze(xtea_buf);
+    assert_true(e_xtea.xtea_detected, "XTEA delta constant detected");
+
+    // 3. Base64 & Hex detection + safe decode
+    let b64_buf = str_to_bytes("SGVsbG9Sb3pl"); // "HelloRoze"
+    let e_b64 = forensics_encoding_analyze(b64_buf);
+    assert_true(e_b64.base64_detected && e_b64.base64_decoded_preview == "HelloRoze", "Base64 detected & decoded");
+
+    let hex_buf = str_to_bytes("526f7a65"); // "Roze"
+    let e_hex = forensics_encoding_analyze(hex_buf);
+    assert_true(e_hex.hex_detected && e_hex.hex_decoded_preview == "Roze", "Hex encoding detected & decoded");
+
+    println("SUITE 2 PASSED: Encoding Detection (XOR, XTEA, Base64, Hex)");
+}
+
+func test_suite_3_polymorphic_and_null_bytes() {
+    // 1. Polymorphic variant comparison (both have call-pop stub + similar body)
+    let sa = parse_hex_pattern_bytes("E8 00 00 00 00 5B 48 83 C3 10 31 C0 C3");
+    let sb = parse_hex_pattern_bytes("E8 00 00 00 00 5F 48 83 C7 10 31 C0 C3");
+    let pcmp = forensics_polymorphic_compare(sa, sb);
+    assert_true(pcmp.both_have_decoder_stub, "Both samples have decoder stubs");
+    assert_true(pcmp.relationship == "LIKELY_POLYMORPHIC_VARIANT", "Polymorphic variant relationship detected");
+
+    // 2. Null-byte & truncation validation
+    let nb = parse_hex_pattern_bytes("41 42 00 43 44 45");
+    let nrep = forensics_binary_find_null_bytes(nb, 4);
+    assert_true(nrep.null_count == 1 && nrep.first_null_offset == 2, "Null byte at offset 2");
+    assert_true(nrep.is_truncated_cstr, "Embedded null byte truncation flagged");
+    assert_true(!nrep.boundary_valid, "Buffer boundary exceedance flagged");
+
+    println("SUITE 3 PASSED: Polymorphic Comparison & Null-Byte Boundary Validation");
+}
+
+func test_suite_4_injection_yara_and_reports() {
+    // 1. Process injection import + telemetry + RWX memory correlation
+    let imp_bytes = str_to_bytes("KERNEL32.dll VirtualAllocEx WriteProcessMemory CreateRemoteThread");
+    let telem = "Event: NtWriteVirtualMemory -> NtCreateThreadEx; protection RW->RX PAGE_EXECUTE_READWRITE";
+    let regs = list_new();
+    list_push(regs, memory_region_new(4096, 8192, "rwxp", 0, "[unbacked_anon]"));
+    let inj = forensics_injection_analyze(imp_bytes, telem, regs);
+    assert_true(inj.suspicious_api_count >= 5, "Detected >= 5 injection APIs");
+    assert_true(inj.remote_thread_indicators >= 2, "Detected remote thread APIs");
+    assert_true(inj.rwx_transition_count >= 2, "Detected RWX transitions & memory");
+    assert_true(inj.risk_level == "CRITICAL", "Injection risk == CRITICAL");
+
+    // 2. YARA-style rule matching & JSON export
+    let rules = list_new();
+    list_push(rules, yara_rule_new("Roze_Stub_Rule", "RozeSec", "HIGH", "Call-pop stub", "E8 00 00 00 00 ??", ""));
+    list_push(rules, yara_rule_new("Roze_Inj_API", "RozeSec", "HIGH", "Injection API", "", "VirtualAllocEx"));
+    let matches = forensics_yara_scan(imp_bytes, rules);
+    assert_true(list_length(matches) == 1, "YARA matched VirtualAllocEx rule");
+    let yjson = forensics_yara_export_json(rules);
+    assert_true(str_contains(yjson, "Roze_Stub_Rule"), "YARA JSON export contains rule");
+
+    // 3. Optional external tools (YARA, Volatility 3, Radare2, Ghidra, Capstone)
+    let ty = forensics_ext_check_yara();
+    let tv = forensics_ext_check_volatility3();
+    let tr = forensics_ext_check_radare2();
+    let tg = forensics_ext_check_ghidra();
+    let tc = forensics_ext_check_capstone();
+    assert_true(string_length(ty.status_msg) > 0 && string_length(tv.status_msg) > 0, "External tool probes report status");
+    assert_true(string_length(tr.status_msg) > 0 && string_length(tg.status_msg) > 0 && string_length(tc.status_msg) > 0, "RE tool probes report status");
+
+    // 4. Unified SecurityAssessment JSON & Text report
+    let empty_bin = new BinaryHardeningReport(false, "", 0, 0, false, "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", 0, 0, 0, list_new(), list_new());
+    let empty_rop = new RopSurfaceReport("x86_64", 0, 0, 0, 0, 0, 0, list_new(), list_new(), list_new());
+    let assess = forensics_assess_findings("sample_payload.bin", inj.findings, empty_bin, empty_rop);
+    let rjson = forensics_report_generate_json(assess);
+    let rtxt = forensics_report_generate_text(assess);
+    assert_true(str_contains(rjson, "\"INJ-API\""), "Security report JSON contains INJ-API finding");
+    assert_true(str_contains(rtxt, "ROZE DEFENSIVE SECURITY ASSESSMENT"), "Security report text formatted");
+
+    println("SUITE 4 PASSED: Process Injection Detection, YARA Rules, External Tools & Reports");
+}
+
+func main() {
+    test_suite_1_payload_inspection_and_entropy();
+    test_suite_2_encoding_detection();
+    test_suite_3_polymorphic_and_null_bytes();
+    test_suite_4_injection_yara_and_reports();
+    println("SPR-15-T02 DEFENSIVE PAYLOAD, ENCODING & INJECTION ANALYZER COMPLETE!");
+}

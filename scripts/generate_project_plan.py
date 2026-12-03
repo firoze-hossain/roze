@@ -439,9 +439,9 @@ s1_rows = [
         "OpenSSL 3.4 & RustCrypto Suite", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
     ],
     [
-        ("SPR-15-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Offensive Security", "Shellcode Generator, Polymorphic Encoder & Payloads",
-        "Automated reverse-shell, bind-shell, and staged payload generation. Polymorphic XOR/XTEA shellcode encoders, null-byte eliminator, and process injection techniques.",
-        "Metasploit msfvenom & Cobalt Strike", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        ("SPR-15-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Defensive Security", "Payload Analysis, Shellcode Detection & Encoding Security Analyzer",
+        "Defensive payload inspection, byte-frequency & entropy analysis, XOR/XTEA/Base64/Hex encoding detection, polymorphic similarity, null-byte boundary validation, process-injection API/memory detection, and YARA-style signature scanning.",
+        "YARA / Volatility 3 / Radare2 (Defensive)", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-15-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Vulnerability Testing", "Automated Web Security Scanner & API Fuzzer",

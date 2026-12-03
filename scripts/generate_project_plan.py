@@ -426,7 +426,7 @@ s1_rows = [
     [
         ("SPR-14-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Binary Analysis", "Multi-Format Binary Parser (ELF, PE, Mach-O)",
         "Executable binary introspection: ELF64 headers/sections/symbols, PE32+ (Windows COFF headers, imports/exports, relocations), and Apple Mach-O load commands.",
-        "readelf / objdump / LIEF Binary Parser", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "readelf / objdump / LIEF Binary Parser", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-14-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Exploit Engineering", "Memory Forensics & Automated ROP Chain Synthesizer",

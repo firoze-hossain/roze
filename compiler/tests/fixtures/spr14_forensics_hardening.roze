@@ -1,0 +1,246 @@
+// compiler/tests/fixtures/spr14_forensics_hardening.roze
+// SPR-14-T03: Defensive Memory Forensics, Kernel Inspection, ROP Surface & ELF Hardening Auditor
+
+import "roze.sec.forensics";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func push_u16_le(b: List, v: int) {
+    list_push(b, v % 256);
+    list_push(b, (v / 256) % 256);
+}
+
+func push_u32_le(b: List, v: int) {
+    list_push(b, v % 256);
+    list_push(b, (v / 256) % 256);
+    list_push(b, (v / 65536) % 256);
+    list_push(b, (v / 16777216) % 256);
+}
+
+func push_u64_le(b: List, v: int) {
+    push_u32_le(b, v);
+    push_u32_le(b, 0);
+}
+
+func push_ascii(b: List, s: string) {
+    let i = 0;
+    while i < string_length(s) {
+        list_push(b, string_char_at(s, i));
+        i = i + 1;
+    }
+    list_push(b, 0);
+}
+
+func build_test_elf64(is_pie: bool, exec_stack: bool, full_relro: bool, partial_relro: bool, has_canary: bool, rwx_load: bool) -> List {
+    let b = list_new();
+    // ELF64 Header (64 bytes): phoff = 64, phentsize = 56, phnum = 4
+    list_push(b, 127); list_push(b, 69); list_push(b, 76); list_push(b, 70); // magic
+    list_push(b, 2); list_push(b, 1); list_push(b, 1); list_push(b, 0);     // ELF64, LE, v1
+    let i = 0;
+    while i < 8 { list_push(b, 0); i = i + 1; }
+    if is_pie { push_u16_le(b, 3); } else { push_u16_le(b, 2); } // ET_DYN vs ET_EXEC
+    push_u16_le(b, 62); // EM_X86_64
+    push_u32_le(b, 1);
+    push_u64_le(b, 4096); // e_entry
+    push_u64_le(b, 64);   // e_phoff
+    push_u64_le(b, 0);    // e_shoff
+    push_u32_le(b, 0);
+    push_u16_le(b, 64);   // e_ehsize
+    push_u16_le(b, 56);   // e_phentsize
+    push_u16_le(b, 4);    // e_phnum = 4 (PT_LOAD, PT_DYNAMIC, PT_GNU_STACK, PT_GNU_RELRO/PT_NULL)
+    push_u16_le(b, 64);
+    push_u16_le(b, 0);
+    push_u16_le(b, 0);
+
+    // Code + Dynamic payload starts at offset 64 + 4*56 = 288
+    // 1. PT_LOAD (offset=288, vaddr=0x1000, size=16)
+    push_u32_le(b, 1);
+    if rwx_load { push_u32_le(b, 7); } else { push_u32_le(b, 5); } // PF_R|PF_W|PF_X vs PF_R|PF_X
+    push_u64_le(b, 288);
+    push_u64_le(b, 4096);
+    push_u64_le(b, 4096);
+    push_u64_le(b, 16);
+    push_u64_le(b, 16);
+    push_u64_le(b, 4096);
+
+    // 2. PT_DYNAMIC (offset=304, size=32)
+    push_u32_le(b, 2);
+    push_u32_le(b, 6);
+    push_u64_le(b, 304);
+    push_u64_le(b, 8192);
+    push_u64_le(b, 8192);
+    push_u64_le(b, 32);
+    push_u64_le(b, 32);
+    push_u64_le(b, 8);
+
+    // 3. PT_GNU_STACK
+    push_u32_le(b, 1685382481);
+    if exec_stack { push_u32_le(b, 7); } else { push_u32_le(b, 6); }
+    push_u64_le(b, 0); push_u64_le(b, 0); push_u64_le(b, 0);
+    push_u64_le(b, 0); push_u64_le(b, 0); push_u64_le(b, 16);
+
+    // 4. PT_GNU_RELRO or PT_NULL
+    if full_relro || partial_relro { push_u32_le(b, 1685382482); } else { push_u32_le(b, 0); }
+    push_u32_le(b, 4);
+    push_u64_le(b, 304); push_u64_le(b, 8192); push_u64_le(b, 8192);
+    push_u64_le(b, 32); push_u64_le(b, 32); push_u64_le(b, 1);
+
+    // Offset 288: 16 bytes of executable code containing gadgets
+    list_push(b, 95); list_push(b, 195); // pop rdi; ret
+    list_push(b, 92); list_push(b, 195); // pop rsp; ret
+    list_push(b, 15); list_push(b, 5); list_push(b, 195); // syscall; ret
+    while list_length(b) < 304 { list_push(b, 144); }
+
+    // Offset 304: PT_DYNAMIC entries (32 bytes)
+    if full_relro {
+        push_u64_le(b, 24); push_u64_le(b, 1); // DT_BIND_NOW
+    } else {
+        push_u64_le(b, 5); push_u64_le(b, 0);  // DT_STRTAB
+    }
+    push_u64_le(b, 0); push_u64_le(b, 0);      // DT_NULL
+
+    if has_canary {
+        push_ascii(b, "__stack_chk_fail");
+    } else {
+        push_ascii(b, "printf");
+    }
+    return b;
+}
+
+func test_suite_1_memory_dump_analyzer() {
+    // 1. Empty & malformed dumps
+    let empty_res = forensics_memory_analyze_dump(list_new(), "");
+    assert_true(!empty_res.is_valid && empty_res.format == "EMPTY", "Empty dump flagged");
+
+    let short_raw = list_new();
+    list_push(short_raw, 1); list_push(short_raw, 2);
+    let mal_res = forensics_memory_analyze_dump(short_raw, "");
+    assert_true(!mal_res.is_valid && mal_res.format == "MALFORMED", "Malformed raw dump flagged");
+
+    // 2. Valid Linux maps with RWX, exec stack, and overlap
+    let maps = "00400000-00410000 r-xp 00000000 00:00 0 /bin/app\n" +
+               "00408000-00420000 rwxp 00000000 00:00 0 [heap]\n" +
+               "7fff0000-7fff2000 rwxp 00000000 00:00 0 [stack]\n";
+    let mem_res = forensics_memory_analyze_dump(list_new(), maps);
+    assert_true(mem_res.region_count == 3, "Parsed 3 regions");
+    assert_true(mem_res.rwx_count == 2, "Detected 2 RWX regions");
+    assert_true(mem_res.overlap_count == 1, "Detected 1 overlapping region pair");
+    assert_true(!mem_res.is_valid, "Overlapping regions mark map invalid");
+
+    // 3. Invalid address range + hex dump + wildcard scan
+    let bad_regs = list_new();
+    list_push(bad_regs, memory_region_new(8192, 4096, "r--p", 0, "[bad_range]"));
+    let bad_res = forensics_memory_analyze_regions("CUSTOM", bad_regs, list_new());
+    assert_true(bad_res.invalid_range_count == 1, "Detected start >= end invalid range");
+
+    let pat_bytes = parse_hex_pattern_bytes("5F ?? 5C C3");
+    let code = list_new();
+    list_push(code, 95); list_push(code, 144); list_push(code, 92); list_push(code, 195);
+    let mask = list_new();
+    list_push(mask, 1); list_push(mask, 0); list_push(mask, 1); list_push(mask, 1);
+    let matches = pattern_find_wildcard(code, pat_bytes, mask);
+    assert_true(list_length(matches) == 1, "Wildcard pattern matched");
+    let hx = forensics_hex_dump(code, 4096, 16);
+    assert_true(str_contains(hx, "1000:"), "Hex dump formatted");
+
+    println("SUITE 1 PASSED: Memory Dump Analyzer (Empty, Malformed, RWX, Overlap, Wildcard, Hex)");
+}
+
+func test_suite_2_kernel_forensics() {
+    let kbase = 1048576; // 0x100000
+    let kend = 2097152;  // 0x200000
+    let ksyms = "0x101000 T sys_read\n0x005000 T bad_user_ptr\n";
+
+    let kregs = list_new();
+    list_push(kregs, memory_region_new(1048576, 1064960, "r-xp", 0, "kernel_text"));
+    list_push(kregs, memory_region_new(1064960, 1081344, "rwxp", 0, "kernel_rwx_anom"));
+
+    let mods = list_new();
+    list_push(mods, new KernelModuleInfo("good_mod", 1114112, 4096, "r-x", true));
+    list_push(mods, new KernelModuleInfo("unsigned_rwx", 1122304, 4096, "rwx", false));
+
+    let schecks = list_new();
+    list_push(schecks, new KernelStructCheck("task_struct", "pid", 120, 120));
+    list_push(schecks, new KernelStructCheck("task_struct", "cred", 240, 248));
+
+    let nodes = list_new();
+    list_push(nodes, new KernelListNode(1179648, 1179712, 0));
+    list_push(nodes, new KernelListNode(1179712, 0, 1179600)); // broken prev_ptr
+
+    let krep = forensics_kernel_inspect(ksyms, kregs, mods, schecks, nodes, kbase, kend);
+    assert_true(krep.symbol_count == 2, "Parsed 2 kernel symbols");
+    assert_true(krep.invalid_pointers == 1, "Detected 1 out-of-bounds symbol pointer");
+    assert_true(krep.struct_mismatches == 1, "Detected 1 struct offset mismatch");
+    assert_true(!krep.list_integrity_ok, "Detected broken kernel doubly-linked list");
+    assert_true(krep.rwx_kernel_regions == 2, "Detected 2 RWX kernel regions/modules");
+
+    println("SUITE 2 PASSED: Kernel Forensics (Symbols, Boundaries, Structs, Linked-Lists, Modules)");
+}
+
+func test_suite_3_binary_hardening_rop_and_reports() {
+    // 1. Hardened ELF64
+    let elf_hard = build_test_elf64(true, false, true, false, true, false);
+    let a_hard = forensics_audit_elf_full("hardened_bin", elf_hard);
+    assert_true(a_hard.binary_audit.is_valid_elf, "Hardened ELF valid");
+    assert_true(a_hard.binary_audit.pie_status == "Enabled", "PIE Enabled");
+    assert_true(a_hard.binary_audit.aslr_status == "Enabled", "ASLR Enabled");
+    assert_true(a_hard.binary_audit.nx_status == "Enabled", "NX Enabled");
+    assert_true(a_hard.binary_audit.exec_stack_status == "Disabled", "ExecStack Disabled");
+    assert_true(a_hard.binary_audit.relro_status == "Full", "Full RELRO");
+    assert_true(a_hard.binary_audit.stack_canary_status == "Enabled", "Canary Enabled");
+    assert_true(a_hard.rop_surface.total_gadgets >= 3, "ROP surface inventoried >= 3 gadgets");
+    assert_true(a_hard.rop_surface.stack_pivot_count >= 1, "ROP stack pivot inventoried");
+
+    // 2. Unhardened ELF64 (ET_EXEC, exec stack, partial RELRO, no canary, RWX PT_LOAD)
+    let elf_weak = build_test_elf64(false, true, false, true, false, true);
+    let a_weak = forensics_audit_elf_full("weak_bin", elf_weak);
+    assert_true(a_weak.binary_audit.pie_status == "Disabled", "PIE Disabled");
+    assert_true(a_weak.binary_audit.nx_status == "Disabled", "NX Disabled");
+    assert_true(a_weak.binary_audit.exec_stack_status == "Enabled", "ExecStack Enabled");
+    assert_true(a_weak.binary_audit.relro_status == "Partial", "Partial RELRO");
+    assert_true(a_weak.binary_audit.stack_canary_status == "Not detected", "Canary Not detected");
+    assert_true(a_weak.binary_audit.rwx_segment_count == 1, "RWX segment detected");
+    assert_true(a_weak.heuristic_score < a_hard.heuristic_score, "Weak binary scored lower than hardened");
+
+    // 3. Malformed ELF
+    let bad_elf = list_new();
+    list_push(bad_elf, 0); list_push(bad_elf, 1); list_push(bad_elf, 2);
+    let b_mal = forensics_binary_audit_elf(bad_elf);
+    assert_true(!b_mal.is_valid_elf && b_mal.pie_status == "Unknown", "Malformed ELF handled gracefully");
+
+    // 4. JSON & Text reports
+    let json = forensics_report_generate_json(a_weak);
+    assert_true(str_contains(json, "\"heuristic_score\":"), "JSON contains heuristic_score");
+    assert_true(str_contains(json, "\"score_disclaimer\":"), "JSON contains disclaimer");
+    let txt = forensics_report_generate_text(a_hard);
+    assert_true(str_contains(txt, "ROZE DEFENSIVE SECURITY ASSESSMENT"), "Text report formatted");
+
+    println("SUITE 3 PASSED: ELF64 Hardening Auditor, ROP Surface Inventory, Scoring & JSON/Text Reports");
+}
+
+func test_suite_4_optional_external_tools() {
+    let vol_res = forensics_ext_check_volatility3();
+    let rop_res = forensics_ext_check_ropgadget();
+    // Both must return valid ExternalToolResult regardless of whether installed on host
+    assert_true(string_length(vol_res.status_msg) > 0, "Volatility 3 status message present");
+    assert_true(string_length(rop_res.status_msg) > 0, "ROPgadget status message present");
+
+    let sample_vol = "0x140001000 VadS PAGE_EXECUTE_READWRITE 4096\n0x140002000 Vad PAGE_READONLY 4096\n";
+    let v_findings = forensics_ext_parse_volatility_output(sample_vol);
+    assert_true(list_length(v_findings) == 1, "Parsed 1 RWX finding from Volatility 3 output");
+
+    println("SUITE 4 PASSED: Optional Volatility 3 & ROPgadget External Integration");
+}
+
+func main() {
+    test_suite_1_memory_dump_analyzer();
+    test_suite_2_kernel_forensics();
+    test_suite_3_binary_hardening_rop_and_reports();
+    test_suite_4_optional_external_tools();
+    println("SPR-14-T03 DEFENSIVE MEMORY FORENSICS & BINARY SECURITY ANALYZER COMPLETE!");
+}

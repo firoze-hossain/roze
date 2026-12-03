@@ -1926,3 +1926,1074 @@ func sec_forensics_export_json(report: ForensicReport) -> string {
 func sec_forensics_export_csv(report: ForensicReport) -> string {
     return forensic_report_to_csv(report);
 }
+
+// ============================================================================
+// Section 12: Security Findings & Memory Dump Analyzer (SPR-14-T03)
+// ============================================================================
+
+class SecurityFinding {
+    id: string,
+    category: string,
+    severity: string,
+    title: string,
+    rationale: string,
+    remediation: string
+}
+
+func sec_finding_new(id: string, category: string, severity: string, title: string, rationale: string, remediation: string) -> SecurityFinding {
+    return new SecurityFinding(id, category, severity, title, rationale, remediation);
+}
+
+func forensics_has_bit(val: int, bit_val: int) -> bool {
+    return ((val / bit_val) % 2) == 1;
+}
+
+func forensics_hex_dump(bytes: List, base_addr: int, max_bytes: int) -> string {
+    let n = list_length(bytes);
+    if max_bytes > 0 && max_bytes < n { n = max_bytes; }
+    let out = "";
+    let off = 0;
+    while off < n {
+        out = out + "0x" + forensics_int_to_hex(base_addr + off) + ": ";
+        let k = 0;
+        let line_ascii = "";
+        while k < 16 {
+            if off + k < n {
+                let b: int = list_get(bytes, off + k);
+                let hi = (b / 16) % 16;
+                let lo = b % 16;
+                out = out + hex_digit_char(hi) + hex_digit_char(lo) + " ";
+                if b >= 32 && b <= 126 {
+                    line_ascii = line_ascii + ascii_char(b);
+                } else {
+                    line_ascii = line_ascii + ".";
+                }
+            } else {
+                out = out + "   ";
+            }
+            k = k + 1;
+        }
+        out = out + " |" + line_ascii + "|\n";
+        off = off + 16;
+    }
+    return out;
+}
+
+class MemoryDumpAnalysis {
+    format: string,
+    is_valid: bool,
+    error_msg: string,
+    region_count: int,
+    total_bytes: int,
+    rwx_count: int,
+    overlap_count: int,
+    invalid_range_count: int,
+    regions: List,
+    anomalies: List,
+    findings: List
+}
+
+func forensics_memory_analyze_regions(format: string, regions: List, dump_bytes: List) -> MemoryDumpAnalysis {
+    let nr = list_length(regions);
+    let anomalies = list_new();
+    let findings = list_new();
+    let total_bytes = list_length(dump_bytes);
+    let rwx_count = 0;
+    let overlap_count = 0;
+    let invalid_range_count = 0;
+
+    if nr == 0 && total_bytes == 0 {
+        list_push(findings, sec_finding_new(
+            "MEM-001", "MEMORY_DUMP", "HIGH",
+            "Empty memory dump or region map",
+            "No memory regions or raw dump bytes were supplied for offline inspection.",
+            "Provide a valid ELF core dump, Windows Minidump, or /proc/<pid>/maps capture."
+        ));
+        return new MemoryDumpAnalysis("EMPTY", false, "Empty memory dump", 0, 0, 0, 0, 0, regions, anomalies, findings);
+    }
+
+    let i = 0;
+    while i < nr {
+        let r: MemoryRegion = list_get(regions, i);
+        if r.start_addr >= r.end_addr || r.start_addr < 0 {
+            invalid_range_count = invalid_range_count + 1;
+            list_push(findings, sec_finding_new(
+                "MEM-002", "MEMORY_RANGE", "HIGH",
+                "Invalid memory region address range: " + r.pathname,
+                "Region start address 0x" + forensics_int_to_hex(r.start_addr) + " >= end address 0x" + forensics_int_to_hex(r.end_addr) + ".",
+                "Verify memory map integrity or re-acquire dump with consistent page tables."
+            ));
+        }
+        if memory_region_is_rwx(r) {
+            rwx_count = rwx_count + 1;
+            let sev = "HIGH";
+            if str_contains(r.pathname, "[stack]") || str_contains(r.pathname, "[heap]") || r.is_anon {
+                sev = "CRITICAL";
+            }
+            list_push(findings, sec_finding_new(
+                "MEM-003", "MEMORY_PERMISSIONS", sev,
+                "Suspicious RWX (Read-Write-Execute) memory region: " + r.pathname,
+                "Region 0x" + forensics_int_to_hex(r.start_addr) + "-0x" + forensics_int_to_hex(r.end_addr) + " has simultaneous write and execute permissions (" + r.perms + "), violating W^X.",
+                "Enforce W^X (Write XOR Execute) via mprotect/VirtualProtect and remove PT_GNU_STACK X flag."
+            ));
+        } else if str_contains(r.pathname, "[stack]") && r.is_x {
+            list_push(findings, sec_finding_new(
+                "MEM-004", "MEMORY_PERMISSIONS", "CRITICAL",
+                "Executable stack region detected",
+                "Stack mapping 0x" + forensics_int_to_hex(r.start_addr) + " is marked executable (" + r.perms + ").",
+                "Compile with -Wl,-z,noexecstack so NX/DEP protects the stack."
+            ));
+        }
+
+        // Check pairwise region overlaps
+        let j = i + 1;
+        while j < nr {
+            let r2: MemoryRegion = list_get(regions, j);
+            if r.start_addr < r2.end_addr && r2.start_addr < r.end_addr {
+                overlap_count = overlap_count + 1;
+                list_push(findings, sec_finding_new(
+                    "MEM-005", "MEMORY_OVERLAP", "HIGH",
+                    "Overlapping memory regions detected",
+                    "Region '" + r.pathname + "' overlaps with '" + r2.pathname + "'.",
+                    "Inspect VAD/VMA descriptors for dump corruption or conflicting mappings."
+                ));
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    let base_anoms = sec_forensics_audit_regions(regions);
+    let ai = 0;
+    while ai < list_length(base_anoms) {
+        list_push(anomalies, list_get(base_anoms, ai));
+        ai = ai + 1;
+    }
+
+    let is_ok = (invalid_range_count == 0 && overlap_count == 0);
+    return new MemoryDumpAnalysis(format, is_ok, "", nr, total_bytes, rwx_count, overlap_count, invalid_range_count, regions, anomalies, findings);
+}
+
+func forensics_memory_analyze_dump(dump_bytes: List, maps_text: string) -> MemoryDumpAnalysis {
+    let n = list_length(dump_bytes);
+    if n == 0 && string_length(maps_text) == 0 {
+        return forensics_memory_analyze_regions("EMPTY", list_new(), dump_bytes);
+    }
+
+    if n > 0 {
+        if is_elf_core(dump_bytes) {
+            let core = parse_elf_core_dump(dump_bytes);
+            return forensics_memory_analyze_regions("ELF_CORE", core.regions, dump_bytes);
+        }
+        if is_windows_minidump(dump_bytes) {
+            let md = parse_windows_minidump(dump_bytes);
+            let regs = list_new();
+            let i = 0;
+            while i < list_length(md.modules) {
+                let m: MinidumpModule = list_get(md.modules, i);
+                list_push(regs, memory_region_new(m.base_of_image, m.base_of_image + m.size_of_image, "r-xp", 0, m.name));
+                i = i + 1;
+            }
+            return forensics_memory_analyze_regions("WINDOWS_MINIDUMP", regs, dump_bytes);
+        }
+        if string_length(maps_text) == 0 {
+            // Raw dump without valid core/minidump header: validate minimum size
+            let findings = list_new();
+            if n < 16 {
+                list_push(findings, sec_finding_new(
+                    "MEM-MALFORMED", "MEMORY_DUMP", "HIGH",
+                    "Truncated or unrecognized memory dump header",
+                    "Buffer of " + int_to_str(n) + " bytes does not match ELF Core or Windows Minidump headers.",
+                    "Supply a complete memory dump or accompanying region map."
+                ));
+                return new MemoryDumpAnalysis("MALFORMED", false, "Unrecognized or truncated dump", 0, n, 0, 0, 0, list_new(), list_new(), findings);
+            }
+            let regs = list_new();
+            list_push(regs, memory_region_new(0, n, "r--p", 0, "[raw_dump]"));
+            return forensics_memory_analyze_regions("RAW_DUMP", regs, dump_bytes);
+        }
+    }
+
+    let regions = parse_proc_maps(maps_text);
+    return forensics_memory_analyze_regions("LINUX_PROC_MAPS", regions, dump_bytes);
+}
+
+// ============================================================================
+// Section 13: Defensive Kernel Forensics Framework (SPR-14-T03)
+// ============================================================================
+
+class KernelSymbol {
+    name: string,
+    addr: int,
+    sym_type: string
+}
+
+class KernelModuleInfo {
+    name: string,
+    base_addr: int,
+    size: int,
+    perms: string,
+    is_signed: bool
+}
+
+class KernelStructCheck {
+    struct_name: string,
+    field_name: string,
+    expected_offset: int,
+    actual_offset: int
+}
+
+class KernelListNode {
+    addr: int,
+    next_ptr: int,
+    prev_ptr: int
+}
+
+class KernelAuditReport {
+    is_valid: bool,
+    kernel_base: int,
+    kernel_end: int,
+    symbol_count: int,
+    module_count: int,
+    invalid_pointers: int,
+    struct_mismatches: int,
+    list_integrity_ok: bool,
+    rwx_kernel_regions: int,
+    symbols: List,
+    findings: List
+}
+
+func kernel_parse_hex_str(s: string) -> int {
+    let n = string_length(s);
+    let i = 0;
+    if n >= 2 && string_char_at(s, 0) == 48 && (string_char_at(s, 1) == 120 || string_char_at(s, 1) == 88) {
+        i = 2;
+    }
+    let val = 0;
+    while i < n {
+        let d = parse_hex_digit(string_char_at(s, i));
+        if d >= 0 { val = (val * 16) + d; }
+        i = i + 1;
+    }
+    return val;
+}
+
+func forensics_kernel_parse_symbols(kallsyms_text: string) -> List {
+    let syms = list_new();
+    let n = string_length(kallsyms_text);
+    let start = 0;
+    let i = 0;
+    while i <= n {
+        let is_eol = (i == n);
+        if !is_eol {
+            if string_char_at(kallsyms_text, i) == 10 { is_eol = true; }
+        }
+        if is_eol {
+            if i > start {
+                let line = sub_str(kallsyms_text, start, i);
+                // Format: "<hex_addr> <type> <name>"
+                let sp1 = -1;
+                let sp2 = -1;
+                let k = 0;
+                let ll = string_length(line);
+                while k < ll {
+                    if string_char_at(line, k) == 32 {
+                        if sp1 < 0 { sp1 = k; }
+                        else if sp2 < 0 { sp2 = k; }
+                    }
+                    k = k + 1;
+                }
+                if sp1 > 0 && sp2 > sp1 + 1 && sp2 + 1 < ll {
+                    let addr_s = sub_str(line, 0, sp1);
+                    let typ_s = sub_str(line, sp1 + 1, sp2);
+                    let name_s = sub_str(line, sp2 + 1, ll);
+                    list_push(syms, new KernelSymbol(name_s, kernel_parse_hex_str(addr_s), typ_s));
+                }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return syms;
+}
+
+func forensics_kernel_inspect(
+    kallsyms_text: string,
+    kregions: List,
+    modules: List,
+    struct_checks: List,
+    list_nodes: List,
+    kernel_base: int,
+    kernel_end: int
+) -> KernelAuditReport {
+    let syms = forensics_kernel_parse_symbols(kallsyms_text);
+    let findings = list_new();
+    let invalid_ptrs = 0;
+    let struct_mismatches = 0;
+    let list_ok = true;
+    let rwx_k = 0;
+
+    if kernel_base >= kernel_end {
+        list_push(findings, sec_finding_new(
+            "KERN-001", "KERNEL_BOUNDARY", "HIGH",
+            "Invalid kernel address-space boundary",
+            "Supplied kernel_base >= kernel_end.",
+            "Provide valid architecture kernel virtual address bounds."
+        ));
+        return new KernelAuditReport(false, kernel_base, kernel_end, list_length(syms), list_length(modules), 1, 0, false, 0, syms, findings);
+    }
+
+    // 1. Validate kernel symbol addresses fall inside kernel space
+    let si = 0;
+    while si < list_length(syms) {
+        let sym: KernelSymbol = list_get(syms, si);
+        if sym.addr < kernel_base || sym.addr >= kernel_end {
+            invalid_ptrs = invalid_ptrs + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-002", "KERNEL_SYMBOL", "HIGH",
+                "Kernel symbol pointer outside kernel address space: " + sym.name,
+                "Symbol address 0x" + forensics_int_to_hex(sym.addr) + " falls outside [0x" + forensics_int_to_hex(kernel_base) + ", 0x" + forensics_int_to_hex(kernel_end) + ").",
+                "Check kallsyms integrity and KASLR base configuration."
+            ));
+        }
+        si = si + 1;
+    }
+
+    // 2. Validate kernel memory regions (permissions & boundaries)
+    let ri = 0;
+    while ri < list_length(kregions) {
+        let r: MemoryRegion = list_get(kregions, ri);
+        if r.start_addr < kernel_base || r.end_addr > kernel_end {
+            invalid_ptrs = invalid_ptrs + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-003", "KERNEL_BOUNDARY", "HIGH",
+                "Kernel region crosses address-space boundary: " + r.pathname,
+                "Region crosses kernel space bounds.",
+                "Audit page table isolation (KPTI) and kernel mappings."
+            ));
+        }
+        if memory_region_is_rwx(r) {
+            rwx_k = rwx_k + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-004", "KERNEL_PERMISSIONS", "CRITICAL",
+                "RWX kernel memory region detected: " + r.pathname,
+                "Kernel region has simultaneous write and execute permissions (" + r.perms + ").",
+                "Enable CONFIG_STRICT_KERNEL_RWX and CONFIG_STRICT_MODULE_RWX."
+            ));
+        }
+        ri = ri + 1;
+    }
+
+    // 3. Kernel module metadata audit
+    let mi = 0;
+    while mi < list_length(modules) {
+        let km: KernelModuleInfo = list_get(modules, mi);
+        if km.base_addr < kernel_base || km.base_addr + km.size > kernel_end {
+            invalid_ptrs = invalid_ptrs + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-005", "KERNEL_MODULE", "HIGH",
+                "Kernel module outside kernel space: " + km.name,
+                "Module base/size falls outside valid kernel space.",
+                "Verify module list metadata and check for hidden/corrupted modules."
+            ));
+        }
+        if str_contains(km.perms, "w") && str_contains(km.perms, "x") {
+            rwx_k = rwx_k + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-006", "KERNEL_MODULE", "HIGH",
+                "Kernel module mapped RWX: " + km.name,
+                "Module permissions '" + km.perms + "' allow writable executable code.",
+                "Enforce strict module RO/NX section permissions."
+            ));
+        }
+        if !km.is_signed {
+            list_push(findings, sec_finding_new(
+                "KERN-007", "KERNEL_MODULE", "MEDIUM",
+                "Unsigned kernel module detected: " + km.name,
+                "Module lacks valid cryptographic signature metadata.",
+                "Enable CONFIG_MODULE_SIG_FORCE for production kernels."
+            ));
+        }
+        mi = mi + 1;
+    }
+
+    // 4. Structure offset validation
+    let ci = 0;
+    while ci < list_length(struct_checks) {
+        let sc: KernelStructCheck = list_get(struct_checks, ci);
+        if sc.expected_offset != sc.actual_offset {
+            struct_mismatches = struct_mismatches + 1;
+            list_push(findings, sec_finding_new(
+                "KERN-008", "KERNEL_STRUCT", "HIGH",
+                "Kernel structure offset mismatch: " + sc.struct_name + "." + sc.field_name,
+                "Expected offset " + int_to_str(sc.expected_offset) + " != actual " + int_to_str(sc.actual_offset) + ".",
+                "Update DWARF/BTF symbol profile to match exact kernel version."
+            ));
+        }
+        ci = ci + 1;
+    }
+
+    // 5. Doubly-linked list integrity validation
+    let nl = list_length(list_nodes);
+    let li = 0;
+    while li < nl {
+        let cur: KernelListNode = list_get(list_nodes, li);
+        if cur.addr < kernel_base || cur.addr >= kernel_end {
+            list_ok = false;
+            invalid_ptrs = invalid_ptrs + 1;
+        }
+        if li + 1 < nl {
+            let nxt: KernelListNode = list_get(list_nodes, li + 1);
+            if cur.next_ptr != nxt.addr || nxt.prev_ptr != cur.addr {
+                list_ok = false;
+                list_push(findings, sec_finding_new(
+                    "KERN-009", "KERNEL_LIST", "CRITICAL",
+                    "Kernel doubly-linked list integrity violation",
+                    "Broken forward/backward link between node 0x" + forensics_int_to_hex(cur.addr) + " and 0x" + forensics_int_to_hex(nxt.addr) + ".",
+                    "Investigate possible DKOM (Direct Kernel Object Manipulation) or memory corruption."
+                ));
+            }
+        }
+        li = li + 1;
+    }
+
+    let valid = (invalid_ptrs == 0 && struct_mismatches == 0 && list_ok);
+    return new KernelAuditReport(valid, kernel_base, kernel_end, list_length(syms), list_length(modules), invalid_ptrs, struct_mismatches, list_ok, rwx_k, syms, findings);
+}
+
+// ============================================================================
+// Section 14: Offline ROP Gadget Surface Analyzer (Strictly Defensive)
+// ============================================================================
+
+class RopSectionInput {
+    name: string,
+    vaddr: int,
+    offset: int,
+    size: int
+}
+
+class RopSectionSurface {
+    section_name: string,
+    vaddr: int,
+    size: int,
+    gadget_count: int,
+    pivot_count: int,
+    syscall_count: int,
+    density_per_kb_x100: int
+}
+
+class RopSurfaceReport {
+    arch: string,
+    total_exec_bytes: int,
+    total_gadgets: int,
+    stack_pivot_count: int,
+    syscall_gadget_count: int,
+    stack_control_count: int,
+    arith_count: int,
+    section_surfaces: List,
+    gadgets: List,
+    findings: List
+}
+
+func forensics_rop_analyze_surface(exec_sections: List, bin_bytes: List, arch: string) -> RopSurfaceReport {
+    let total_exec = 0;
+    let total_gadgets = 0;
+    let total_pivots = 0;
+    let total_syscalls = 0;
+    let total_stack_ctrl = 0;
+    let total_arith = 0;
+    let sec_surfaces = list_new();
+    let all_gadgets = list_new();
+    let findings = list_new();
+
+    let n_sec = list_length(exec_sections);
+    let total_len = list_length(bin_bytes);
+    let s = 0;
+    while s < n_sec {
+        let sec: RopSectionInput = list_get(exec_sections, s);
+        let end_off = sec.offset + sec.size;
+        if sec.offset >= 0 && end_off <= total_len && sec.size > 0 {
+            total_exec = total_exec + sec.size;
+            let sec_bytes = slice_bytes(bin_bytes, sec.offset, sec.size);
+            let gs = rop_harvest_gadgets(sec_bytes, sec.vaddr);
+            let pvs = detect_stack_pivots(sec_bytes, sec.vaddr);
+            let g_cnt = list_length(gs);
+            let p_cnt = list_length(pvs);
+            let sysc_cnt = 0;
+
+            let gi = 0;
+            while gi < g_cnt {
+                let g: RopGadget = list_get(gs, gi);
+                list_push(all_gadgets, g);
+                if g.category == "SYSCALL" { sysc_cnt = sysc_cnt + 1; total_syscalls = total_syscalls + 1; }
+                else if g.category == "STACK_CONTROL" { total_stack_ctrl = total_stack_ctrl + 1; }
+                else if g.category == "ARITHMETIC" { total_arith = total_arith + 1; }
+                gi = gi + 1;
+            }
+            total_gadgets = total_gadgets + g_cnt;
+            total_pivots = total_pivots + p_cnt;
+
+            let density = (g_cnt * 102400) / sec.size;
+            list_push(sec_surfaces, new RopSectionSurface(sec.name, sec.vaddr, sec.size, g_cnt, p_cnt, sysc_cnt, density));
+        }
+        s = s + 1;
+    }
+
+    if total_pivots > 0 {
+        list_push(findings, sec_finding_new(
+            "ROP-001", "ROP_SURFACE", "HIGH",
+            "Stack-pivot gadget sequences inventoried (" + int_to_str(total_pivots) + ")",
+            "Offline scan identified " + int_to_str(total_pivots) + " stack-pivot instruction sequences (e.g., pop rsp; ret / leave; ret / xchg rsp, rax; ret) across executable sections.",
+            "Enable Control-Flow Integrity (CFI / Intel CET / ARM BTI+PAC) to mitigate indirect-return reuse."
+        ));
+    }
+    if total_syscalls > 0 {
+        list_push(findings, sec_finding_new(
+            "ROP-002", "ROP_SURFACE", "MEDIUM",
+            "Syscall-returning gadget sequences inventoried (" + int_to_str(total_syscalls) + ")",
+            "Offline scan detected " + int_to_str(total_syscalls) + " syscall/int 0x80; ret sequences in executable code.",
+            "Apply seccomp-bpf syscall filtering and CFI."
+        ));
+    }
+    list_push(findings, sec_finding_new(
+        "ROP-INFO", "ROP_SURFACE", "INFORMATIONAL",
+        "Offline ROP gadget surface inventory complete",
+        "Cataloged " + int_to_str(total_gadgets) + " gadgets across " + int_to_str(total_exec) + " executable bytes (defensive inventory only; no chains synthesized).",
+        "Minimize executable code surface and compile with -fcf-protection=full."
+    ));
+
+    return new RopSurfaceReport(arch, total_exec, total_gadgets, total_pivots, total_syscalls, total_stack_ctrl, total_arith, sec_surfaces, all_gadgets, findings);
+}
+
+// ============================================================================
+// Section 15: ELF64 / ELF32 Binary Hardening Auditor (SPR-14-T03)
+// ============================================================================
+
+class BinaryHardeningReport {
+    is_valid_elf: bool,
+    error_msg: string,
+    elf_class: int,          // 1 = ELF32, 2 = ELF64
+    e_type: int,             // 2 = ET_EXEC, 3 = ET_DYN
+    is_dynamic: bool,
+    aslr_status: string,     // "Enabled", "Disabled", "Not applicable", "Unknown"
+    pie_status: string,      // "Enabled", "Disabled", "Not applicable", "Unknown"
+    nx_status: string,       // "Enabled", "Disabled", "Unknown"
+    exec_stack_status: string, // "Enabled", "Disabled", "Not detected", "Unknown"
+    stack_canary_status: string, // "Enabled", "Not detected", "Unknown"
+    relro_status: string,    // "Full", "Partial", "Disabled", "Not applicable", "Unknown"
+    rwx_segment_count: int,
+    phdr_count: int,
+    shdr_count: int,
+    exec_sections: List,
+    findings: List
+}
+
+func forensics_bytes_contains_ascii(bytes: List, needle: string) -> bool {
+    let nl = string_length(needle);
+    if nl == 0 { return false; }
+    let n_pat = list_new();
+    let i = 0;
+    while i < nl {
+        list_push(n_pat, string_char_at(needle, i));
+        i = i + 1;
+    }
+    return pattern_find(bytes, n_pat) >= 0;
+}
+
+func forensics_binary_audit_elf(bytes: List) -> BinaryHardeningReport {
+    let n = list_length(bytes);
+    let empty_secs = list_new();
+    let findings = list_new();
+
+    // Validate minimum ELF header size & magic 0x7F 'E' 'L' 'F'
+    if n < 52 || read_u8(bytes, 0) != 127 || read_u8(bytes, 1) != 69 || read_u8(bytes, 2) != 76 || read_u8(bytes, 3) != 70 {
+        list_push(findings, sec_finding_new(
+            "BIN-000", "BINARY_FORMAT", "HIGH",
+            "Malformed or non-ELF binary input",
+            "Input buffer (" + int_to_str(n) + " bytes) lacks a valid ELF magic header.",
+            "Provide a valid ELF32 or ELF64 executable or shared object."
+        ));
+        return new BinaryHardeningReport(false, "Invalid ELF magic or truncated header", 0, 0, false,
+            "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", 0, 0, 0, empty_secs, findings);
+    }
+
+    let ei_class = read_u8(bytes, 4); // 1=ELF32, 2=ELF64
+    let is_64 = (ei_class == 2);
+    if ei_class != 1 && ei_class != 2 {
+        list_push(findings, sec_finding_new(
+            "BIN-001", "BINARY_FORMAT", "HIGH",
+            "Unsupported ELF class: " + int_to_str(ei_class),
+            "ELF EI_CLASS must be 1 (ELF32) or 2 (ELF64).",
+            "Verify binary header integrity."
+        ));
+        return new BinaryHardeningReport(false, "Invalid ELF class", ei_class, 0, false,
+            "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", 0, 0, 0, empty_secs, findings);
+    }
+    if is_64 && n < 64 {
+        list_push(findings, sec_finding_new(
+            "BIN-002", "BINARY_FORMAT", "HIGH",
+            "Truncated ELF64 header",
+            "ELF64 header requires at least 64 bytes; got " + int_to_str(n) + ".",
+            "Provide a complete ELF64 file."
+        ));
+        return new BinaryHardeningReport(false, "Truncated ELF64 header", 2, 0, false,
+            "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", "Unknown", 0, 0, 0, empty_secs, findings);
+    }
+
+    let e_type = read_u16_le(bytes, 16);
+    let e_phoff = 0;
+    let e_shoff = 0;
+    let e_phentsize = 0;
+    let e_phnum = 0;
+    let e_shentsize = 0;
+    let e_shnum = 0;
+    if is_64 {
+        e_phoff = read_u64_le(bytes, 32);
+        e_shoff = read_u64_le(bytes, 40);
+        e_phentsize = read_u16_le(bytes, 54);
+        e_phnum = read_u16_le(bytes, 56);
+        e_shentsize = read_u16_le(bytes, 58);
+        e_shnum = read_u16_le(bytes, 60);
+    } else {
+        e_phoff = read_u32_le(bytes, 28);
+        e_shoff = read_u32_le(bytes, 32);
+        e_phentsize = read_u16_le(bytes, 42);
+        e_phnum = read_u16_le(bytes, 44);
+        e_shentsize = read_u16_le(bytes, 46);
+        e_shnum = read_u16_le(bytes, 48);
+    }
+
+    let has_interp = false;
+    let has_dynamic = false;
+    let has_gnu_stack = false;
+    let gnu_stack_exec = false;
+    let has_gnu_relro = false;
+    let has_bind_now = false;
+    let has_df1_pie = false;
+    let rwx_segments = 0;
+    let dyn_off = 0;
+    let dyn_size = 0;
+
+    // Parse Program Headers
+    let p = 0;
+    while p < e_phnum && e_phoff > 0 && e_phentsize > 0 {
+        let ph_off = e_phoff + (p * e_phentsize);
+        if ph_off + e_phentsize <= n {
+            let p_type = read_u32_le(bytes, ph_off);
+            let p_flags = 0;
+            let p_offset = 0;
+            let p_vaddr = 0;
+            let p_filesz = 0;
+            if is_64 {
+                p_flags = read_u32_le(bytes, ph_off + 4);
+                p_offset = read_u64_le(bytes, ph_off + 8);
+                p_vaddr = read_u64_le(bytes, ph_off + 16);
+                p_filesz = read_u64_le(bytes, ph_off + 32);
+            } else {
+                p_offset = read_u32_le(bytes, ph_off + 4);
+                p_vaddr = read_u32_le(bytes, ph_off + 8);
+                p_filesz = read_u32_le(bytes, ph_off + 16);
+                p_flags = read_u32_le(bytes, ph_off + 24);
+            }
+
+            if p_type == 1 { // PT_LOAD
+                let is_x = forensics_has_bit(p_flags, 1);
+                let is_w = forensics_has_bit(p_flags, 2);
+                let is_r = forensics_has_bit(p_flags, 4);
+                if is_r && is_w && is_x {
+                    rwx_segments = rwx_segments + 1;
+                }
+                if is_x && p_filesz > 0 && p_offset + p_filesz <= n {
+                    list_push(empty_secs, new RopSectionInput("PT_LOAD#" + int_to_str(p), p_vaddr, p_offset, p_filesz));
+                }
+            } else if p_type == 2 { // PT_DYNAMIC
+                has_dynamic = true;
+                dyn_off = p_offset;
+                dyn_size = p_filesz;
+            } else if p_type == 3 { // PT_INTERP
+                has_interp = true;
+            } else if p_type == 1685382481 { // PT_GNU_STACK (0x6474e551)
+                has_gnu_stack = true;
+                if forensics_has_bit(p_flags, 1) {
+                    gnu_stack_exec = true;
+                }
+            } else if p_type == 1685382482 { // PT_GNU_RELRO (0x6474e552)
+                has_gnu_relro = true;
+            }
+        }
+        p = p + 1;
+    }
+
+    // Parse PT_DYNAMIC entries if present (DT_BIND_NOW=24, DT_FLAGS=30, DT_FLAGS_1=0x6ffffffb=1879048187)
+    if has_dynamic && dyn_off > 0 && dyn_size > 0 && dyn_off + dyn_size <= n {
+        let ent_sz = 8;
+        if is_64 { ent_sz = 16; }
+        let d_cur = dyn_off;
+        let d_end = dyn_off + dyn_size;
+        let reading_dyn = true;
+        while d_cur + ent_sz <= d_end && reading_dyn {
+            let d_tag = 0;
+            let d_val = 0;
+            if is_64 {
+                d_tag = read_u64_le(bytes, d_cur);
+                d_val = read_u64_le(bytes, d_cur + 8);
+            } else {
+                d_tag = read_u32_le(bytes, d_cur);
+                d_val = read_u32_le(bytes, d_cur + 4);
+            }
+            if d_tag == 0 {
+                reading_dyn = false;
+            } else if d_tag == 24 { // DT_BIND_NOW
+                has_bind_now = true;
+            } else if d_tag == 30 { // DT_FLAGS
+                if forensics_has_bit(d_val, 8) { has_bind_now = true; } // DF_BIND_NOW = 0x8
+            } else if d_tag == 1879048187 { // DT_FLAGS_1
+                if forensics_has_bit(d_val, 1) { has_bind_now = true; } // DF_1_NOW = 0x1
+                if forensics_has_bit(d_val, 134217728) { has_df1_pie = true; } // DF_1_PIE = 0x08000000
+            }
+            d_cur = d_cur + ent_sz;
+        }
+    }
+
+    // Parse Section Headers for executable sections & symbol tables
+    let has_symtab = false;
+    let s = 0;
+    while s < e_shnum && e_shoff > 0 && e_shentsize > 0 {
+        let sh_off = e_shoff + (s * e_shentsize);
+        if sh_off + e_shentsize <= n {
+            let sh_type = read_u32_le(bytes, sh_off + 4);
+            let sh_flags = 0;
+            let sh_addr = 0;
+            let sh_offset = 0;
+            let sh_size = 0;
+            if is_64 {
+                sh_flags = read_u64_le(bytes, sh_off + 8);
+                sh_addr = read_u64_le(bytes, sh_off + 16);
+                sh_offset = read_u64_le(bytes, sh_off + 24);
+                sh_size = read_u64_le(bytes, sh_off + 32);
+            } else {
+                sh_flags = read_u32_le(bytes, sh_off + 8);
+                sh_addr = read_u32_le(bytes, sh_off + 12);
+                sh_offset = read_u32_le(bytes, sh_off + 16);
+                sh_size = read_u32_le(bytes, sh_off + 20);
+            }
+            if sh_type == 2 || sh_type == 11 { // SHT_SYMTAB or SHT_DYNSYM
+                has_symtab = true;
+            }
+            // SHF_EXECINSTR = 0x4
+            if forensics_has_bit(sh_flags, 4) && sh_type != 8 && sh_size > 0 && sh_offset + sh_size <= n {
+                if list_length(empty_secs) == 0 {
+                    list_push(empty_secs, new RopSectionInput(".text#" + int_to_str(s), sh_addr, sh_offset, sh_size));
+                }
+            }
+        }
+        s = s + 1;
+    }
+
+    // Determine PIE & ASLR status
+    let pie_status = "Unknown";
+    let aslr_status = "Unknown";
+    if e_type == 3 { // ET_DYN
+        if has_interp || has_df1_pie {
+            pie_status = "Enabled";
+            aslr_status = "Enabled";
+        } else {
+            pie_status = "Enabled"; // Shared object / DSO is position-independent
+            aslr_status = "Enabled";
+        }
+    } else if e_type == 2 { // ET_EXEC
+        pie_status = "Disabled";
+        aslr_status = "Disabled";
+    } else if e_type == 1 { // ET_REL
+        pie_status = "Not applicable";
+        aslr_status = "Not applicable";
+    }
+
+    // Determine NX / DEP & Executable Stack
+    let nx_status = "Unknown";
+    let exec_stack_status = "Not detected";
+    if has_gnu_stack {
+        if gnu_stack_exec {
+            nx_status = "Disabled";
+            exec_stack_status = "Enabled";
+        } else {
+            nx_status = "Enabled";
+            exec_stack_status = "Disabled";
+        }
+    }
+
+    // Determine Stack Canary presence
+    let canary_status = "Unknown";
+    if forensics_bytes_contains_ascii(bytes, "__stack_chk_fail") || forensics_bytes_contains_ascii(bytes, "__stack_chk_guard") {
+        canary_status = "Enabled";
+    } else if has_symtab || has_dynamic {
+        canary_status = "Not detected";
+    }
+
+    // Determine RELRO status
+    let relro_status = "Unknown";
+    if !has_dynamic && e_type == 2 {
+        relro_status = "Not applicable";
+    } else if has_gnu_relro {
+        if has_bind_now { relro_status = "Full"; }
+        else { relro_status = "Partial"; }
+    } else if has_dynamic || e_phnum > 0 {
+        relro_status = "Disabled";
+    }
+
+    // Generate deterministic hardening findings
+    if pie_status == "Disabled" {
+        list_push(findings, sec_finding_new(
+            "BIN-PIE", "BINARY_HARDENING", "HIGH",
+            "PIE / ASLR disabled (ET_EXEC fixed base address)",
+            "ELF e_type is ET_EXEC (2), meaning code and data segments load at fixed virtual addresses without ASLR randomization.",
+            "Compile and link with -fPIE -pie."
+        ));
+    }
+    if nx_status == "Disabled" {
+        list_push(findings, sec_finding_new(
+            "BIN-NX", "BINARY_HARDENING", "CRITICAL",
+            "NX / DEP disabled: Executable stack (PT_GNU_STACK PF_X)",
+            "PT_GNU_STACK program header has PF_X set, making the stack memory executable.",
+            "Link with -Wl,-z,noexecstack."
+        ));
+    } else if nx_status == "Unknown" {
+        list_push(findings, sec_finding_new(
+            "BIN-NX-UNK", "BINARY_HARDENING", "LOW",
+            "PT_GNU_STACK header absent; stack NX status unknown",
+            "No PT_GNU_STACK program header was found to confirm non-executable stack enforcement.",
+            "Ensure toolchain emits PT_GNU_STACK with RW permissions (-z noexecstack)."
+        ));
+    }
+    if canary_status == "Not detected" {
+        list_push(findings, sec_finding_new(
+            "BIN-CANARY", "BINARY_HARDENING", "MEDIUM",
+            "Stack canary symbols not detected",
+            "Neither __stack_chk_fail nor __stack_chk_guard was found in dynamic/symbol metadata.",
+            "Compile with -fstack-protector-strong."
+        ));
+    }
+    if relro_status == "Disabled" {
+        list_push(findings, sec_finding_new(
+            "BIN-RELRO-NONE", "BINARY_HARDENING", "HIGH",
+            "RELRO disabled",
+            "No PT_GNU_RELRO program header found; GOT entries remain writable at runtime.",
+            "Link with -Wl,-z,relro,-z,now."
+        ));
+    } else if relro_status == "Partial" {
+        list_push(findings, sec_finding_new(
+            "BIN-RELRO-PART", "BINARY_HARDENING", "MEDIUM",
+            "Partial RELRO (lazy PLT/GOT binding)",
+            "PT_GNU_RELRO is present without DT_BIND_NOW/DF_1_NOW, leaving .got.plt writable.",
+            "Link with -Wl,-z,relro,-z,now for Full RELRO."
+        ));
+    }
+    if rwx_segments > 0 {
+        list_push(findings, sec_finding_new(
+            "BIN-RWX", "BINARY_HARDENING", "CRITICAL",
+            "RWX PT_LOAD segment(s) detected (" + int_to_str(rwx_segments) + ")",
+            "One or more PT_LOAD segments have simultaneous Read+Write+Execute permissions.",
+            "Split writable data and executable code into separate W^X segments."
+        ));
+    }
+
+    return new BinaryHardeningReport(
+        true, "", ei_class, e_type, has_dynamic,
+        aslr_status, pie_status, nx_status, exec_stack_status, canary_status, relro_status,
+        rwx_segments, e_phnum, e_shnum, empty_secs, findings
+    );
+}
+
+// ============================================================================
+// Section 16: Deterministic Security Scoring & Reporting Engine (SPR-14-T03)
+// ============================================================================
+
+class SecurityAssessment {
+    target: string,
+    heuristic_score: int,
+    risk_rating: string,
+    critical_count: int,
+    high_count: int,
+    medium_count: int,
+    low_count: int,
+    info_count: int,
+    findings: List,
+    binary_audit: BinaryHardeningReport,
+    rop_surface: RopSurfaceReport
+}
+
+func forensics_assess_findings(target: string, findings: List, bin_audit: BinaryHardeningReport, rop_rep: RopSurfaceReport) -> SecurityAssessment {
+    let crit = 0;
+    let high = 0;
+    let med = 0;
+    let low = 0;
+    let info = 0;
+    let score = 100;
+
+    let i = 0;
+    let nf = list_length(findings);
+    while i < nf {
+        let f: SecurityFinding = list_get(findings, i);
+        if f.severity == "CRITICAL" { crit = crit + 1; score = score - 25; }
+        else if f.severity == "HIGH" { high = high + 1; score = score - 15; }
+        else if f.severity == "MEDIUM" { med = med + 1; score = score - 8; }
+        else if f.severity == "LOW" { low = low + 1; score = score - 3; }
+        else { info = info + 1; }
+        i = i + 1;
+    }
+    if score < 0 { score = 0; }
+
+    let rating = "LOW_RISK";
+    if crit > 0 || score < 40 { rating = "CRITICAL_RISK"; }
+    else if high > 0 || score < 70 { rating = "HIGH_RISK"; }
+    else if med > 0 || score < 90 { rating = "MEDIUM_RISK"; }
+
+    return new SecurityAssessment(target, score, rating, crit, high, med, low, info, findings, bin_audit, rop_rep);
+}
+
+func forensics_audit_elf_full(target: string, elf_bytes: List) -> SecurityAssessment {
+    let bin_audit = forensics_binary_audit_elf(elf_bytes);
+    let rop_rep = forensics_rop_analyze_surface(bin_audit.exec_sections, elf_bytes, "x86_64");
+
+    let all_findings = list_new();
+    let i = 0;
+    while i < list_length(bin_audit.findings) {
+        list_push(all_findings, list_get(bin_audit.findings, i));
+        i = i + 1;
+    }
+    i = 0;
+    while i < list_length(rop_rep.findings) {
+        list_push(all_findings, list_get(rop_rep.findings, i));
+        i = i + 1;
+    }
+    return forensics_assess_findings(target, all_findings, bin_audit, rop_rep);
+}
+
+func forensics_report_generate_json(a: SecurityAssessment) -> string {
+    let j = "{\n";
+    j = j + "  \"target\": \"" + a.target + "\",\n";
+    j = j + "  \"heuristic_score\": " + int_to_str(a.heuristic_score) + ",\n";
+    j = j + "  \"score_disclaimer\": \"Heuristic indicator only; not a mathematical security guarantee.\",\n";
+    j = j + "  \"risk_rating\": \"" + a.risk_rating + "\",\n";
+    j = j + "  \"hardening\": {\n";
+    j = j + "    \"aslr\": \"" + a.binary_audit.aslr_status + "\",\n";
+    j = j + "    \"pie\": \"" + a.binary_audit.pie_status + "\",\n";
+    j = j + "    \"nx\": \"" + a.binary_audit.nx_status + "\",\n";
+    j = j + "    \"exec_stack\": \"" + a.binary_audit.exec_stack_status + "\",\n";
+    j = j + "    \"stack_canary\": \"" + a.binary_audit.stack_canary_status + "\",\n";
+    j = j + "    \"relro\": \"" + a.binary_audit.relro_status + "\",\n";
+    j = j + "    \"rwx_segments\": " + int_to_str(a.binary_audit.rwx_segment_count) + "\n";
+    j = j + "  },\n";
+    j = j + "  \"rop_surface\": {\n";
+    j = j + "    \"total_gadgets\": " + int_to_str(a.rop_surface.total_gadgets) + ",\n";
+    j = j + "    \"stack_pivots\": " + int_to_str(a.rop_surface.stack_pivot_count) + ",\n";
+    j = j + "    \"syscalls\": " + int_to_str(a.rop_surface.syscall_gadget_count) + "\n";
+    j = j + "  },\n";
+    j = j + "  \"findings\": [\n";
+    let nf = list_length(a.findings);
+    let i = 0;
+    while i < nf {
+        let f: SecurityFinding = list_get(a.findings, i);
+        j = j + "    {\"id\": \"" + f.id + "\", \"severity\": \"" + f.severity + "\", \"category\": \"" + f.category + "\", \"title\": \"" + f.title + "\"}";
+        if i + 1 < nf { j = j + ","; }
+        j = j + "\n";
+        i = i + 1;
+    }
+    j = j + "  ]\n";
+    j = j + "}";
+    return j;
+}
+
+func forensics_report_generate_text(a: SecurityAssessment) -> string {
+    let t = "=== ROZE DEFENSIVE SECURITY ASSESSMENT: " + a.target + " ===\n";
+    t = t + "Heuristic Score: " + int_to_str(a.heuristic_score) + "/100 (" + a.risk_rating + ")\n";
+    t = t + "Hardening: ASLR=" + a.binary_audit.aslr_status + " | PIE=" + a.binary_audit.pie_status +
+            " | NX=" + a.binary_audit.nx_status + " | Canary=" + a.binary_audit.stack_canary_status +
+            " | RELRO=" + a.binary_audit.relro_status + "\n";
+    t = t + "Findings (CRIT=" + int_to_str(a.critical_count) + ", HIGH=" + int_to_str(a.high_count) +
+            ", MED=" + int_to_str(a.medium_count) + ", LOW=" + int_to_str(a.low_count) + "):\n";
+    let i = 0;
+    while i < list_length(a.findings) {
+        let f: SecurityFinding = list_get(a.findings, i);
+        t = t + "  [" + f.severity + "] " + f.id + ": " + f.title + "\n    Rationale: " + f.rationale + "\n";
+        i = i + 1;
+    }
+    return t;
+}
+
+// ============================================================================
+// Section 17: Optional Volatility 3 & ROPgadget External Tool Integration
+// ============================================================================
+
+class ExternalToolResult {
+    tool_name: string,
+    installed: bool,
+    exit_code: int,
+    stdout: string,
+    stderr: string,
+    status_msg: string,
+    findings: List
+}
+
+func forensics_ext_probe_binary(program: string) -> ExternalToolResult {
+    let empty_args = list_new();
+    let empty_env = list_new();
+    let h = proc_spawn(program, empty_args, empty_env, empty_env, "", 0, 1, 1);
+    if h <= 0 {
+        return new ExternalToolResult(program, false, -1, "", "", program + " is not installed or not in PATH; falling back to built-in Roze analyzer.", list_new());
+    }
+    let out_s = proc_stdout_read(h);
+    let err_s = proc_stderr_read(h);
+    let code = proc_wait(h);
+    proc_close(h);
+    if code == 127 {
+        return new ExternalToolResult(program, false, code, out_s, err_s, program + " returned exit 127 (not found); falling back to built-in Roze analyzer.", list_new());
+    }
+    return new ExternalToolResult(program, true, code, out_s, err_s, program + " detected.", list_new());
+}
+
+func forensics_ext_check_volatility3() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("vol");
+    if r.installed { return r; }
+    let r3 = forensics_ext_probe_binary("vol3");
+    if r3.installed { return r3; }
+    return new ExternalToolResult("volatility3", false, r.exit_code, r.stdout, r.stderr,
+        "Optional Volatility 3 ('vol'/'vol3') not found in PATH; core Roze memory dump analysis remains active.", list_new());
+}
+
+func forensics_ext_check_ropgadget() -> ExternalToolResult {
+    let r = forensics_ext_probe_binary("ROPgadget");
+    if r.installed { return r; }
+    return new ExternalToolResult("ROPgadget", false, r.exit_code, r.stdout, r.stderr,
+        "Optional ROPgadget not found in PATH; core Roze offline ROP surface analyzer remains active.", list_new());
+}
+
+func forensics_ext_parse_volatility_output(vol_output: string) -> List {
+    // Parse structured lines from Volatility 3 (e.g. windows.malfind / linux.malfind output)
+    let findings = list_new();
+    let n = string_length(vol_output);
+    let start = 0;
+    let i = 0;
+    while i <= n {
+        let is_eol = (i == n);
+        if !is_eol {
+            if string_char_at(vol_output, i) == 10 { is_eol = true; }
+        }
+        if is_eol {
+            if i > start {
+                let line = sub_str(vol_output, start, i);
+                if str_contains(line, "PAGE_EXECUTE_READWRITE") || str_contains(line, "rwx") {
+                    list_push(findings, sec_finding_new(
+                        "VOL-RWX", "VOLATILITY3_MALFIND", "CRITICAL",
+                        "Volatility 3 reported RWX/injected region",
+                        "Volatility 3 line: " + line,
+                        "Inspect process memory region and verify code integrity."
+                    ));
+                }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return findings;
+}

@@ -5878,6 +5878,22 @@ fn native_spr14_disasm_cfg_suite() {
     assert!(stdout.contains("SPR-14-T01 MULTI-ARCH DISASSEMBLER & CFG ENGINE COMPLETE!"));
 }
 
+#[test]
+fn native_spr14_forensics_hardening_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr14_forensics_hardening.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr14_forensics_hardening.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr14_forensics_hardening_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Memory Dump Analyzer (Empty, Malformed, RWX, Overlap, Wildcard, Hex)"));
+    assert!(stdout.contains("SUITE 2 PASSED: Kernel Forensics (Symbols, Boundaries, Structs, Linked-Lists, Modules)"));
+    assert!(stdout.contains("SUITE 3 PASSED: ELF64 Hardening Auditor, ROP Surface Inventory, Scoring & JSON/Text Reports"));
+    assert!(stdout.contains("SUITE 4 PASSED: Optional Volatility 3 & ROPgadget External Integration"));
+    assert!(stdout.contains("SPR-14-T03 DEFENSIVE MEMORY FORENSICS & BINARY SECURITY ANALYZER COMPLETE!"));
+}
+
 
 
 

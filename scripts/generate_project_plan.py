@@ -429,9 +429,9 @@ s1_rows = [
         "readelf / objdump / LIEF Binary Parser", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
-        ("SPR-14-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Exploit Engineering", "Memory Forensics & Automated ROP Chain Synthesizer",
-        "Process virtual memory dump analysis, kernel structure traversal, ROP gadget search across executable sections, gadget chaining, and ASLR/NX bypass generation.",
-        "Volatility 3 / ROPgadget / pwntools", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        ("SPR-14-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Defensive Security", "Memory Forensics & Binary Security Analyzer",
+        "Offline process virtual memory dump analysis, kernel structure/symbol/list forensics, defensive ROP gadget surface inventory, ELF binary hardening auditor (ASLR/PIE/NX/Canary/RELRO), and optional Volatility 3 integration.",
+        "Volatility 3 / ROPgadget (Defensive)", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-15-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Cryptographic Security", "Advanced Cryptography: Post-Quantum & Modern Ciphers",

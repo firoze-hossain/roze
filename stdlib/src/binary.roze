@@ -3905,3 +3905,251 @@ func sec_disasm_format(instructions: List) -> string {
 func sec_disasm_parse_wasm(bytes: List) -> WasmModule {
     return wasm_parse(bytes);
 }
+
+// ==============================================================================
+// 11. Basic Block Analysis & Control-Flow Graph (CFG) (SPR-14-T01)
+// ==============================================================================
+
+class BasicBlock {
+    id: int,
+    start_addr: int,
+    end_addr: int,
+    instructions: List,
+    succ_ids: List,
+    pred_ids: List,
+    is_entry: bool,
+    is_exit: bool
+}
+
+class CfgEdge {
+    src_id: int,
+    dst_id: int,
+    edge_type: string
+}
+
+class ControlFlowGraph {
+    arch: string,
+    entry_addr: int,
+    blocks: List,
+    edges: List,
+    addr_to_block: Map
+}
+
+func cfg_is_unconditional_jump(ins: Instruction) -> bool {
+    let m = ins.mnemonic;
+    if m == "jmp" || m == "b" || m == "j" || m == "jal" || m == "br" {
+        return !ins.is_call;
+    }
+    return false;
+}
+
+func cfg_parse_hex_or_dec_target(ops: string) -> int {
+    let n = string_length(ops);
+    if n == 0 { return -1; }
+    // Find "0x" or "0X"
+    let i = 0;
+    let hex_start = -1;
+    while i + 1 < n && hex_start < 0 {
+        let c0 = string_char_at(ops, i);
+        let c1 = string_char_at(ops, i + 1);
+        if c0 == 48 && (c1 == 120 || c1 == 88) {
+            hex_start = i + 2;
+        }
+        i = i + 1;
+    }
+    if hex_start >= 0 {
+        let val = 0;
+        let j = hex_start;
+        let reading = true;
+        while j < n && reading {
+            let c = string_char_at(ops, j);
+            if c >= 48 && c <= 57 {
+                val = (val * 16) + (c - 48);
+            } else if c >= 97 && c <= 102 {
+                val = (val * 16) + (c - 97 + 10);
+            } else if c >= 65 && c <= 70 {
+                val = (val * 16) + (c - 65 + 10);
+            } else {
+                reading = false;
+            }
+            j = j + 1;
+        }
+        return val;
+    }
+    return -1;
+}
+
+func sec_disasm_build_cfg(instructions: List) -> ControlFlowGraph {
+    let n = list_length(instructions);
+    let blocks = list_new();
+    let edges = list_new();
+    let addr_to_block = map_new();
+    if n == 0 {
+        return new ControlFlowGraph("unknown", 0, blocks, edges, addr_to_block);
+    }
+
+    let first_ins: Instruction = list_get(instructions, 0);
+    let arch = first_ins.arch;
+    let entry_addr = first_ins.address;
+
+    // Step 1: Collect leader addresses
+    let leaders = map_new();
+    map_set(leaders, entry_addr, 1);
+
+    let i = 0;
+    while i < n {
+        let ins: Instruction = list_get(instructions, i);
+        if ins.is_branch || ins.is_return {
+            if i + 1 < n {
+                let next_ins: Instruction = list_get(instructions, i + 1);
+                map_set(leaders, next_ins.address, 1);
+            }
+            if ins.is_branch {
+                let tgt = cfg_parse_hex_or_dec_target(ins.operands);
+                if tgt >= 0 {
+                    map_set(leaders, tgt, 1);
+                }
+            }
+        }
+        i = i + 1;
+    }
+
+    // Step 2: Partition instructions into BasicBlocks
+    let cur_insns = list_new();
+    let cur_start = entry_addr;
+    let cur_end = entry_addr;
+    i = 0;
+    while i < n {
+        let ins: Instruction = list_get(instructions, i);
+        if i > 0 && map_has(leaders, ins.address) && list_length(cur_insns) > 0 {
+            let bid = list_length(blocks);
+            let blk = new BasicBlock(bid, cur_start, cur_end, cur_insns, list_new(), list_new(), bid == 0, false);
+            list_push(blocks, blk);
+            map_set(addr_to_block, cur_start, bid);
+            cur_insns = list_new();
+            cur_start = ins.address;
+        }
+        list_push(cur_insns, ins);
+        cur_end = ins.address + ins.size;
+        i = i + 1;
+    }
+    if list_length(cur_insns) > 0 {
+        let bid = list_length(blocks);
+        let blk = new BasicBlock(bid, cur_start, cur_end, cur_insns, list_new(), list_new(), bid == 0, false);
+        list_push(blocks, blk);
+        map_set(addr_to_block, cur_start, bid);
+    }
+
+    // Step 3: Wire CFG edges
+    let nb = list_length(blocks);
+    let b = 0;
+    while b < nb {
+        let blk: BasicBlock = list_get(blocks, b);
+        let blen = list_length(blk.instructions);
+        let last_ins: Instruction = list_get(blk.instructions, blen - 1);
+
+        if last_ins.is_return {
+            blk.is_exit = true;
+        } else if last_ins.is_branch {
+            let tgt = cfg_parse_hex_or_dec_target(last_ins.operands);
+            let is_uncond = cfg_is_unconditional_jump(last_ins);
+            if tgt >= 0 && map_has(addr_to_block, tgt) {
+                let dst_id: int = map_get(addr_to_block, tgt);
+                let dst_blk: BasicBlock = list_get(blocks, dst_id);
+                let etype = "branch_true";
+                if is_uncond { etype = "jump"; }
+                list_push(blk.succ_ids, dst_id);
+                list_push(dst_blk.pred_ids, b);
+                list_push(edges, new CfgEdge(b, dst_id, etype));
+            }
+            if !is_uncond && b + 1 < nb {
+                let next_blk: BasicBlock = list_get(blocks, b + 1);
+                list_push(blk.succ_ids, b + 1);
+                list_push(next_blk.pred_ids, b);
+                list_push(edges, new CfgEdge(b, b + 1, "fallthrough"));
+            }
+        } else {
+            if b + 1 < nb {
+                let next_blk: BasicBlock = list_get(blocks, b + 1);
+                list_push(blk.succ_ids, b + 1);
+                list_push(next_blk.pred_ids, b);
+                list_push(edges, new CfgEdge(b, b + 1, "fallthrough"));
+            } else {
+                blk.is_exit = true;
+            }
+        }
+        b = b + 1;
+    }
+
+    return new ControlFlowGraph(arch, entry_addr, blocks, edges, addr_to_block);
+}
+
+func cfg_block_count(cfg: ControlFlowGraph) -> int {
+    return list_length(cfg.blocks);
+}
+
+func cfg_edge_count(cfg: ControlFlowGraph) -> int {
+    return list_length(cfg.edges);
+}
+
+func cfg_reachable_count(cfg: ControlFlowGraph) -> int {
+    let nb = list_length(cfg.blocks);
+    if nb == 0 { return 0; }
+    let visited = map_new();
+    let queue = list_new();
+    map_set(visited, 0, 1);
+    list_push(queue, 0);
+    let q_idx = 0;
+    let cnt = 0;
+    while q_idx < list_length(queue) {
+        let cur_id: int = list_get(queue, q_idx);
+        q_idx = q_idx + 1;
+        cnt = cnt + 1;
+        let blk: BasicBlock = list_get(cfg.blocks, cur_id);
+        let ns = list_length(blk.succ_ids);
+        let s = 0;
+        while s < ns {
+            let sid: int = list_get(blk.succ_ids, s);
+            if !map_has(visited, sid) {
+                map_set(visited, sid, 1);
+                list_push(queue, sid);
+            }
+            s = s + 1;
+        }
+    }
+    return cnt;
+}
+
+func cfg_has_cycle(cfg: ControlFlowGraph) -> bool {
+    let nb = list_length(cfg.blocks);
+    if nb == 0 { return false; }
+    // Check if any edge jumps backward to an earlier or equal block ID (natural loop / back-edge)
+    let ne = list_length(cfg.edges);
+    let i = 0;
+    while i < ne {
+        let e: CfgEdge = list_get(cfg.edges, i);
+        if e.dst_id <= e.src_id { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+func cfg_to_dot(cfg: ControlFlowGraph) -> string {
+    let dot = "digraph CFG {\n";
+    let nb = list_length(cfg.blocks);
+    let i = 0;
+    while i < nb {
+        let blk: BasicBlock = list_get(cfg.blocks, i);
+        dot = dot + "  bb" + int_to_str(blk.id) + " [label=\"BB" + int_to_str(blk.id) + " @ 0x" + int_to_hex(blk.start_addr, 4) + "\"];\n";
+        i = i + 1;
+    }
+    let ne = list_length(cfg.edges);
+    i = 0;
+    while i < ne {
+        let e: CfgEdge = list_get(cfg.edges, i);
+        dot = dot + "  bb" + int_to_str(e.src_id) + " -> bb" + int_to_str(e.dst_id) + " [label=\"" + e.edge_type + "\"];\n";
+        i = i + 1;
+    }
+    dot = dot + "}\n";
+    return dot;
+}

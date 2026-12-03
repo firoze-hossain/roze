@@ -5864,6 +5864,20 @@ fn native_spr13_sniffer_dpi_pcap_suite() {
     assert!(stdout.contains("SPR-13-T03 NETWORK SNIFFER, DPI & NANOSECOND PCAP ENGINE COMPLETE!"));
 }
 
+#[test]
+fn native_spr14_disasm_cfg_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr14_disasm_cfg.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr14_disasm_cfg.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr14_disasm_cfg_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Multi-Arch Disassembly (x86_64, ARM64, RISC-V)"));
+    assert!(stdout.contains("SUITE 2 PASSED: Basic Block Analysis, Control-Flow Graph (CFG) & DOT Export"));
+    assert!(stdout.contains("SPR-14-T01 MULTI-ARCH DISASSEMBLER & CFG ENGINE COMPLETE!"));
+}
+
 
 
 

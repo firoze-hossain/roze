@@ -421,7 +421,7 @@ s1_rows = [
     [
         ("SPR-14-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Reverse Engineering", "Capstone-Grade Multi-Arch Binary Disassembler",
         "Instruction disassembler engine: x86_64 (prefixes, ModR/M, SIB, VEX), ARM64 (A64 instruction encoding), and RISC-V (RV64GC). Basic block analysis and control-flow graph (CFG).",
-        "Capstone 5.0 Disassembly Engine & Radare2", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Capstone 5.0 Disassembly Engine & Radare2", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-14-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 14 (W27-W28)", 6), "Binary Analysis", "Multi-Format Binary Parser (ELF, PE, Mach-O)",

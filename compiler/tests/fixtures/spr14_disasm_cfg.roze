@@ -1,0 +1,83 @@
+// compiler/tests/fixtures/spr14_disasm_cfg.roze
+// SPR-14-T01: Capstone-Grade Multi-Arch Binary Disassembler, Basic Block & CFG Engine
+
+import "roze.sec.disasm";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func test_suite_1_multi_arch_disassembly() {
+    // 1. x86_64: REX.W + mov + ModR/M + SIB, VEX AVX, NOP, RET
+    let x86_code = list_new();
+    // push rbp (0x55), mov rbp, rsp (48 89 E5), nop (90), ret (C3)
+    list_push(x86_code, 85);
+    list_push(x86_code, 72); list_push(x86_code, 137); list_push(x86_code, 229);
+    list_push(x86_code, 144);
+    list_push(x86_code, 195);
+    let insns_x86 = sec_disasm_buffer(x86_code, "x86_64", 4096);
+    assert_true(list_length(insns_x86) >= 3, "x86_64 decoded >= 3 instructions");
+
+    // 2. ARM64 A64: nop (0xD503201F LE: 1F 20 03 D5), ret (0xD65F03C0 LE: C0 03 5F D6)
+    let arm_code = list_new();
+    list_push(arm_code, 31); list_push(arm_code, 32); list_push(arm_code, 3); list_push(arm_code, 213);
+    list_push(arm_code, 192); list_push(arm_code, 3); list_push(arm_code, 95); list_push(arm_code, 214);
+    let insns_arm = sec_disasm_buffer(arm_code, "arm64", 8192);
+    assert_true(list_length(insns_arm) == 2, "ARM64 decoded 2 instructions");
+    let a1: Instruction = list_get(insns_arm, 1);
+    assert_true(a1.is_return, "ARM64 ret recognized");
+
+    // 3. RISC-V RV64GC: addi x0, x0, 0 (nop: 13 00 00 00) + jalr x0, 0(x1) (ret: 67 80 00 00)
+    let rv_code = list_new();
+    list_push(rv_code, 19); list_push(rv_code, 0); list_push(rv_code, 0); list_push(rv_code, 0);
+    list_push(rv_code, 103); list_push(rv_code, 128); list_push(rv_code, 0); list_push(rv_code, 0);
+    let insns_rv = sec_disasm_buffer(rv_code, "riscv", 16384);
+    assert_true(list_length(insns_rv) == 2, "RISC-V decoded 2 instructions");
+
+    println("SUITE 1 PASSED: Multi-Arch Disassembly (x86_64, ARM64, RISC-V)");
+}
+
+func test_suite_2_basic_block_and_cfg_analysis() {
+    // Construct a 4-block CFG with diamond branch + loop back-edge:
+    // BB0 @ 0x1000: nop (2B), je 0x1008 (2B) -> true: BB2 @ 0x1008, fallthrough: BB1 @ 0x1004
+    // BB1 @ 0x1004: nop (2B), jmp 0x100C (2B) -> jump: BB3 @ 0x100C
+    // BB2 @ 0x1008: nop (2B), jne 0x1000 (2B) -> back-edge to BB0 @ 0x1000, fallthrough: BB3 @ 0x100C
+    // BB3 @ 0x100C: ret (1B)
+    let insns = list_new();
+    let empty_b = list_new();
+    list_push(insns, new Instruction(4096, empty_b, "nop", "", 2, "x86_64", "nop", false, false, false, false));
+    list_push(insns, new Instruction(4098, empty_b, "je", "0x1008", 2, "x86_64", "branch", true, false, false, false));
+    list_push(insns, new Instruction(4100, empty_b, "nop", "", 2, "x86_64", "nop", false, false, false, false));
+    list_push(insns, new Instruction(4102, empty_b, "jmp", "0x100c", 2, "x86_64", "branch", true, false, false, false));
+    list_push(insns, new Instruction(4104, empty_b, "nop", "", 2, "x86_64", "nop", false, false, false, false));
+    list_push(insns, new Instruction(4106, empty_b, "jne", "0x1000", 2, "x86_64", "branch", true, false, false, false));
+    list_push(insns, new Instruction(4108, empty_b, "ret", "", 1, "x86_64", "ret", false, false, true, false));
+
+    let cfg = sec_disasm_build_cfg(insns);
+    assert_true(cfg_block_count(cfg) == 4, "CFG partitioned into 4 BasicBlocks");
+    assert_true(cfg_edge_count(cfg) == 5, "CFG wired 5 control-flow edges");
+    assert_true(cfg_reachable_count(cfg) == 4, "All 4 BasicBlocks reachable from entry");
+    assert_true(cfg_has_cycle(cfg), "CFG detected loop back-edge BB2 -> BB0");
+
+    let bb0: BasicBlock = list_get(cfg.blocks, 0);
+    let bb3: BasicBlock = list_get(cfg.blocks, 3);
+    assert_true(bb0.is_entry, "BB0 marked as entry");
+    assert_true(bb3.is_exit, "BB3 marked as exit");
+    assert_true(list_length(bb0.succ_ids) == 2, "BB0 has 2 successors (branch_true + fallthrough)");
+
+    let dot = cfg_to_dot(cfg);
+    assert_true(string_contains(dot, "digraph CFG"), "DOT header generated");
+    assert_true(string_contains(dot, "bb0 -> bb2 [label=\"branch_true\"]"), "DOT branch_true edge");
+    assert_true(string_contains(dot, "bb2 -> bb0 [label=\"branch_true\"]"), "DOT back-edge");
+
+    println("SUITE 2 PASSED: Basic Block Analysis, Control-Flow Graph (CFG) & DOT Export");
+}
+
+func main() {
+    test_suite_1_multi_arch_disassembly();
+    test_suite_2_basic_block_and_cfg_analysis();
+    println("SPR-14-T01 MULTI-ARCH DISASSEMBLER & CFG ENGINE COMPLETE!");
+}

@@ -478,7 +478,7 @@ s1_rows = [
     [
         ("SPR-18-T02", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Audio Systems", "Spatial 3D Audio Engine & Procedural Sound Synthesizer",
         "Position-attenuated 3D spatial audio, Doppler effect, multi-channel mixer (master, music, SFX), WAV/OGG audio decoders, and real-time procedural waveform synth (sine, saw).",
-        "OpenAL / miniaudio / FMOD Audio Engine", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "OpenAL / miniaudio / FMOD Audio Engine", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-18-T03", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Asset Pipeline", "Skeletal Mesh Animation & glTF 2.0 Asset Importer",

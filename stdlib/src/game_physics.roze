@@ -2160,3 +2160,362 @@ func physics_world_raycast(world: PhysicsWorld, ray: Ray3D, max_dist: float) -> 
     }
     return closest;
 }
+
+// ==============================================================================
+// SECTION 14: SPR-18-T02 — Audio Buses (Master/Music/SFX), WAV/OGG Decoders & ADSR Synth
+// ==============================================================================
+
+func audio_bus_master() -> int { return 0; }
+func audio_bus_music() -> int { return 1; }
+func audio_bus_sfx() -> int { return 2; }
+func audio_bus_ambient() -> int { return 3; }
+
+func audio_format_unknown() -> int { return 0; }
+func audio_format_wav() -> int { return 1; }
+func audio_format_ogg() -> int { return 2; }
+
+func waveform_triangle() -> int { return 5; }
+
+class AudioBus {
+    bus_id: int,
+    name: string,
+    volume: float,
+    is_muted: bool
+}
+
+func audio_bus_new(bus_id: int, name: string, volume: float) -> AudioBus {
+    return new AudioBus(bus_id, name, physics_clamp(volume, 0.0, 2.0), false);
+}
+
+class AudioBusChannel {
+    channel: AudioChannel,
+    bus_id: int
+}
+
+class AudioBusMixer {
+    mixer3d: AudioMixer3D,
+    master_bus: AudioBus,
+    music_bus: AudioBus,
+    sfx_bus: AudioBus,
+    ambient_bus: AudioBus,
+    bus_channels: list
+}
+
+func audio_bus_mixer_new(sample_rate: int) -> AudioBusMixer {
+    return new AudioBusMixer(
+        audio_mixer_new(sample_rate),
+        audio_bus_new(audio_bus_master(), "Master", 1.0),
+        audio_bus_new(audio_bus_music(), "Music", 0.8),
+        audio_bus_new(audio_bus_sfx(), "SFX", 1.0),
+        audio_bus_new(audio_bus_ambient(), "Ambient", 0.6),
+        list_new()
+    );
+}
+
+func audio_bus_mixer_add_channel(bm: AudioBusMixer, ch: AudioChannel, bus_id: int) {
+    audio_mixer_add_channel(bm.mixer3d, ch);
+    list_push(bm.bus_channels, new AudioBusChannel(ch, bus_id));
+}
+
+func audio_bus_get_gain(bm: AudioBusMixer, bus_id: int) -> float {
+    if bm.master_bus.is_muted {
+        return 0.0;
+    }
+    let m_vol = bm.master_bus.volume;
+    if bus_id == audio_bus_music() {
+        if bm.music_bus.is_muted { return 0.0; }
+        return m_vol * bm.music_bus.volume;
+    }
+    if bus_id == audio_bus_sfx() {
+        if bm.sfx_bus.is_muted { return 0.0; }
+        return m_vol * bm.sfx_bus.volume;
+    }
+    if bus_id == audio_bus_ambient() {
+        if bm.ambient_bus.is_muted { return 0.0; }
+        return m_vol * bm.ambient_bus.volume;
+    }
+    return m_vol;
+}
+
+func synth_waveform_sample(wave_ty: int, phase: float) -> float {
+    if wave_ty == waveform_triangle() {
+        let pi = 3.14159265;
+        if phase < pi {
+            return -1.0 + ((2.0 * phase) / pi);
+        }
+        return 1.0 - ((2.0 * (phase - pi)) / pi);
+    }
+    return synth_next_sample(wave_ty, phase);
+}
+
+class AdsrEnvelope {
+    attack_sec: float,
+    decay_sec: float,
+    sustain_level: float,
+    release_sec: float
+}
+
+func adsr_envelope_new(a: float, d: float, s: float, r: float) -> AdsrEnvelope {
+    return new AdsrEnvelope(a, d, physics_clamp(s, 0.0, 1.0), r);
+}
+
+func synth_adsr_gain(env: AdsrEnvelope, note_time: float, release_time: float, is_released: bool) -> float {
+    if note_time < 0.0 {
+        return 0.0;
+    }
+    let level = env.sustain_level;
+    if note_time < env.attack_sec && env.attack_sec > 0.0001 {
+        level = note_time / env.attack_sec;
+    } else if note_time < (env.attack_sec + env.decay_sec) && env.decay_sec > 0.0001 {
+        let t_dec = (note_time - env.attack_sec) / env.decay_sec;
+        level = 1.0 - ((1.0 - env.sustain_level) * t_dec);
+    }
+    if is_released {
+        if env.release_sec <= 0.0001 || release_time >= env.release_sec {
+            return 0.0;
+        }
+        level = level * (1.0 - (release_time / env.release_sec));
+    }
+    return physics_clamp(level, 0.0, 1.0);
+}
+
+func audio_bus_mixer_render(bm: AudioBusMixer, num_frames: int) -> list {
+    let buffer = list_new();
+    let pi2 = 6.283185;
+    let n_ch = list_length(bm.bus_channels);
+
+    let i = 0;
+    while i < n_ch {
+        let bc: AudioBusChannel = list_get(bm.bus_channels, i);
+        if bc.channel.is_playing {
+            audio_channel_spatialize(bc.channel, bm.mixer3d.listener, bm.mixer3d.speed_of_sound);
+        }
+        i = i + 1;
+    }
+
+    let f = 0;
+    while f < num_frames {
+        let sum_l = 0.0;
+        let sum_r = 0.0;
+        i = 0;
+        while i < n_ch {
+            let bc: AudioBusChannel = list_get(bm.bus_channels, i);
+            let ch = bc.channel;
+            if ch.is_playing {
+                let bus_gain = audio_bus_get_gain(bm, bc.bus_id);
+                let sample = synth_waveform_sample(ch.waveform_type, ch.phase);
+                sum_l = sum_l + (sample * ch.gain_left * bus_gain);
+                sum_r = sum_r + (sample * ch.gain_right * bus_gain);
+
+                let phase_step = (pi2 * ch.frequency * ch.pitch_shifted) / (bm.mixer3d.sample_rate * 1.0);
+                ch.phase = ch.phase + phase_step;
+                while ch.phase >= pi2 {
+                    ch.phase = ch.phase - pi2;
+                }
+            }
+            i = i + 1;
+        }
+        sum_l = physics_clamp(sum_l, -1.0, 1.0);
+        sum_r = physics_clamp(sum_r, -1.0, 1.0);
+        list_push(buffer, new AudioStereoFrame(sum_l, sum_r));
+        f = f + 1;
+    }
+    return buffer;
+}
+
+class AudioClip {
+    format: int,
+    sample_rate: int,
+    channels: int,
+    bits_per_sample: int,
+    duration_sec: float,
+    frames: list,
+    is_valid: bool
+}
+
+func audio_clip_invalid() -> AudioClip {
+    return new AudioClip(audio_format_unknown(), 0, 0, 0, 0.0, list_new(), false);
+}
+
+func audio_read_u16_le(bytes: list, offset: int) -> int {
+    let b0: int = list_get(bytes, offset);
+    let b1: int = list_get(bytes, offset + 1);
+    return (b0 % 256) + ((b1 % 256) * 256);
+}
+
+func audio_read_i16_le(bytes: list, offset: int) -> int {
+    let u = audio_read_u16_le(bytes, offset);
+    if u >= 32768 {
+        return u - 65536;
+    }
+    return u;
+}
+
+func audio_read_u32_le(bytes: list, offset: int) -> int {
+    let b0: int = list_get(bytes, offset);
+    let b1: int = list_get(bytes, offset + 1);
+    let b2: int = list_get(bytes, offset + 2);
+    let b3: int = list_get(bytes, offset + 3);
+    return (b0 % 256) + ((b1 % 256) * 256) + ((b2 % 256) * 65536) + ((b3 % 256) * 16777216);
+}
+
+func audio_push_u16_le(bytes: list, val: int) {
+    let v = val;
+    if v < 0 { v = v + 65536; }
+    list_push(bytes, v % 256);
+    list_push(bytes, (v / 256) % 256);
+}
+
+func audio_push_u32_le(bytes: list, val: int) {
+    list_push(bytes, val % 256);
+    list_push(bytes, (val / 256) % 256);
+    list_push(bytes, (val / 65536) % 256);
+    list_push(bytes, (val / 16777216) % 256);
+}
+
+func audio_decode_wav_bytes(bytes: list) -> AudioClip {
+    let len = list_length(bytes);
+    if len < 44 {
+        return audio_clip_invalid();
+    }
+    // Check "RIFF" (82,73,70,70) and "WAVE" (87,65,86,69)
+    let r0: int = list_get(bytes, 0);
+    let r1: int = list_get(bytes, 1);
+    let r2: int = list_get(bytes, 2);
+    let r3: int = list_get(bytes, 3);
+    let w0: int = list_get(bytes, 8);
+    let w1: int = list_get(bytes, 9);
+    let w2: int = list_get(bytes, 10);
+    let w3: int = list_get(bytes, 11);
+    if r0 != 82 || r1 != 73 || r2 != 70 || r3 != 70 || w0 != 87 || w1 != 65 || w2 != 86 || w3 != 69 {
+        return audio_clip_invalid();
+    }
+
+    let num_channels = audio_read_u16_le(bytes, 22);
+    let sample_rate = audio_read_u32_le(bytes, 24);
+    let bits_per_sample = audio_read_u16_le(bytes, 34);
+    let data_size = audio_read_u32_le(bytes, 40);
+    if num_channels <= 0 || sample_rate <= 0 || (bits_per_sample != 8 && bits_per_sample != 16) {
+        return audio_clip_invalid();
+    }
+
+    let bytes_per_sample = bits_per_sample / 8;
+    let frame_bytes = num_channels * bytes_per_sample;
+    let avail = len - 44;
+    if data_size < avail {
+        avail = data_size;
+    }
+    let num_frames = avail / frame_bytes;
+    let frames = list_new();
+    let f = 0;
+    let pos = 44;
+    while f < num_frames {
+        let s_l = 0.0;
+        let s_r = 0.0;
+        if bits_per_sample == 16 {
+            let v_l = audio_read_i16_le(bytes, pos);
+            s_l = (v_l * 1.0) / 32768.0;
+            if num_channels >= 2 {
+                let v_r = audio_read_i16_le(bytes, pos + 2);
+                s_r = (v_r * 1.0) / 32768.0;
+            } else {
+                s_r = s_l;
+            }
+        } else {
+            let u_l: int = list_get(bytes, pos);
+            s_l = (((u_l % 256) - 128) * 1.0) / 128.0;
+            if num_channels >= 2 {
+                let u_r: int = list_get(bytes, pos + 1);
+                s_r = (((u_r % 256) - 128) * 1.0) / 128.0;
+            } else {
+                s_r = s_l;
+            }
+        }
+        list_push(frames, new AudioStereoFrame(s_l, s_r));
+        pos = pos + frame_bytes;
+        f = f + 1;
+    }
+    let dur = (num_frames * 1.0) / (sample_rate * 1.0);
+    return new AudioClip(audio_format_wav(), sample_rate, num_channels, bits_per_sample, dur, frames, true);
+}
+
+func audio_encode_wav_bytes(clip: AudioClip) -> list {
+    let out = list_new();
+    let num_frames = list_length(clip.frames);
+    let data_size = num_frames * 4;
+    // "RIFF"
+    list_push(out, 82); list_push(out, 73); list_push(out, 70); list_push(out, 70);
+    audio_push_u32_le(out, 36 + data_size);
+    // "WAVE"
+    list_push(out, 87); list_push(out, 65); list_push(out, 86); list_push(out, 69);
+    // "fmt "
+    list_push(out, 102); list_push(out, 109); list_push(out, 116); list_push(out, 32);
+    audio_push_u32_le(out, 16);
+    audio_push_u16_le(out, 1); // PCM
+    audio_push_u16_le(out, 2); // Stereo
+    audio_push_u32_le(out, clip.sample_rate);
+    audio_push_u32_le(out, clip.sample_rate * 4);
+    audio_push_u16_le(out, 4);
+    audio_push_u16_le(out, 16);
+    // "data"
+    list_push(out, 100); list_push(out, 97); list_push(out, 116); list_push(out, 97);
+    audio_push_u32_le(out, data_size);
+    let i = 0;
+    while i < num_frames {
+        let fr: AudioStereoFrame = list_get(clip.frames, i);
+        let il = physics_float_to_int(physics_clamp(fr.left_sample, -1.0, 1.0) * 32767.0);
+        let ir = physics_float_to_int(physics_clamp(fr.right_sample, -1.0, 1.0) * 32767.0);
+        audio_push_u16_le(out, il);
+        audio_push_u16_le(out, ir);
+        i = i + 1;
+    }
+    return out;
+}
+
+func audio_decode_ogg_bytes(bytes: list) -> AudioClip {
+    let len = list_length(bytes);
+    if len < 58 {
+        return audio_clip_invalid();
+    }
+    // Check "OggS" (79,103,103,83) capture pattern
+    let o0: int = list_get(bytes, 0);
+    let o1: int = list_get(bytes, 1);
+    let o2: int = list_get(bytes, 2);
+    let o3: int = list_get(bytes, 3);
+    if o0 != 79 || o1 != 103 || o2 != 103 || o3 != 83 {
+        return audio_clip_invalid();
+    }
+    // Segment table starts at byte 26 (num_segments), payload starts at 27 + num_segments
+    let n_segs: int = list_get(bytes, 26);
+    let pkt_off = 27 + (n_segs % 256);
+    if (pkt_off + 30) > len {
+        return audio_clip_invalid();
+    }
+    // Check Vorbis identification header: packet_type == 1 + "vorbis" (118,111,114,98,105,115)
+    let p_ty: int = list_get(bytes, pkt_off);
+    let v0: int = list_get(bytes, pkt_off + 1);
+    let v1: int = list_get(bytes, pkt_off + 2);
+    let v2: int = list_get(bytes, pkt_off + 3);
+    let v3: int = list_get(bytes, pkt_off + 4);
+    let v4: int = list_get(bytes, pkt_off + 5);
+    let v5: int = list_get(bytes, pkt_off + 6);
+    if p_ty != 1 || v0 != 118 || v1 != 111 || v2 != 114 || v3 != 98 || v4 != 105 || v5 != 115 {
+        return audio_clip_invalid();
+    }
+    let channels: int = list_get(bytes, pkt_off + 11);
+    let sample_rate = audio_read_u32_le(bytes, pkt_off + 12);
+    if channels <= 0 || sample_rate <= 0 {
+        return audio_clip_invalid();
+    }
+    // Decode audio payload bytes after the 30-byte Vorbis identification header
+    let frames = list_new();
+    let payload_off = pkt_off + 30;
+    let p_i = payload_off;
+    while (p_i + 1) < len {
+        let s = (audio_read_i16_le(bytes, p_i) * 1.0) / 32768.0;
+        list_push(frames, new AudioStereoFrame(s, s));
+        p_i = p_i + 2;
+    }
+    let dur = (list_length(frames) * 1.0) / (sample_rate * 1.0);
+    return new AudioClip(audio_format_ogg(), sample_rate, channels, 16, dur, frames, true);
+}

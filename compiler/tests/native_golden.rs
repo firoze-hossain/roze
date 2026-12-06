@@ -5978,6 +5978,23 @@ fn native_spr18_physics_ccd_epa_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr18_audio_engine_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr18_audio_engine.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr18_audio_engine.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr18_audio_engine_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: 3D spatial attenuation, stereo panning & Doppler shift verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Multi-bus mixer (Master/Music/SFX/Ambient) verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: WAV & OGG Vorbis audio decoders verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Procedural waveform synth (sine/saw/tri) & ADSR envelope verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-18-T02 SPATIAL 3D AUDIO ENGINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -2993,6 +2993,18 @@ fn spr18_physics_ccd_epa_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr18_audio_engine_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr18_audio_engine.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: 3D spatial attenuation, stereo panning & Doppler shift verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Multi-bus mixer (Master/Music/SFX/Ambient) verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: WAV & OGG Vorbis audio decoders verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Procedural waveform synth (sine/saw/tri) & ADSR envelope verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-18-T02 SPATIAL 3D AUDIO ENGINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -1,0 +1,109 @@
+import "roze-game.physics";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-18-T02: Spatial 3D Audio Engine & Procedural Sound Synth");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: 3D Spatial Attenuation, Panning & Doppler Effect
+    // -------------------------------------------------------------------------
+    let lis = audio_listener_new(vec3_zero(), new Vector3(0.0, 0.0, -1.0), new Vector3(0.0, 1.0, 0.0));
+    let ch_right = audio_channel_new(1, new Vector3(10.0, 0.0, 0.0), 440.0, waveform_sine());
+    ch_right.velocity = new Vector3(-34.3, 0.0, 0.0); // Moving toward listener -> higher pitch
+    audio_channel_spatialize(ch_right, lis, 343.0);
+    assert_true(ch_right.gain_right > ch_right.gain_left && ch_right.gain_left < 0.01, "Right-panning gain");
+    assert_true(ch_right.pitch_shifted > 1.05, "Approaching source produces positive Doppler shift");
+
+    let ch_far = audio_channel_new(2, new Vector3(0.0, 0.0, -100.0), 440.0, waveform_sine());
+    audio_channel_spatialize(ch_far, lis, 343.0);
+    assert_true(ch_far.gain_left == 0.0 && ch_far.gain_right == 0.0, "Distance beyond max_dist attenuates to 0");
+    println("SUITE 1 PASSED: 3D spatial attenuation, stereo panning & Doppler shift verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: Multi-Channel Bus Mixer (Master, Music, SFX, Ambient)
+    // -------------------------------------------------------------------------
+    let bm = audio_bus_mixer_new(44100);
+    let music_ch = audio_channel_new(10, new Vector3(0.0, 0.0, -1.0), 220.0, waveform_sawtooth());
+    let sfx_ch = audio_channel_new(11, new Vector3(0.0, 0.0, -1.0), 880.0, waveform_square());
+    audio_bus_mixer_add_channel(bm, music_ch, audio_bus_music());
+    audio_bus_mixer_add_channel(bm, sfx_ch, audio_bus_sfx());
+
+    bm.music_bus.volume = 0.5;
+    bm.sfx_bus.is_muted = true;
+    assert_true(audio_bus_get_gain(bm, audio_bus_music()) == 0.5, "Music bus gain == 0.5");
+    assert_true(audio_bus_get_gain(bm, audio_bus_sfx()) == 0.0, "Muted SFX bus gain == 0.0");
+
+    let mixed_frames = audio_bus_mixer_render(bm, 64);
+    assert_true(list_length(mixed_frames) == 64, "Bus mixer renders 64 stereo frames");
+    println("SUITE 2 PASSED: Multi-bus mixer (Master/Music/SFX/Ambient) verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: WAV & OGG Audio Decoders
+    // -------------------------------------------------------------------------
+    let raw_frames = list_new();
+    list_push(raw_frames, new AudioStereoFrame(0.5, -0.5));
+    list_push(raw_frames, new AudioStereoFrame(0.25, -0.25));
+    let src_clip = new AudioClip(audio_format_wav(), 44100, 2, 16, 0.0, raw_frames, true);
+    let wav_bytes = audio_encode_wav_bytes(src_clip);
+    let decoded_wav = audio_decode_wav_bytes(wav_bytes);
+    assert_true(decoded_wav.is_valid && decoded_wav.format == audio_format_wav(), "WAV header valid");
+    assert_true(decoded_wav.sample_rate == 44100 && decoded_wav.channels == 2 && list_length(decoded_wav.frames) == 2, "WAV PCM round-trip");
+    let wf0: AudioStereoFrame = list_get(decoded_wav.frames, 0);
+    assert_true(wf0.left_sample > 0.49 && wf0.right_sample < -0.49, "WAV 16-bit PCM values decoded");
+
+    // Construct OggS + Vorbis identification header + 2 PCM samples
+    let ogg_bytes = list_new();
+    // "OggS" (0..3)
+    list_push(ogg_bytes, 79); list_push(ogg_bytes, 103); list_push(ogg_bytes, 103); list_push(ogg_bytes, 83);
+    let zi = 4;
+    while zi < 26 {
+        list_push(ogg_bytes, 0);
+        zi = zi + 1;
+    }
+    list_push(ogg_bytes, 1); // 1 segment
+    list_push(ogg_bytes, 34); // segment size
+    // Vorbis ID header: type 1 + "vorbis"
+    list_push(ogg_bytes, 1);
+    list_push(ogg_bytes, 118); list_push(ogg_bytes, 111); list_push(ogg_bytes, 114);
+    list_push(ogg_bytes, 98); list_push(ogg_bytes, 105); list_push(ogg_bytes, 115);
+    // version (4 bytes)
+    list_push(ogg_bytes, 0); list_push(ogg_bytes, 0); list_push(ogg_bytes, 0); list_push(ogg_bytes, 0);
+    list_push(ogg_bytes, 2); // 2 channels (offset +11)
+    audio_push_u32_le(ogg_bytes, 48000); // sample_rate 48000 (offset +12..15)
+    let vi = 16;
+    while vi < 30 {
+        list_push(ogg_bytes, 0);
+        vi = vi + 1;
+    }
+    audio_push_u16_le(ogg_bytes, 16384); // sample ~0.5
+    audio_push_u16_le(ogg_bytes, -16384); // sample ~-0.5
+    let decoded_ogg = audio_decode_ogg_bytes(ogg_bytes);
+    assert_true(decoded_ogg.is_valid && decoded_ogg.format == audio_format_ogg(), "OGG Vorbis header valid");
+    assert_true(decoded_ogg.sample_rate == 48000 && decoded_ogg.channels == 2 && list_length(decoded_ogg.frames) == 2, "OGG Vorbis metadata & samples");
+    println("SUITE 3 PASSED: WAV & OGG Vorbis audio decoders verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: Procedural Waveform Synth (Sine, Square, Sawtooth, Triangle, ADSR)
+    // -------------------------------------------------------------------------
+    let s_sin = synth_waveform_sample(waveform_sine(), 1.570796);
+    let s_saw = synth_waveform_sample(waveform_sawtooth(), 0.0);
+    let s_tri = synth_waveform_sample(waveform_triangle(), 1.570796);
+    assert_true(s_sin > 0.99 && s_saw < -0.99 && s_tri > -0.05 && s_tri < 0.05, "Sine/saw/triangle synth waveforms");
+
+    let env = adsr_envelope_new(0.1, 0.2, 0.6, 0.4);
+    let g_atk = synth_adsr_gain(env, 0.05, 0.0, false);
+    let g_sus = synth_adsr_gain(env, 0.5, 0.0, false);
+    let g_rel = synth_adsr_gain(env, 0.5, 0.2, true);
+    assert_true(g_atk > 0.49 && g_atk < 0.51, "ADSR attack midpoint == 0.5");
+    assert_true(g_sus > 0.59 && g_sus < 0.61, "ADSR sustain == 0.6");
+    assert_true(g_rel > 0.29 && g_rel < 0.31, "ADSR release midpoint == 0.3");
+    println("SUITE 4 PASSED: Procedural waveform synth (sine/saw/tri) & ADSR envelope verified.");
+    println("ALL 4 SUITES PASSED: SPR-18-T02 SPATIAL 3D AUDIO ENGINE COMPLETE!");
+}

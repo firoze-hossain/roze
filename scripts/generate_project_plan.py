@@ -473,7 +473,7 @@ s1_rows = [
     [
         ("SPR-18-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Physics Simulation", "3D Rigid-Body Physics Engine & Collision Detection",
         "Discrete & continuous collision detection (AABB, OBB, Sphere, Capsule), GJK/EPA narrow-phase algorithms, Verlet/Euler symplectic integrators, friction, and raycasting.",
-        "Rapier3D 0.18 & PhysX 5 Rigid Body", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Rapier3D 0.18 & PhysX 5 Rigid Body", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-18-T02", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Audio Systems", "Spatial 3D Audio Engine & Procedural Sound Synthesizer",

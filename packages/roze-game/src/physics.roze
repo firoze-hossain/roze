@@ -1508,3 +1508,655 @@ func physics_benchmark_stress_test() -> PhysicsBenchmarkResult {
         success
     );
 }
+
+// ==============================================================================
+// SECTION 10: SPR-18-T01 — Continuous Collision Detection (CCD / Swept TOI)
+// ==============================================================================
+
+class CcdHit {
+    has_hit: bool,
+    toi: float,
+    normal: Vector3,
+    contact_point: Vector3
+}
+
+func ccd_miss() -> CcdHit {
+    return new CcdHit(false, 1.0, vec3_zero(), vec3_zero());
+}
+
+func ccd_sweep_sphere_sphere(s1: Sphere3D, v1: Vector3, s2: Sphere3D, v2: Vector3, dt: float) -> CcdHit {
+    let rv = vec3_scale(vec3_sub(v1, v2), dt);
+    let dp = vec3_sub(s1.center, s2.center);
+    let r_sum = s1.radius + s2.radius;
+
+    let c = vec3_dot(dp, dp) - (r_sum * r_sum);
+    if c <= 0.0 {
+        let n = vec3_normalize(vec3_sub(s2.center, s1.center));
+        if vec3_dot(n, n) < 0.00001 {
+            n = new Vector3(0.0, 1.0, 0.0);
+        }
+        return new CcdHit(true, 0.0, n, vec3_add(s1.center, vec3_scale(n, s1.radius)));
+    }
+
+    let a = vec3_dot(rv, rv);
+    if a <= 0.000001 {
+        return ccd_miss();
+    }
+    let b = vec3_dot(dp, rv);
+    if b >= 0.0 {
+        return ccd_miss();
+    }
+    let disc = (b * b) - (a * c);
+    if disc < 0.0 {
+        return ccd_miss();
+    }
+    let t = (0.0 - b - game_math_sqrt(disc)) / a;
+    if t < 0.0 || t > 1.0 {
+        return ccd_miss();
+    }
+    let c1_t = vec3_add(s1.center, vec3_scale(v1, dt * t));
+    let c2_t = vec3_add(s2.center, vec3_scale(v2, dt * t));
+    let n_hit = vec3_normalize(vec3_sub(c2_t, c1_t));
+    let pt = vec3_add(c1_t, vec3_scale(n_hit, s1.radius));
+    return new CcdHit(true, t, n_hit, pt);
+}
+
+func ccd_sweep_aabb_aabb(a: AABB3D, va: Vector3, b: AABB3D, vb: Vector3, dt: float) -> CcdHit {
+    if aabb_intersects_aabb(a, b) {
+        let m = collision_aabb_aabb(a, b);
+        return new CcdHit(true, 0.0, m.normal, m.contact_point);
+    }
+    let rv = vec3_scale(vec3_sub(va, vb), dt);
+    let t_enter = 0.0;
+    let t_exit = 1.0;
+    let hit_nx = 0.0;
+    let hit_ny = 0.0;
+    let hit_nz = 0.0;
+
+    // X slab
+    if physics_abs(rv.x) < 0.000001 {
+        if a.max_pt.x < b.min_pt.x || a.min_pt.x > b.max_pt.x {
+            return ccd_miss();
+        }
+    } else {
+        let inv_x = 1.0 / rv.x;
+        let t1 = (b.min_pt.x - a.max_pt.x) * inv_x;
+        let t2 = (b.max_pt.x - a.min_pt.x) * inv_x;
+        let nx = 1.0;
+        if rv.x < 0.0 {
+            let tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+            nx = -1.0;
+        }
+        if t1 > t_enter {
+            t_enter = t1;
+            hit_nx = nx;
+            hit_ny = 0.0;
+            hit_nz = 0.0;
+        }
+        if t2 < t_exit {
+            t_exit = t2;
+        }
+        if t_enter > t_exit {
+            return ccd_miss();
+        }
+    }
+
+    // Y slab
+    if physics_abs(rv.y) < 0.000001 {
+        if a.max_pt.y < b.min_pt.y || a.min_pt.y > b.max_pt.y {
+            return ccd_miss();
+        }
+    } else {
+        let inv_y = 1.0 / rv.y;
+        let t1 = (b.min_pt.y - a.max_pt.y) * inv_y;
+        let t2 = (b.max_pt.y - a.min_pt.y) * inv_y;
+        let ny = 1.0;
+        if rv.y < 0.0 {
+            let tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+            ny = -1.0;
+        }
+        if t1 > t_enter {
+            t_enter = t1;
+            hit_nx = 0.0;
+            hit_ny = ny;
+            hit_nz = 0.0;
+        }
+        if t2 < t_exit {
+            t_exit = t2;
+        }
+        if t_enter > t_exit {
+            return ccd_miss();
+        }
+    }
+
+    // Z slab
+    if physics_abs(rv.z) < 0.000001 {
+        if a.max_pt.z < b.min_pt.z || a.min_pt.z > b.max_pt.z {
+            return ccd_miss();
+        }
+    } else {
+        let inv_z = 1.0 / rv.z;
+        let t1 = (b.min_pt.z - a.max_pt.z) * inv_z;
+        let t2 = (b.max_pt.z - a.min_pt.z) * inv_z;
+        let nz = 1.0;
+        if rv.z < 0.0 {
+            let tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+            nz = -1.0;
+        }
+        if t1 > t_enter {
+            t_enter = t1;
+            hit_nx = 0.0;
+            hit_ny = 0.0;
+            hit_nz = nz;
+        }
+        if t2 < t_exit {
+            t_exit = t2;
+        }
+        if t_enter > t_exit {
+            return ccd_miss();
+        }
+    }
+
+    if t_enter < 0.0 || t_enter > 1.0 {
+        return ccd_miss();
+    }
+    let a_center = new Vector3(
+        (a.min_pt.x + a.max_pt.x) * 0.5,
+        (a.min_pt.y + a.max_pt.y) * 0.5,
+        (a.min_pt.z + a.max_pt.z) * 0.5
+    );
+    let contact = vec3_add(a_center, vec3_scale(va, dt * t_enter));
+    return new CcdHit(true, t_enter, new Vector3(hit_nx, hit_ny, hit_nz), contact);
+}
+
+func ccd_sweep_sphere_aabb(s: Sphere3D, vel: Vector3, box: AABB3D, dt: float) -> CcdHit {
+    let expanded = aabb_new(
+        new Vector3(box.min_pt.x - s.radius, box.min_pt.y - s.radius, box.min_pt.z - s.radius),
+        new Vector3(box.max_pt.x + s.radius, box.max_pt.y + s.radius, box.max_pt.z + s.radius)
+    );
+    let move = vec3_scale(vel, dt);
+    let move_len = vec3_length(move);
+    if move_len <= 0.000001 {
+        let closest = new Vector3(
+            physics_clamp(s.center.x, box.min_pt.x, box.max_pt.x),
+            physics_clamp(s.center.y, box.min_pt.y, box.max_pt.y),
+            physics_clamp(s.center.z, box.min_pt.z, box.max_pt.z)
+        );
+        let diff = vec3_sub(s.center, closest);
+        if vec3_dot(diff, diff) <= (s.radius * s.radius) {
+            return new CcdHit(true, 0.0, vec3_normalize(vec3_scale(diff, -1.0)), closest);
+        }
+        return ccd_miss();
+    }
+    let ray = ray_new(s.center, vec3_scale(move, 1.0 / move_len), move_len);
+    let hit = ray_cast_aabb(ray, expanded);
+    if !hit.hit || hit.distance > move_len {
+        return ccd_miss();
+    }
+    let toi = hit.distance / move_len;
+    let pt = vec3_add(hit.point, vec3_scale(hit.normal, 0.0 - s.radius));
+    return new CcdHit(true, toi, vec3_scale(hit.normal, -1.0), pt);
+}
+
+func ccd_advance_body_to_toi(body: PhysicsBody, hit: CcdHit, dt: float) {
+    if body.is_static || !hit.has_hit {
+        return;
+    }
+    let safe_toi = physics_clamp(hit.toi - 0.001, 0.0, 1.0);
+    body.position = vec3_add(body.position, vec3_scale(body.linear_velocity, dt * safe_toi));
+}
+
+// ==============================================================================
+// SECTION 11: General Convex Hull GJK & EPA (Expanding Polytope Algorithm)
+// ==============================================================================
+
+class ConvexHull {
+    vertices: list
+}
+
+func convex_hull_new() -> ConvexHull {
+    return new ConvexHull(list_new());
+}
+
+func convex_hull_add_vertex(hull: ConvexHull, v: Vector3) {
+    list_push(hull.vertices, v);
+}
+
+func convex_hull_from_box(center: Vector3, ext: Vector3) -> ConvexHull {
+    let h = convex_hull_new();
+    convex_hull_add_vertex(h, new Vector3(center.x - ext.x, center.y - ext.y, center.z - ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x + ext.x, center.y - ext.y, center.z - ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x - ext.x, center.y + ext.y, center.z - ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x + ext.x, center.y + ext.y, center.z - ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x - ext.x, center.y - ext.y, center.z + ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x + ext.x, center.y - ext.y, center.z + ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x - ext.x, center.y + ext.y, center.z + ext.z));
+    convex_hull_add_vertex(h, new Vector3(center.x + ext.x, center.y + ext.y, center.z + ext.z));
+    return h;
+}
+
+func gjk_support_hull(hull: ConvexHull, d: Vector3) -> Vector3 {
+    let n = list_length(hull.vertices);
+    if n == 0 {
+        return vec3_zero();
+    }
+    let best: Vector3 = list_get(hull.vertices, 0);
+    let best_dot = vec3_dot(best, d);
+    let i = 1;
+    while i < n {
+        let v: Vector3 = list_get(hull.vertices, i);
+        let vd = vec3_dot(v, d);
+        if vd > best_dot {
+            best_dot = vd;
+            best = v;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+func gjk_support_capsule(cap: Capsule3D, d: Vector3) -> Vector3 {
+    let norm_d = vec3_normalize(d);
+    let base_pt = cap.p0;
+    if vec3_dot(cap.p1, norm_d) > vec3_dot(cap.p0, norm_d) {
+        base_pt = cap.p1;
+    }
+    return vec3_add(base_pt, vec3_scale(norm_d, cap.radius));
+}
+
+func gjk_support_minkowski_hulls(h1: ConvexHull, h2: ConvexHull, d: Vector3) -> Vector3 {
+    let s1 = gjk_support_hull(h1, d);
+    let s2 = gjk_support_hull(h2, vec3_scale(d, -1.0));
+    return vec3_sub(s1, s2);
+}
+
+class GjkSimplexResult {
+    has_collision: bool,
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    d: Vector3
+}
+
+func gjk_same_dir(dir: Vector3, ao: Vector3) -> bool {
+    return vec3_dot(dir, ao) > 0.0;
+}
+
+func gjk_intersect_hulls(h1: ConvexHull, h2: ConvexHull) -> GjkSimplexResult {
+    let d = new Vector3(1.0, 0.0, 0.0);
+    let s0 = gjk_support_minkowski_hulls(h1, h2, d);
+    let pts = list_new();
+    list_push(pts, s0);
+    d = vec3_scale(s0, -1.0);
+
+    let iter = 0;
+    while iter < 32 {
+        if vec3_dot(d, d) < 0.0000001 {
+            d = new Vector3(0.0, 1.0, 0.0);
+        }
+        let a = gjk_support_minkowski_hulls(h1, h2, d);
+        if vec3_dot(a, d) < 0.0 {
+            return new GjkSimplexResult(false, vec3_zero(), vec3_zero(), vec3_zero(), vec3_zero());
+        }
+        list_push(pts, a);
+
+        let n = list_length(pts);
+        if n == 2 {
+            let pB: Vector3 = list_get(pts, 0);
+            let pA: Vector3 = list_get(pts, 1);
+            let ab = vec3_sub(pB, pA);
+            let ao = vec3_scale(pA, -1.0);
+            if gjk_same_dir(ab, ao) {
+                d = vec3_cross(vec3_cross(ab, ao), ab);
+                if vec3_dot(d, d) < 0.000001 {
+                    d = new Vector3(0.0 - ab.y, ab.x, ab.z);
+                }
+            } else {
+                list_clear(pts);
+                list_push(pts, pA);
+                d = ao;
+            }
+        } else if n == 3 {
+            let pC: Vector3 = list_get(pts, 0);
+            let pB: Vector3 = list_get(pts, 1);
+            let pA: Vector3 = list_get(pts, 2);
+            let ab = vec3_sub(pB, pA);
+            let ac = vec3_sub(pC, pA);
+            let abc = vec3_cross(ab, ac);
+            let ao = vec3_scale(pA, -1.0);
+            if gjk_same_dir(vec3_cross(abc, ac), ao) {
+                if gjk_same_dir(ac, ao) {
+                    list_clear(pts);
+                    list_push(pts, pC);
+                    list_push(pts, pA);
+                    d = vec3_cross(vec3_cross(ac, ao), ac);
+                } else {
+                    list_clear(pts);
+                    list_push(pts, pB);
+                    list_push(pts, pA);
+                    d = vec3_cross(vec3_cross(ab, ao), ab);
+                }
+            } else if gjk_same_dir(vec3_cross(ab, abc), ao) {
+                list_clear(pts);
+                list_push(pts, pB);
+                list_push(pts, pA);
+                d = vec3_cross(vec3_cross(ab, ao), ab);
+            } else if gjk_same_dir(abc, ao) {
+                d = abc;
+            } else {
+                list_clear(pts);
+                list_push(pts, pB);
+                list_push(pts, pC);
+                list_push(pts, pA);
+                d = vec3_scale(abc, -1.0);
+            }
+        } else if n == 4 {
+            let pD: Vector3 = list_get(pts, 0);
+            let pC: Vector3 = list_get(pts, 1);
+            let pB: Vector3 = list_get(pts, 2);
+            let pA: Vector3 = list_get(pts, 3);
+
+            let ab = vec3_sub(pB, pA);
+            let ac = vec3_sub(pC, pA);
+            let ad = vec3_sub(pD, pA);
+            let ao = vec3_scale(pA, -1.0);
+
+            let abc = vec3_cross(ab, ac);
+            let acd = vec3_cross(ac, ad);
+            let adb = vec3_cross(ad, ab);
+
+            if gjk_same_dir(abc, ao) {
+                list_clear(pts);
+                list_push(pts, pC);
+                list_push(pts, pB);
+                list_push(pts, pA);
+                d = abc;
+            } else if gjk_same_dir(acd, ao) {
+                list_clear(pts);
+                list_push(pts, pD);
+                list_push(pts, pC);
+                list_push(pts, pA);
+                d = acd;
+            } else if gjk_same_dir(adb, ao) {
+                list_clear(pts);
+                list_push(pts, pB);
+                list_push(pts, pD);
+                list_push(pts, pA);
+                d = adb;
+            } else {
+                return new GjkSimplexResult(true, pA, pB, pC, pD);
+            }
+        }
+        iter = iter + 1;
+    }
+    return new GjkSimplexResult(false, vec3_zero(), vec3_zero(), vec3_zero(), vec3_zero());
+}
+
+class EpaFace {
+    a: Vector3,
+    b: Vector3,
+    c: Vector3,
+    normal: Vector3,
+    distance: float
+}
+
+func epa_make_face(a: Vector3, b: Vector3, c: Vector3) -> EpaFace {
+    let ab = vec3_sub(b, a);
+    let ac = vec3_sub(c, a);
+    let n = vec3_normalize(vec3_cross(ab, ac));
+    let d = vec3_dot(n, a);
+    if d < 0.0 {
+        n = vec3_scale(n, -1.0);
+        d = 0.0 - d;
+        return new EpaFace(a, c, b, n, d);
+    }
+    return new EpaFace(a, b, c, n, d);
+}
+
+class EpaEdge {
+    a: Vector3,
+    b: Vector3
+}
+
+func epa_vec3_eq(u: Vector3, v: Vector3) -> bool {
+    let diff = vec3_sub(u, v);
+    return vec3_dot(diff, diff) < 0.000001;
+}
+
+func epa_add_if_unique_edge(edges: list, a: Vector3, b: Vector3) {
+    let n = list_length(edges);
+    let i = 0;
+    let found = false;
+    while i < n && !found {
+        let e: EpaEdge = list_get(edges, i);
+        if epa_vec3_eq(e.a, b) && epa_vec3_eq(e.b, a) {
+            list_remove(edges, i);
+            found = true;
+        }
+        i = i + 1;
+    }
+    if !found {
+        list_push(edges, new EpaEdge(a, b));
+    }
+}
+
+func epa_penetration_depth(h1: ConvexHull, h2: ConvexHull, simplex: GjkSimplexResult) -> ContactManifold {
+    if !simplex.has_collision {
+        return manifold_none();
+    }
+    let faces = list_new();
+    list_push(faces, epa_make_face(simplex.a, simplex.b, simplex.c));
+    list_push(faces, epa_make_face(simplex.a, simplex.c, simplex.d));
+    list_push(faces, epa_make_face(simplex.a, simplex.d, simplex.b));
+    list_push(faces, epa_make_face(simplex.b, simplex.d, simplex.c));
+
+    let best_normal = new Vector3(0.0, 1.0, 0.0);
+    let best_dist = 0.0;
+    let converged = false;
+
+    let iter = 0;
+    while iter < 24 && !converged {
+        let nf = list_length(faces);
+        if nf == 0 {
+            converged = true;
+        } else {
+            let min_idx = 0;
+            let first_f: EpaFace = list_get(faces, 0);
+            let min_dist = first_f.distance;
+            let fi = 1;
+            while fi < nf {
+                let f: EpaFace = list_get(faces, fi);
+                if f.distance < min_dist {
+                    min_dist = f.distance;
+                    min_idx = fi;
+                }
+                fi = fi + 1;
+            }
+
+            let closest: EpaFace = list_get(faces, min_idx);
+            best_normal = closest.normal;
+            best_dist = closest.distance;
+
+            let p = gjk_support_minkowski_hulls(h1, h2, closest.normal);
+            let s_dist = vec3_dot(p, closest.normal);
+            if (s_dist - min_dist) < 0.001 {
+                best_dist = s_dist;
+                converged = true;
+            } else {
+                let loose_edges = list_new();
+                let new_faces = list_new();
+                let fj = 0;
+                while fj < nf {
+                    let f: EpaFace = list_get(faces, fj);
+                    if vec3_dot(f.normal, vec3_sub(p, f.a)) > 0.0 {
+                        epa_add_if_unique_edge(loose_edges, f.a, f.b);
+                        epa_add_if_unique_edge(loose_edges, f.b, f.c);
+                        epa_add_if_unique_edge(loose_edges, f.c, f.a);
+                    } else {
+                        list_push(new_faces, f);
+                    }
+                    fj = fj + 1;
+                }
+                let ne = list_length(loose_edges);
+                let ei = 0;
+                while ei < ne {
+                    let edge: EpaEdge = list_get(loose_edges, ei);
+                    list_push(new_faces, epa_make_face(edge.a, edge.b, p));
+                    ei = ei + 1;
+                }
+                faces = new_faces;
+            }
+        }
+        iter = iter + 1;
+    }
+    return manifold_new(best_normal, best_dist, vec3_scale(best_normal, best_dist * 0.5));
+}
+
+// ==============================================================================
+// SECTION 12: Verlet & Symplectic Euler Integrators
+// ==============================================================================
+
+class VerletBody {
+    id: int,
+    position: Vector3,
+    prev_position: Vector3,
+    acceleration: Vector3,
+    inv_mass: float,
+    damping: float,
+    is_static: bool
+}
+
+func verlet_body_new(id: int, pos: Vector3, mass: float, damping: float) -> VerletBody {
+    let inv_m = 0.0;
+    let stat = true;
+    if mass > 0.0 {
+        inv_m = 1.0 / mass;
+        stat = false;
+    }
+    return new VerletBody(id, pos, pos, vec3_zero(), inv_m, physics_clamp(damping, 0.0, 1.0), stat);
+}
+
+func verlet_body_apply_force(vb: VerletBody, force: Vector3) {
+    if vb.is_static {
+        return;
+    }
+    vb.acceleration = vec3_add(vb.acceleration, vec3_scale(force, vb.inv_mass));
+}
+
+func verlet_body_step(vb: VerletBody, gravity: Vector3, dt: float) {
+    if vb.is_static {
+        return;
+    }
+    let vel = vec3_scale(vec3_sub(vb.position, vb.prev_position), 1.0 - vb.damping);
+    let total_acc = vec3_add(vb.acceleration, gravity);
+    let next_pos = vec3_add(vec3_add(vb.position, vel), vec3_scale(total_acc, dt * dt));
+    vb.prev_position = vb.position;
+    vb.position = next_pos;
+    vb.acceleration = vec3_zero();
+}
+
+func verlet_distance_constraint(b1: VerletBody, b2: VerletBody, rest_len: float, stiffness: float) {
+    let delta = vec3_sub(b2.position, b1.position);
+    let dist = vec3_length(delta);
+    if dist <= 0.00001 {
+        return;
+    }
+    let diff = ((dist - rest_len) / dist) * stiffness;
+    let inv_sum = b1.inv_mass + b2.inv_mass;
+    if inv_sum <= 0.0 {
+        return;
+    }
+    let corr = vec3_scale(delta, diff / inv_sum);
+    if !b1.is_static {
+        b1.position = vec3_add(b1.position, vec3_scale(corr, b1.inv_mass));
+    }
+    if !b2.is_static {
+        b2.position = vec3_sub(b2.position, vec3_scale(corr, b2.inv_mass));
+    }
+}
+
+func physics_body_integrate_symplectic_euler(body: PhysicsBody, gravity: Vector3, dt: float) {
+    physics_body_integrate(body, gravity, dt);
+}
+
+// ==============================================================================
+// SECTION 13: Capsule Raycasting & PhysicsWorld Raycast Query
+// ==============================================================================
+
+func ray_cast_capsule(ray: Ray3D, cap: Capsule3D) -> RaycastHit {
+    // Sample closest approach along capsule segment or test end spheres + cylinder
+    let best_hit = raycast_miss();
+    let s0 = ray_cast_sphere(ray, sphere_new(cap.p0, cap.radius));
+    if s0.hit {
+        best_hit = s0;
+    }
+    let s1 = ray_cast_sphere(ray, sphere_new(cap.p1, cap.radius));
+    if s1.hit && (!best_hit.hit || s1.distance < best_hit.distance) {
+        best_hit = s1;
+    }
+
+    let ab = vec3_sub(cap.p1, cap.p0);
+    let ao = vec3_sub(ray.origin, cap.p0);
+    let ab_dot_ab = vec3_dot(ab, ab);
+    if ab_dot_ab > 0.00001 {
+        let ab_dot_d = vec3_dot(ab, ray.direction);
+        let ab_dot_ao = vec3_dot(ab, ao);
+
+        let d_perp = vec3_sub(ray.direction, vec3_scale(ab, ab_dot_d / ab_dot_ab));
+        let ao_perp = vec3_sub(ao, vec3_scale(ab, ab_dot_ao / ab_dot_ab));
+
+        let a = vec3_dot(d_perp, d_perp);
+        let b = 2.0 * vec3_dot(d_perp, ao_perp);
+        let c = vec3_dot(ao_perp, ao_perp) - (cap.radius * cap.radius);
+        let disc = (b * b) - (4.0 * a * c);
+        if a > 0.000001 && disc >= 0.0 {
+            let t = (0.0 - b - game_math_sqrt(disc)) / (2.0 * a);
+            if t >= 0.0 {
+                let hit_pt = vec3_add(ray.origin, vec3_scale(ray.direction, t));
+                let m = vec3_dot(vec3_sub(hit_pt, cap.p0), ab) / ab_dot_ab;
+                if m >= 0.0 && m <= 1.0 {
+                    if !best_hit.hit || t < best_hit.distance {
+                        let axis_pt = vec3_add(cap.p0, vec3_scale(ab, m));
+                        let norm = vec3_normalize(vec3_sub(hit_pt, axis_pt));
+                        best_hit = raycast_hit(t, hit_pt, norm, -1);
+                    }
+                }
+            }
+        }
+    }
+    return best_hit;
+}
+
+func physics_world_raycast(world: PhysicsWorld, ray: Ray3D, max_dist: float) -> RaycastHit {
+    let closest = raycast_miss();
+    let n = list_length(world.bodies);
+    let i = 0;
+    while i < n {
+        let body: PhysicsBody = list_get(world.bodies, i);
+        let hit = raycast_miss();
+        if body.body_type == body_type_sphere() {
+            hit = ray_cast_sphere(ray, sphere_new(body.position, body.sphere_radius));
+        } else if body.body_type == body_type_box() {
+            hit = ray_cast_aabb(ray, aabb_from_center_extents(body.position, body.box_half_extents));
+        } else if body.body_type == body_type_capsule() {
+            let p0 = new Vector3(body.position.x, body.position.y - body.capsule_half_height, body.position.z);
+            let p1 = new Vector3(body.position.x, body.position.y + body.capsule_half_height, body.position.z);
+            hit = ray_cast_capsule(ray, capsule_new(p0, p1, body.capsule_radius));
+        } else if body.body_type == body_type_plane() {
+            hit = ray_cast_plane(ray, plane_new(body.plane_normal, body.position));
+        }
+        if hit.hit && hit.distance <= max_dist {
+            if !closest.hit || hit.distance < closest.distance {
+                closest = raycast_hit(hit.distance, hit.point, hit.normal, body.id);
+            }
+        }
+        i = i + 1;
+    }
+    return closest;
+}

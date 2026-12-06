@@ -5961,6 +5961,23 @@ fn native_spr17_pbr_postprocess_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr18_physics_ccd_epa_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr18_physics_ccd_epa.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr18_physics_ccd_epa.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr18_physics_ccd_epa_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Continuous Collision Detection (Swept Sphere/AABB TOI) verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: GJK convex hull intersection & EPA penetration depth verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Verlet distance constraints & Symplectic Euler integrator verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Capsule raycasting & PhysicsWorld raycast query verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-18-T01 3D RIGID-BODY PHYSICS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

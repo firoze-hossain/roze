@@ -1,0 +1,94 @@
+import "roze-game.physics";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-18-T01: 3D Rigid-Body Physics, CCD, GJK/EPA, Verlet & Raycast");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Continuous Collision Detection (CCD / Swept TOI)
+    // -------------------------------------------------------------------------
+    let s1 = sphere_new(new Vector3(-10.0, 0.0, 0.0), 1.0);
+    let s2 = sphere_new(new Vector3(0.0, 0.0, 0.0), 1.0);
+    let ccd_ss = ccd_sweep_sphere_sphere(s1, new Vector3(20.0, 0.0, 0.0), s2, vec3_zero(), 1.0);
+    assert_true(ccd_ss.has_hit && ccd_ss.toi > 0.35 && ccd_ss.toi < 0.45, "Swept sphere-sphere TOI ~0.4");
+
+    let box_a = aabb_from_center_extents(new Vector3(-10.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let box_b = aabb_from_center_extents(new Vector3(0.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let ccd_aa = ccd_sweep_aabb_aabb(box_a, new Vector3(20.0, 0.0, 0.0), box_b, vec3_zero(), 1.0);
+    assert_true(ccd_aa.has_hit && ccd_aa.toi > 0.39 && ccd_aa.toi < 0.41, "Swept AABB-AABB TOI == 0.4");
+
+    let ccd_sa = ccd_sweep_sphere_aabb(s1, new Vector3(20.0, 0.0, 0.0), box_b, 1.0);
+    assert_true(ccd_sa.has_hit && ccd_sa.toi > 0.39 && ccd_sa.toi < 0.41, "Swept sphere-AABB TOI == 0.4");
+
+    let fast_body = physics_body_sphere(1, new Vector3(-10.0, 0.0, 0.0), 1.0, 1.0);
+    fast_body.linear_velocity = new Vector3(20.0, 0.0, 0.0);
+    ccd_advance_body_to_toi(fast_body, ccd_aa, 1.0);
+    assert_true(fast_body.position.x < -1.9 && fast_body.position.x > -2.1, "CCD advances body safely to TOI");
+    println("SUITE 1 PASSED: Continuous Collision Detection (Swept Sphere/AABB TOI) verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: General Convex Hull GJK & EPA Narrow-Phase Penetration
+    // -------------------------------------------------------------------------
+    let h1 = convex_hull_from_box(new Vector3(0.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let h2 = convex_hull_from_box(new Vector3(1.5, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let h3 = convex_hull_from_box(new Vector3(5.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+
+    let gjk_hit = gjk_intersect_hulls(h1, h2);
+    let gjk_miss = gjk_intersect_hulls(h1, h3);
+    assert_true(gjk_hit.has_collision && !gjk_miss.has_collision, "GJK hull intersection vs separation");
+
+    let epa_manifold = epa_penetration_depth(h1, h2, gjk_hit);
+    assert_true(epa_manifold.has_collision, "EPA returns valid contact manifold");
+    assert_true(epa_manifold.penetration > 0.45 && epa_manifold.penetration < 0.55, "EPA penetration depth ~0.5");
+
+    let cap = capsule_new(new Vector3(0.0, -1.0, 0.0), new Vector3(0.0, 1.0, 0.0), 0.5);
+    let cap_sup = gjk_support_capsule(cap, new Vector3(0.0, 1.0, 0.0));
+    assert_true(cap_sup.y > 1.49, "Capsule support function reaches top hemisphere");
+    println("SUITE 2 PASSED: GJK convex hull intersection & EPA penetration depth verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: Verlet & Symplectic Euler Integrators + Friction
+    // -------------------------------------------------------------------------
+    let vb1 = verlet_body_new(1, new Vector3(0.0, 10.0, 0.0), 0.0, 0.01);
+    let vb2 = verlet_body_new(2, new Vector3(2.0, 10.0, 0.0), 1.0, 0.01);
+    let step_i = 0;
+    while step_i < 20 {
+        verlet_body_step(vb2, new Vector3(0.0, -9.81, 0.0), 0.016);
+        verlet_distance_constraint(vb1, vb2, 2.0, 1.0);
+        step_i = step_i + 1;
+    }
+    let rope_len = vec3_length(vec3_sub(vb2.position, vb1.position));
+    assert_true(vb2.position.y < 10.0 && rope_len > 1.99 && rope_len < 2.01, "Verlet pendulum + distance constraint");
+
+    let sym_body = physics_body_box(2, new Vector3(0.0, 5.0, 0.0), new Vector3(1.0, 1.0, 1.0), 2.0);
+    sym_body.friction = 0.6;
+    physics_body_integrate_symplectic_euler(sym_body, new Vector3(0.0, -9.81, 0.0), 0.1);
+    assert_true(sym_body.linear_velocity.y < -0.9 && sym_body.position.y < 5.0, "Symplectic Euler integration");
+    println("SUITE 3 PASSED: Verlet distance constraints & Symplectic Euler integrator verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: Capsule Raycasting & PhysicsWorld Raycast Query
+    // -------------------------------------------------------------------------
+    let cap_ray = ray_new(new Vector3(-5.0, 0.0, 0.0), new Vector3(1.0, 0.0, 0.0), 100.0);
+    let cap_hit = ray_cast_capsule(cap_ray, cap);
+    assert_true(cap_hit.hit && cap_hit.distance > 4.49 && cap_hit.distance < 4.51, "Capsule raycast distance == 4.5");
+
+    let world = physics_world_new();
+    let wb1 = physics_body_sphere(101, new Vector3(0.0, 0.0, -10.0), 1.0, 1.0);
+    let wb2 = physics_body_box(102, new Vector3(0.0, 0.0, -5.0), new Vector3(1.0, 1.0, 1.0), 1.0);
+    physics_world_add_body(world, wb1);
+    physics_world_add_body(world, wb2);
+
+    let world_ray = ray_new(new Vector3(0.0, 0.0, 0.0), new Vector3(0.0, 0.0, -1.0), 50.0);
+    let w_hit = physics_world_raycast(world, world_ray, 50.0);
+    assert_true(w_hit.hit && w_hit.body_id == 102 && w_hit.distance > 3.99 && w_hit.distance < 4.01, "World raycast hits closest body 102 at dist 4.0");
+    println("SUITE 4 PASSED: Capsule raycasting & PhysicsWorld raycast query verified.");
+    println("ALL 4 SUITES PASSED: SPR-18-T01 3D RIGID-BODY PHYSICS COMPLETE!");
+}

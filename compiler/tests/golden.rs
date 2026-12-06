@@ -2981,6 +2981,18 @@ fn spr17_pbr_postprocess_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr18_physics_ccd_epa_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr18_physics_ccd_epa.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Continuous Collision Detection (Swept Sphere/AABB TOI) verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: GJK convex hull intersection & EPA penetration depth verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Verlet distance constraints & Symplectic Euler integrator verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Capsule raycasting & PhysicsWorld raycast query verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-18-T01 3D RIGID-BODY PHYSICS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

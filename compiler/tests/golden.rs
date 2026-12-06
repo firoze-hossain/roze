@@ -3029,6 +3029,16 @@ fn spr19_scene_imgui_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr19_stress_10k_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr19_stress_10k.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Total Entities: 10000"));
+    assert!(stdout.contains("Total Draw Calls: 300000"));
+    assert!(stdout.contains("SPR-19-T02 10K STRESS BENCHMARK COMPLETE & VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

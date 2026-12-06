@@ -6029,6 +6029,21 @@ fn native_spr19_scene_imgui_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr19_stress_10k_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr19_stress_10k.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr19_stress_10k.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr19_stress_10k_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Total Entities: 10000"));
+    assert!(stdout.contains("Total Draw Calls: 300000"));
+    assert!(stdout.contains("SPR-19-T02 10K STRESS BENCHMARK COMPLETE & VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

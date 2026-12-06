@@ -458,7 +458,7 @@ s1_rows = [
     [
         ("SPR-17-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 17 (W33-W34)", 7), "Game Architecture", "High-Performance Archetype & Sparse-Set ECS Engine",
         "Data-oriented Entity Component System: Archetype tables, sparse-set fast lookup, parallel system scheduling, query filters (With, Without, Changed), zero-allocation iterators.",
-        "Bevy ECS 0.15 & Flecs Data-Oriented ECS", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Bevy ECS 0.15 & Flecs Data-Oriented ECS", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-17-T02", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 17 (W33-W34)", 7), "3D Graphics", "3D Forward/Deferred Graphics Pipeline & Shaders",

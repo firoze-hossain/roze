@@ -449,9 +449,9 @@ s1_rows = [
         "OWASP ZAP / Burp Suite Pro / AFL++", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
-        ("SPR-16-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 16 (W31-W32)", 6), "Milestone Gate G4", "Cybersecurity & Offensive Tooling Gate",
-        "Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and cryptographic integrity verification in pure Roze.",
-        "Scapy / Metasploit / Radare2 Parity Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        ("SPR-16-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 16 (W31-W32)", 6), "Milestone Gate G4", "Cybersecurity & Defensive Analysis Gate",
+        "End-to-end validation of raw socket ring buffers, Scapy-class DSL, 100k pps port/service discovery, ELF/multi-arch disassembly & CFG, defensive memory forensics & ROP surface analysis, and cryptographic integrity in pure Roze.",
+        "Scapy / Nmap / Radare2 / Volatility Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 5: 3D GAME ENGINE & MULTIMEDIA: ROZEENGINE (W33-W40 / Sprints 17-20)

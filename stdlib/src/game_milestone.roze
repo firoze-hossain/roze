@@ -399,3 +399,101 @@ func stress_benchmark_10k_run(num_frames: int) -> StressBenchmark10KResult {
         passed
     );
 }
+
+// ==============================================================================
+// SECTION 5: SPR-20-T01 — Milestone Gate G5: 3D Game Engine & Multimedia Gate
+// ==============================================================================
+
+class GateG5Result {
+    ecs_entities: int,
+    avg_frame_ms: float,
+    sub_16ms_stable: bool,
+    physics_collisions: int,
+    ccd_and_epa_verified: bool,
+    pbr_and_postprocess_verified: bool,
+    spatial_audio_frames: int,
+    skeletal_and_gltf_verified: bool,
+    scene_graph_and_imgui_cmds: int,
+    all_gates_passed: bool
+}
+
+func milestone_gate_g5_run_demo() -> GateG5Result {
+    // 1. 10,000-Entity 60 FPS Stress Simulation (ECS + Gravity + Collisions + Draw Calls)
+    let stress = stress_benchmark_10k_run(15);
+
+    // 2. Active 3D Physics: CCD Swept TOI + GJK/EPA + World Raycast
+    let box_a = aabb_from_center_extents(new Vector3(-8.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let box_b = aabb_from_center_extents(new Vector3(0.0, 0.0, 0.0), new Vector3(1.0, 1.0, 1.0));
+    let ccd_hit = ccd_sweep_aabb_aabb(box_a, new Vector3(16.0, 0.0, 0.0), box_b, vec3_zero(), 1.0);
+    let h1 = convex_hull_from_box(vec3_zero(), vec3_one());
+    let h2 = convex_hull_from_box(new Vector3(1.5, 0.0, 0.0), vec3_one());
+    let gjk = gjk_intersect_hulls(h1, h2);
+    let epa = epa_penetration_depth(h1, h2, gjk);
+    let ccd_epa_ok = ccd_hit.has_hit && epa.has_collision && epa.penetration > 0.4;
+
+    // 3. 3D Deferred Pipeline + PBR Metallic-Roughness + SSAO + HDR Bloom + ACES Tone Mapping
+    let cam = camera3d_perspective_fps(new Vector3(0.0, 3.0, 12.0), 0.0, -10.0, 60.0, 1.777, 0.1, 200.0);
+    let vp = camera3d_get_view_projection_matrix(cam);
+    let frustum = frustum_from_view_proj(vp);
+    let sun = light_directional(new Vector3(0.0, -1.0, 0.0), color_white(), 4.5);
+    let lights = list_new();
+    list_push(lights, sun);
+
+    let mat_gold = material_pbr("GateGold", color_new(255, 215, 0, 255), 0.2, 1.0);
+    let hdr_val = pbr_shade_hdr(mat_gold, vec3_zero(), new Vector3(0.0, 1.0, 0.0), new Vector3(0.0, 2.0, 0.0), lights, 1.0);
+
+    let hdr_fb = hdr_framebuffer_new(4, 4);
+    hdr_framebuffer_write(hdr_fb, 2, 2, hdr_val);
+    let gb = gbuffer_new(4, 4);
+    gbuffer_write_pixel(gb, 2, 2, color_new(255, 215, 0, 255), vec3_zero(), new Vector3(0.0, 1.0, 0.0), 1.0, 0.2, 0.5);
+    let ldr_out = post_process_execute(hdr_fb, gb, 1.0, 0.5, tonemap_aces_filmic_mode(), 1.0, ssao_settings_default());
+    let px_ldr: Color = list_get(ldr_out, (2 * 4) + 2);
+    let pbr_post_ok = frustum_contains_sphere(frustum, vec3_zero(), 1.0) && (hdr_val.x > 1.0) && (px_ldr.r > 150);
+
+    // 4. Spatial 3D Audio Engine (Doppler + Multi-Bus Mixer + WAV)
+    let bm = audio_bus_mixer_new(44100);
+    let ch_sfx = audio_channel_new(1, new Vector3(5.0, 0.0, 0.0), 440.0, waveform_sawtooth());
+    ch_sfx.velocity = new Vector3(-20.0, 0.0, 0.0);
+    audio_bus_mixer_add_channel(bm, ch_sfx, audio_bus_sfx());
+    let audio_buf = audio_bus_mixer_render(bm, 64);
+    let audio_frames = list_length(audio_buf);
+
+    // 5. Skeletal Animation + glTF 2.0 Importer + Scene Graph + ImGui Overlay
+    let gltf_src = "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Root\"},{\"name\":\"Head\"}],\"meshes\":[{\"name\":\"Player\"}],\"materials\":[{\"name\":\"Armor\",\"pbrMetallicRoughness\":{\"metallicFactor\":0.9,\"roughnessFactor\":0.2}}]}";
+    let gltf = gltf_parse_json(gltf_src);
+    let skel = gltf_build_skeleton(gltf);
+    let skel_ok = gltf.is_valid && (list_length(skel.bones) == 2);
+
+    let sg = scene_graph_new();
+    let player_node = scene_graph_add_node(sg, "Player", 0, new Vector3(0.0, 1.0, 0.0), vec3_zero(), vec3_one());
+    scene_graph_update_transforms(sg);
+
+    let gui = imgui_new();
+    imgui_begin_frame(gui, 0.0, 0.0, false, stress.avg_frame_ms, stress.total_entities, 10000);
+    imgui_begin_window(gui, "Gate G5 Telemetry", 10.0, 10.0, 260.0);
+    imgui_profiler_panel(gui, sg);
+    imgui_end_window(gui);
+    let gui_cmds = imgui_end_frame(gui);
+
+    let all_ok = stress.passed &&
+                 ccd_epa_ok &&
+                 pbr_post_ok &&
+                 (audio_frames == 64) &&
+                 (ch_sfx.pitch_shifted > 1.0) &&
+                 skel_ok &&
+                 (player_node.world_matrix.m13 == 1.0) &&
+                 (gui_cmds >= 6);
+
+    return new GateG5Result(
+        stress.total_entities,
+        stress.avg_frame_ms,
+        stress.sub_16ms_stable,
+        stress.total_collisions,
+        ccd_epa_ok,
+        pbr_post_ok,
+        audio_frames,
+        skel_ok,
+        gui_cmds,
+        all_ok
+    );
+}

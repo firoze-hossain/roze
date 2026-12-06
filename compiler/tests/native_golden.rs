@@ -6044,6 +6044,21 @@ fn native_spr19_stress_10k_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr20_gate_g5_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr20_gate_g5.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr20_gate_g5.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr20_gate_g5_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("ECS Entities: 10000"));
+    assert!(stdout.contains("Spatial Audio Frames: 64"));
+    assert!(stdout.contains("GATE G5 PASSED: 3D GAME ENGINE & MULTIMEDIA GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

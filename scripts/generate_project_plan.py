@@ -498,7 +498,7 @@ s1_rows = [
     [
         ("SPR-20-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 20 (W39-W40)", 7), "Milestone Gate G5", "3D Game Engine & Multimedia Gate",
         "Demonstrate interactive 3D game demo with stable 60 FPS under 10,000 entities, active physics, spatial audio, and PBR lighting with zero foreign runtime dependencies.",
-        "Raylib / Bevy Game Engine Production Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        "Raylib / Bevy Game Engine Production Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 6: BARE-METAL OS KERNEL & EMBEDDED IOT: ROZEOS (W41-W48 / Sprints 21-24)

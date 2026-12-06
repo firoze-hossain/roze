@@ -3039,6 +3039,16 @@ fn spr19_stress_10k_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr20_gate_g5_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr20_gate_g5.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("ECS Entities: 10000"));
+    assert!(stdout.contains("Spatial Audio Frames: 64"));
+    assert!(stdout.contains("GATE G5 PASSED: 3D GAME ENGINE & MULTIMEDIA GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

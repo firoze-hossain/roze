@@ -3192,3 +3192,527 @@ func gltf_build_materials(asset: GltfAsset) -> list {
     }
     return out;
 }
+
+// ==============================================================================
+// SECTION 23: SPR-19-T01 — Scene Graph Hierarchy (Parent-Child Nodes)
+// ==============================================================================
+
+class SceneNode {
+    id: int,
+    name: string,
+    parent_id: int,
+    children: list,
+    local_pos: Vector3,
+    local_rot: Vector3,
+    local_scale: Vector3,
+    local_matrix: Mat4,
+    world_matrix: Mat4,
+    bounds: BoundingBox3D,
+    visible: bool,
+    is_dirty: bool
+}
+
+class SceneGraph {
+    nodes: list,
+    root_id: int,
+    next_id: int
+}
+
+func scene_graph_new() -> SceneGraph {
+    let sg = new SceneGraph(list_new(), 0, 1);
+    let root = new SceneNode(
+        0,
+        "Root",
+        -1,
+        list_new(),
+        vec3_zero(),
+        vec3_zero(),
+        vec3_one(),
+        mat4_identity(),
+        mat4_identity(),
+        bounding_box_new(vec3_zero(), vec3_zero()),
+        true,
+        false
+    );
+    list_push(sg.nodes, root);
+    return sg;
+}
+
+func scene_graph_find_node(sg: SceneGraph, node_id: int) -> SceneNode {
+    let n = list_length(sg.nodes);
+    let i = 0;
+    while i < n {
+        let nd: SceneNode = list_get(sg.nodes, i);
+        if nd.id == node_id {
+            return nd;
+        }
+        i = i + 1;
+    }
+    let root: SceneNode = list_get(sg.nodes, 0);
+    return root;
+}
+
+func scene_graph_find_by_name(sg: SceneGraph, name: string) -> SceneNode {
+    let n = list_length(sg.nodes);
+    let i = 0;
+    while i < n {
+        let nd: SceneNode = list_get(sg.nodes, i);
+        if nd.name == name {
+            return nd;
+        }
+        i = i + 1;
+    }
+    let root: SceneNode = list_get(sg.nodes, 0);
+    return root;
+}
+
+func scene_graph_add_node(
+    sg: SceneGraph,
+    name: string,
+    parent_id: int,
+    pos: Vector3,
+    rot: Vector3,
+    scale: Vector3
+) -> SceneNode {
+    let nid = sg.next_id;
+    sg.next_id = sg.next_id + 1;
+    let local_m = mat4_from_trs(pos, rot, scale);
+    let node = new SceneNode(
+        nid,
+        name,
+        parent_id,
+        list_new(),
+        pos,
+        rot,
+        scale,
+        local_m,
+        local_m,
+        bounding_box_new(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5)),
+        true,
+        true
+    );
+    list_push(sg.nodes, node);
+    if parent_id >= 0 {
+        let par = scene_graph_find_node(sg, parent_id);
+        list_push(par.children, nid);
+    }
+    return node;
+}
+
+func scene_graph_set_local_transform(sg: SceneGraph, node_id: int, pos: Vector3, rot: Vector3, scale: Vector3) {
+    let nd = scene_graph_find_node(sg, node_id);
+    nd.local_pos = pos;
+    nd.local_rot = rot;
+    nd.local_scale = scale;
+    nd.local_matrix = mat4_from_trs(pos, rot, scale);
+    nd.is_dirty = true;
+}
+
+func scene_graph_reparent(sg: SceneGraph, node_id: int, new_parent_id: int) {
+    let nd = scene_graph_find_node(sg, node_id);
+    if nd.parent_id >= 0 {
+        let old_p = scene_graph_find_node(sg, nd.parent_id);
+        let n_ch = list_length(old_p.children);
+        let i = 0;
+        let removed = false;
+        while i < n_ch && !removed {
+            let cid: int = list_get(old_p.children, i);
+            if cid == node_id {
+                list_remove(old_p.children, i);
+                removed = true;
+            }
+            i = i + 1;
+        }
+    }
+    nd.parent_id = new_parent_id;
+    if new_parent_id >= 0 {
+        let new_p = scene_graph_find_node(sg, new_parent_id);
+        list_push(new_p.children, node_id);
+    }
+    nd.is_dirty = true;
+}
+
+func scene_graph_update_recursive(sg: SceneGraph, node_id: int, parent_world: Mat4, parent_dirty: bool) {
+    let nd = scene_graph_find_node(sg, node_id);
+    let dirty = parent_dirty || nd.is_dirty;
+    if dirty {
+        nd.local_matrix = mat4_from_trs(nd.local_pos, nd.local_rot, nd.local_scale);
+        nd.world_matrix = mat4_mul(parent_world, nd.local_matrix);
+        nd.is_dirty = false;
+    }
+    let n_ch = list_length(nd.children);
+    let i = 0;
+    while i < n_ch {
+        let cid: int = list_get(nd.children, i);
+        scene_graph_update_recursive(sg, cid, nd.world_matrix, dirty);
+        i = i + 1;
+    }
+}
+
+func scene_graph_update_transforms(sg: SceneGraph) {
+    let root = scene_graph_find_node(sg, sg.root_id);
+    scene_graph_update_recursive(sg, root.id, mat4_identity(), root.is_dirty);
+}
+
+// ==============================================================================
+// SECTION 24: Spatial Partitioning (Octree & Bounding Volume Hierarchy - BVH)
+// ==============================================================================
+
+func bbox_overlaps(a: BoundingBox3D, b: BoundingBox3D) -> bool {
+    if a.max_pt.x < b.min_pt.x || a.min_pt.x > b.max_pt.x { return false; }
+    if a.max_pt.y < b.min_pt.y || a.min_pt.y > b.max_pt.y { return false; }
+    if a.max_pt.z < b.min_pt.z || a.min_pt.z > b.max_pt.z { return false; }
+    return true;
+}
+
+func bbox_union(a: BoundingBox3D, b: BoundingBox3D) -> BoundingBox3D {
+    return bounding_box_new(
+        new Vector3(render_fmin(a.min_pt.x, b.min_pt.x), render_fmin(a.min_pt.y, b.min_pt.y), render_fmin(a.min_pt.z, b.min_pt.z)),
+        new Vector3(render_fmax(a.max_pt.x, b.max_pt.x), render_fmax(a.max_pt.y, b.max_pt.y), render_fmax(a.max_pt.z, b.max_pt.z))
+    );
+}
+
+class SpatialEntry {
+    node_id: int,
+    bounds: BoundingBox3D
+}
+
+class OctreeNode {
+    bounds: BoundingBox3D,
+    depth: int,
+    max_depth: int,
+    max_items: int,
+    entries: list,
+    children: list,
+    is_leaf: bool
+}
+
+func octree_new(world_bounds: BoundingBox3D, max_depth: int, max_items: int) -> OctreeNode {
+    return new OctreeNode(world_bounds, 0, max_depth, max_items, list_new(), list_new(), true);
+}
+
+func octree_subdivide(oct: OctreeNode) {
+    let c = new Vector3(
+        (oct.bounds.min_pt.x + oct.bounds.max_pt.x) * 0.5,
+        (oct.bounds.min_pt.y + oct.bounds.max_pt.y) * 0.5,
+        (oct.bounds.min_pt.z + oct.bounds.max_pt.z) * 0.5
+    );
+    let mn = oct.bounds.min_pt;
+    let mx = oct.bounds.max_pt;
+    let next_d = oct.depth + 1;
+
+    let iz = 0;
+    while iz < 2 {
+        let z0 = mn.z;
+        let z1 = c.z;
+        if iz == 1 { z0 = c.z; z1 = mx.z; }
+        let iy = 0;
+        while iy < 2 {
+            let y0 = mn.y;
+            let y1 = c.y;
+            if iy == 1 { y0 = c.y; y1 = mx.y; }
+            let ix = 0;
+            while ix < 2 {
+                let x0 = mn.x;
+                let x1 = c.x;
+                if ix == 1 { x0 = c.x; x1 = mx.x; }
+                let child_box = bounding_box_new(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
+                list_push(oct.children, new OctreeNode(child_box, next_d, oct.max_depth, oct.max_items, list_new(), list_new(), true));
+                ix = ix + 1;
+            }
+            iy = iy + 1;
+        }
+        iz = iz + 1;
+    }
+    oct.is_leaf = false;
+
+    // Re-insert existing entries into overlapping octants
+    let n_ent = list_length(oct.entries);
+    let ei = 0;
+    while ei < n_ent {
+        let ent: SpatialEntry = list_get(oct.entries, ei);
+        let ci = 0;
+        while ci < 8 {
+            let ch: OctreeNode = list_get(oct.children, ci);
+            if bbox_overlaps(ch.bounds, ent.bounds) {
+                list_push(ch.entries, ent);
+            }
+            ci = ci + 1;
+        }
+        ei = ei + 1;
+    }
+    list_clear(oct.entries);
+}
+
+func octree_insert(oct: OctreeNode, node_id: int, item_bounds: BoundingBox3D) {
+    if !bbox_overlaps(oct.bounds, item_bounds) {
+        return;
+    }
+    if oct.is_leaf {
+        list_push(oct.entries, new SpatialEntry(node_id, item_bounds));
+        if list_length(oct.entries) > oct.max_items && oct.depth < oct.max_depth {
+            octree_subdivide(oct);
+        }
+        return;
+    }
+    let ci = 0;
+    while ci < 8 {
+        let ch: OctreeNode = list_get(oct.children, ci);
+        if bbox_overlaps(ch.bounds, item_bounds) {
+            octree_insert(ch, node_id, item_bounds);
+        }
+        ci = ci + 1;
+    }
+}
+
+func octree_query_box(oct: OctreeNode, query_box: BoundingBox3D, out_ids: list) {
+    if !bbox_overlaps(oct.bounds, query_box) {
+        return;
+    }
+    if oct.is_leaf {
+        let n = list_length(oct.entries);
+        let i = 0;
+        while i < n {
+            let ent: SpatialEntry = list_get(oct.entries, i);
+            if bbox_overlaps(ent.bounds, query_box) {
+                // Avoid duplicate IDs
+                let dup = false;
+                let k = 0;
+                let no = list_length(out_ids);
+                while k < no && !dup {
+                    let eid: int = list_get(out_ids, k);
+                    if eid == ent.node_id { dup = true; }
+                    k = k + 1;
+                }
+                if !dup {
+                    list_push(out_ids, ent.node_id);
+                }
+            }
+            i = i + 1;
+        }
+        return;
+    }
+    let ci = 0;
+    while ci < 8 {
+        let ch: OctreeNode = list_get(oct.children, ci);
+        octree_query_box(ch, query_box, out_ids);
+        ci = ci + 1;
+    }
+}
+
+class BvhNode {
+    bounds: BoundingBox3D,
+    left: int,
+    right: int,
+    node_id: int,
+    is_leaf: bool
+}
+
+class BvhTree {
+    nodes: list,
+    root_idx: int
+}
+
+func bvh_build_recursive(tree: BvhTree, entries: list, start: int, end_idx: int) -> int {
+    let count = end_idx - start;
+    if count <= 0 {
+        return -1;
+    }
+    if count == 1 {
+        let e: SpatialEntry = list_get(entries, start);
+        let idx = list_length(tree.nodes);
+        list_push(tree.nodes, new BvhNode(e.bounds, -1, -1, e.node_id, true));
+        return idx;
+    }
+    let first: SpatialEntry = list_get(entries, start);
+    let combined = first.bounds;
+    let i = start + 1;
+    while i < end_idx {
+        let cur: SpatialEntry = list_get(entries, i);
+        combined = bbox_union(combined, cur.bounds);
+        i = i + 1;
+    }
+    let mid = start + (count / 2);
+    let left_idx = bvh_build_recursive(tree, entries, start, mid);
+    let right_idx = bvh_build_recursive(tree, entries, mid, end_idx);
+    let idx = list_length(tree.nodes);
+    list_push(tree.nodes, new BvhNode(combined, left_idx, right_idx, -1, false));
+    return idx;
+}
+
+func bvh_build(entries: list) -> BvhTree {
+    let tree = new BvhTree(list_new(), -1);
+    tree.root_idx = bvh_build_recursive(tree, entries, 0, list_length(entries));
+    return tree;
+}
+
+func bvh_query_recursive(tree: BvhTree, node_idx: int, query_box: BoundingBox3D, out_ids: list) {
+    if node_idx < 0 {
+        return;
+    }
+    let bn: BvhNode = list_get(tree.nodes, node_idx);
+    if !bbox_overlaps(bn.bounds, query_box) {
+        return;
+    }
+    if bn.is_leaf {
+        list_push(out_ids, bn.node_id);
+        return;
+    }
+    bvh_query_recursive(tree, bn.left, query_box, out_ids);
+    bvh_query_recursive(tree, bn.right, query_box, out_ids);
+}
+
+func bvh_query_box(tree: BvhTree, query_box: BoundingBox3D, out_ids: list) {
+    bvh_query_recursive(tree, tree.root_idx, query_box, out_ids);
+}
+
+// ==============================================================================
+// SECTION 25: Immediate-Mode GUI (ImGui) Developer Overlay & Live Profiler
+// ==============================================================================
+
+func imgui_cmd_rect() -> int { return 1; }
+func imgui_cmd_text() -> int { return 2; }
+func imgui_cmd_bar() -> int { return 3; }
+
+class ImGuiDrawCmd {
+    cmd_type: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    label: string,
+    color: Color,
+    value: float
+}
+
+class ImGuiFloatParam {
+    label: string,
+    value: float
+}
+
+class ImGuiBoolParam {
+    label: string,
+    value: bool
+}
+
+class ImGuiContext {
+    mouse_x: float,
+    mouse_y: float,
+    mouse_down: bool,
+    cursor_x: float,
+    cursor_y: float,
+    win_x: float,
+    win_y: float,
+    win_w: float,
+    active_window: string,
+    draw_cmds: list,
+    frame_time_ms: float,
+    fps: float,
+    entity_count: int,
+    draw_calls: int
+}
+
+func imgui_new() -> ImGuiContext {
+    return new ImGuiContext(0.0, 0.0, false, 0.0, 0.0, 0.0, 0.0, 280.0, "", list_new(), 16.6, 60.0, 0, 0);
+}
+
+func imgui_begin_frame(ctx: ImGuiContext, mx: float, my: float, m_down: bool, frame_ms: float, entity_count: int, draw_calls: int) {
+    ctx.mouse_x = mx;
+    ctx.mouse_y = my;
+    ctx.mouse_down = m_down;
+    ctx.frame_time_ms = frame_ms;
+    if frame_ms > 0.001 {
+        ctx.fps = 1000.0 / frame_ms;
+    } else {
+        ctx.fps = 60.0;
+    }
+    ctx.entity_count = entity_count;
+    ctx.draw_calls = draw_calls;
+    list_clear(ctx.draw_cmds);
+}
+
+func imgui_begin_window(ctx: ImGuiContext, title: string, x: float, y: float, w: float) {
+    ctx.active_window = title;
+    ctx.win_x = x;
+    ctx.win_y = y;
+    ctx.win_w = w;
+    ctx.cursor_x = x + 10.0;
+    ctx.cursor_y = y + 28.0;
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_rect(), x, y, w, 24.0, title, color_new(40, 48, 68, 240), 0.0));
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_text(), x + 8.0, y + 6.0, w, 16.0, title, color_white(), 0.0));
+}
+
+func imgui_point_in_rect(px: float, py: float, rx: float, ry: float, rw: float, rh: float) -> bool {
+    return px >= rx && px <= (rx + rw) && py >= ry && py <= (ry + rh);
+}
+
+func imgui_label(ctx: ImGuiContext, text: string) {
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_text(), ctx.cursor_x, ctx.cursor_y, ctx.win_w - 20.0, 18.0, text, color_white(), 0.0));
+    ctx.cursor_y = ctx.cursor_y + 22.0;
+}
+
+func imgui_button(ctx: ImGuiContext, label: string) -> bool {
+    let bx = ctx.cursor_x;
+    let by = ctx.cursor_y;
+    let bw = ctx.win_w - 20.0;
+    let bh = 24.0;
+    let hovered = imgui_point_in_rect(ctx.mouse_x, ctx.mouse_y, bx, by, bw, bh);
+    let col = color_new(65, 85, 120, 255);
+    if hovered { col = color_new(85, 115, 165, 255); }
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_rect(), bx, by, bw, bh, label, col, 0.0));
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_text(), bx + 8.0, by + 5.0, bw, bh, label, color_white(), 0.0));
+    ctx.cursor_y = ctx.cursor_y + 28.0;
+    return hovered && ctx.mouse_down;
+}
+
+func imgui_checkbox(ctx: ImGuiContext, label: string, param: ImGuiBoolParam) -> bool {
+    let bx = ctx.cursor_x;
+    let by = ctx.cursor_y;
+    let size = 18.0;
+    let clicked = imgui_point_in_rect(ctx.mouse_x, ctx.mouse_y, bx, by, ctx.win_w - 20.0, size) && ctx.mouse_down;
+    if clicked {
+        param.value = !param.value;
+    }
+    let col = color_new(55, 60, 75, 255);
+    if param.value { col = color_new(80, 190, 120, 255); }
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_rect(), bx, by, size, size, label, col, 0.0));
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_text(), bx + 24.0, by + 2.0, ctx.win_w - 44.0, size, label, color_white(), 0.0));
+    ctx.cursor_y = ctx.cursor_y + 24.0;
+    return clicked;
+}
+
+func imgui_slider_float(ctx: ImGuiContext, label: string, param: ImGuiFloatParam, min_v: float, max_v: float) -> bool {
+    let sx = ctx.cursor_x;
+    let sy = ctx.cursor_y;
+    let sw = ctx.win_w - 20.0;
+    let sh = 20.0;
+    let changed = false;
+    if ctx.mouse_down && imgui_point_in_rect(ctx.mouse_x, ctx.mouse_y, sx, sy, sw, sh) {
+        let t = game_math_clamp((ctx.mouse_x - sx) / sw, 0.0, 1.0);
+        param.value = min_v + ((max_v - min_v) * t);
+        changed = true;
+    }
+    let norm = 0.0;
+    if (max_v - min_v) > 0.0001 {
+        norm = game_math_clamp((param.value - min_v) / (max_v - min_v), 0.0, 1.0);
+    }
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_rect(), sx, sy, sw, sh, label, color_new(45, 50, 62, 255), param.value));
+    list_push(ctx.draw_cmds, new ImGuiDrawCmd(imgui_cmd_bar(), sx, sy, sw * norm, sh, label, color_new(95, 160, 240, 255), param.value));
+    ctx.cursor_y = ctx.cursor_y + 26.0;
+    return changed;
+}
+
+func imgui_profiler_panel(ctx: ImGuiContext, sg: SceneGraph) {
+    imgui_label(ctx, "FPS: " + to_string(render_float_to_int(ctx.fps)));
+    imgui_label(ctx, "Entities: " + to_string(ctx.entity_count));
+    imgui_label(ctx, "DrawCalls: " + to_string(ctx.draw_calls));
+    imgui_label(ctx, "SceneNodes: " + to_string(list_length(sg.nodes)));
+}
+
+func imgui_end_window(ctx: ImGuiContext) {
+    ctx.active_window = "";
+}
+
+func imgui_end_frame(ctx: ImGuiContext) -> int {
+    return list_length(ctx.draw_cmds);
+}

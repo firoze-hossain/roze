@@ -6012,6 +6012,23 @@ fn native_spr18_skeletal_gltf_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr19_scene_imgui_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr19_scene_imgui.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr19_scene_imgui.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr19_scene_imgui_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Scene graph hierarchy, dirty propagation & reparenting verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Octree subdivision & spatial range query verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: BVH median-split construction & AABB query verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: ImGui developer overlay, live profiler & parameter tuning verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-19-T01 SCENE GRAPH & IMGUI OVERLAY COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

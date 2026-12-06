@@ -488,7 +488,7 @@ s1_rows = [
     [
         ("SPR-19-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 19 (W37-W38)", 7), "Developer Tools", "Scene Graph Hierarchy & ImGui Developer Overlay",
         "Hierarchical parent-child transform nodes, spatial partitioning (Octree/BVH), and immediate-mode GUI (ImGui) developer overlay for live parameter tuning and profiling.",
-        "Dear ImGui / Godot Scene Tree", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Dear ImGui / Godot Scene Tree", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-19-T02", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 19 (W37-W38)", 7), "Performance Benchmark", "60 FPS 10,000 Active Entity Stress Test Benchmark",

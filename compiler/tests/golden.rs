@@ -3017,6 +3017,18 @@ fn spr18_skeletal_gltf_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr19_scene_imgui_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr19_scene_imgui.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Scene graph hierarchy, dirty propagation & reparenting verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Octree subdivision & spatial range query verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: BVH median-split construction & AABB query verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: ImGui developer overlay, live profiler & parameter tuning verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-19-T01 SCENE GRAPH & IMGUI OVERLAY COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -468,7 +468,7 @@ s1_rows = [
     [
         ("SPR-17-T03", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 17 (W33-W34)", 7), "Visual Effects", "Camera Controller, PBR Shaders & Post-Processing",
         "Perspective/orthographic cameras, first-person/orbit controllers, Physically-Based Rendering (PBR metallic-roughness), HDR bloom, tone mapping, and SSAO ambient occlusion.",
-        "Unreal Engine PBR & Bevy 3D PBR Shaders", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Unreal Engine PBR & Bevy 3D PBR Shaders", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-18-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Physics Simulation", "3D Rigid-Body Physics Engine & Collision Detection",

@@ -1,0 +1,109 @@
+import "roze-game.render";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-17-T03: Camera Controller, PBR Shaders & Post-Processing");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Perspective & Orthographic Cameras + FPS/Orbital Controllers
+    // -------------------------------------------------------------------------
+    let fps_cam = camera3d_perspective_fps(new Vector3(0.0, 2.0, 10.0), 0.0, 0.0, 60.0, 1.5, 0.1, 200.0);
+    camera_controller_3d_fps_move(fps_cam.controller, 1.0, 0.0, 0.0, 1.0);
+    camera_controller_3d_fps_look(fps_cam.controller, 15.0, -5.0);
+    let fps_vp = camera3d_get_view_projection_matrix(fps_cam);
+    assert_true(fps_cam.controller.position.z < 10.0, "FPS camera moved forward");
+    assert_true(fps_vp.m32 < 0.0, "Perspective projection has negative m32 (-1)");
+
+    let orb_cam = camera3d_orthographic(vec3_zero(), 15.0, 45.0, 30.0, 8.0, 1.5, 0.1, 100.0);
+    camera_controller_3d_orbit(orb_cam.controller, 15.0, 5.0);
+    camera_controller_3d_orbit_zoom(orb_cam.controller, -3.0);
+    let orb_proj = camera3d_get_projection_matrix(orb_cam);
+    assert_true(orb_cam.controller.orbit_distance == 12.0, "Orbital zoom updated distance");
+    assert_true(orb_proj.m33 == 1.0 && orb_proj.m32 == 0.0, "Orthographic projection m33=1, m32=0");
+    println("SUITE 1 PASSED: Perspective/orthographic cameras & FPS/orbital controllers verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: Physically-Based Rendering (Cook-Torrance Metallic-Roughness)
+    // -------------------------------------------------------------------------
+    let pbr_shader = shader_create_pbr_3d();
+    assert_true(pbr_shader.name == "PBR_MetallicRoughness_3D", "PBR shader pipeline created");
+
+    let ggx_smooth = pbr_distribution_ggx(1.0, 0.1);
+    let ggx_rough = pbr_distribution_ggx(1.0, 0.9);
+    assert_true(ggx_smooth > ggx_rough, "Smooth surface has sharper GGX peak");
+
+    let f_dielectric = pbr_fresnel_schlick(1.0, new Vector3(0.04, 0.04, 0.04));
+    let f_grazing = pbr_fresnel_schlick(0.0, new Vector3(0.04, 0.04, 0.04));
+    assert_true(f_grazing.x > f_dielectric.x && f_grazing.x > 0.95, "Fresnel grazing reflection approaches 1.0");
+
+    let mat_gold = material_pbr("Gold", color_new(255, 215, 0, 255), 0.2, 1.0);
+    let mat_plastic = material_pbr("Plastic", color_new(200, 40, 40, 255), 0.7, 0.0);
+    let lights = list_new();
+    list_push(lights, light_directional(new Vector3(0.0, -1.0, 0.0), color_white(), 5.0));
+
+    let hdr_gold = pbr_shade_hdr(mat_gold, vec3_zero(), new Vector3(0.0, 1.0, 0.0), new Vector3(0.0, 2.0, 0.0), lights, 1.0);
+    let hdr_plastic = pbr_shade_hdr(mat_plastic, vec3_zero(), new Vector3(0.0, 1.0, 0.0), new Vector3(0.0, 2.0, 0.0), lights, 1.0);
+    assert_true(hdr_gold.x > 1.0, "Bright directional light produces HDR > 1.0 specular on gold");
+    assert_true(hdr_plastic.x > hdr_plastic.z, "Red plastic reflects more red than blue");
+    println("SUITE 2 PASSED: Cook-Torrance PBR metallic-roughness BRDF verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: HDR Bloom & Reinhard / ACES Filmic Tone Mapping
+    // -------------------------------------------------------------------------
+    let hdr_fb = hdr_framebuffer_new(8, 8);
+    hdr_framebuffer_clear(hdr_fb);
+    hdr_framebuffer_write(hdr_fb, 4, 4, new Vector3(4.0, 3.0, 2.0));
+    hdr_framebuffer_write(hdr_fb, 0, 0, new Vector3(0.2, 0.2, 0.2));
+
+    let bright = hdr_bloom_extract_bright(hdr_fb, 1.0);
+    let bright_center = hdr_framebuffer_read(bright, 4, 4);
+    let bright_dim = hdr_framebuffer_read(bright, 0, 0);
+    assert_true(bright_center.x > 1.0 && bright_dim.x == 0.0, "Bloom bright-pass isolates > threshold");
+
+    let blurred = hdr_bloom_blur_box(bright, 1);
+    let halo = hdr_framebuffer_read(blurred, 3, 4);
+    assert_true(halo.x > 0.1, "Bloom blur spreads glow to neighbor pixel");
+
+    let composited = hdr_bloom_composite(hdr_fb, blurred, 0.5);
+    let comp_neighbor = hdr_framebuffer_read(composited, 3, 4);
+    assert_true(comp_neighbor.x > 0.05, "Bloom composite adds glow to scene");
+
+    let tm_reinhard = tonemap_reinhard(new Vector3(4.0, 3.0, 2.0), 1.0);
+    let tm_aces = tonemap_aces_filmic(new Vector3(4.0, 3.0, 2.0), 1.0);
+    assert_true(tm_reinhard.x < 1.0 && tm_aces.x <= 1.0, "Tone mapping compresses HDR into [0, 1]");
+
+    let ldr_col = hdr_to_ldr_color(new Vector3(4.0, 3.0, 2.0), tonemap_aces_filmic_mode(), 1.0);
+    assert_true(ldr_col.r > 200 && ldr_col.r <= 255, "ACES + gamma produces valid LDR Color");
+    println("SUITE 3 PASSED: HDR bloom bright-pass/blur/composite & ACES/Reinhard tone mapping verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: SSAO Ambient Occlusion & Full Post-Processing Pipeline
+    // -------------------------------------------------------------------------
+    let gb = gbuffer_new(8, 8);
+    gbuffer_clear(gb);
+    // Center pixel at (4, 4) recessed behind raised neighbor at (5, 4) -> occluded corner
+    gbuffer_write_pixel(gb, 4, 4, color_white(), new Vector3(4.0, 0.0, 0.0), new Vector3(0.0, 1.0, 0.0), 0.0, 0.5, 0.6);
+    gbuffer_write_pixel(gb, 5, 4, color_white(), new Vector3(4.2, 0.3, 0.0), new Vector3(-1.0, 0.0, 0.0), 0.0, 0.5, 0.4);
+    // Open pixel at (1, 1) with no nearby occluders
+    gbuffer_write_pixel(gb, 1, 1, color_white(), new Vector3(1.0, 0.0, 0.0), new Vector3(0.0, 1.0, 0.0), 0.0, 0.5, 0.5);
+
+    let ssao_cfg = ssao_settings_default();
+    let ssao_buf = ssao_compute_buffer(gb, ssao_cfg);
+    let ao_corner = ssao_read_factor(ssao_buf, 8, 8, 4, 4);
+    let ao_open = ssao_read_factor(ssao_buf, 8, 8, 1, 1);
+    assert_true(ao_corner < ao_open && ao_open > 0.95, "SSAO darkens recessed corner relative to open surface");
+
+    let ldr_frame = post_process_execute(hdr_fb, gb, 1.0, 0.5, tonemap_aces_filmic_mode(), 1.0, ssao_cfg);
+    assert_true(list_length(ldr_frame) == 64, "Post-process pipeline outputs 8x8=64 LDR pixels");
+    let center_ldr: Color = list_get(ldr_frame, (4 * 8) + 4);
+    assert_true(center_ldr.r > 0 && center_ldr.a == 255, "Post-process pipeline produces valid final LDR frame");
+    println("SUITE 4 PASSED: SSAO ambient occlusion & full post-processing pipeline verified.");
+    println("ALL 4 SUITES PASSED: SPR-17-T03 CAMERA, PBR & POST-PROCESSING COMPLETE!");
+}

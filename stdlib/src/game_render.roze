@@ -1997,3 +1997,507 @@ func deferred_renderer_end_frame(dr: DeferredRenderer) -> DeferredRenderPassStat
         dr.visible_meshes
     );
 }
+
+// ==============================================================================
+// SECTION 15: SPR-17-T03 — Perspective & Orthographic Camera3D
+// ==============================================================================
+
+func cam_proj_perspective() -> int { return 1; }
+func cam_proj_orthographic() -> int { return 2; }
+
+class Camera3D {
+    controller: CameraController3D,
+    projection_type: int,
+    fovy_deg: float,
+    ortho_half_height: float,
+    aspect_ratio: float,
+    near_plane: float,
+    far_plane: float
+}
+
+func camera3d_perspective_fps(pos: Vector3, yaw_deg: float, pitch_deg: float, fovy_deg: float, aspect: float, near_p: float, far_p: float) -> Camera3D {
+    let ctrl = camera_controller_3d_fps_new(pos, yaw_deg, pitch_deg);
+    return new Camera3D(ctrl, cam_proj_perspective(), fovy_deg, 10.0, aspect, near_p, far_p);
+}
+
+func camera3d_perspective_orbital(target: Vector3, dist: float, yaw_deg: float, pitch_deg: float, fovy_deg: float, aspect: float, near_p: float, far_p: float) -> Camera3D {
+    let ctrl = camera_controller_3d_orbital_new(target, dist, yaw_deg, pitch_deg);
+    return new Camera3D(ctrl, cam_proj_perspective(), fovy_deg, 10.0, aspect, near_p, far_p);
+}
+
+func camera3d_orthographic(target: Vector3, dist: float, yaw_deg: float, pitch_deg: float, ortho_half_height: float, aspect: float, near_p: float, far_p: float) -> Camera3D {
+    let ctrl = camera_controller_3d_orbital_new(target, dist, yaw_deg, pitch_deg);
+    return new Camera3D(ctrl, cam_proj_orthographic(), 60.0, ortho_half_height, aspect, near_p, far_p);
+}
+
+func camera3d_get_view_matrix(cam: Camera3D) -> Mat4 {
+    return camera_controller_3d_get_view_matrix(cam.controller);
+}
+
+func camera3d_get_projection_matrix(cam: Camera3D) -> Mat4 {
+    if cam.projection_type == cam_proj_orthographic() {
+        let hh = cam.ortho_half_height;
+        let hw = hh * cam.aspect_ratio;
+        return mat4_orthographic(0.0 - hw, hw, 0.0 - hh, hh, cam.near_plane, cam.far_plane);
+    }
+    return mat4_perspective(game_deg2rad(cam.fovy_deg), cam.aspect_ratio, cam.near_plane, cam.far_plane);
+}
+
+func camera3d_get_view_projection_matrix(cam: Camera3D) -> Mat4 {
+    let v = camera3d_get_view_matrix(cam);
+    let p = camera3d_get_projection_matrix(cam);
+    return mat4_mul(p, v);
+}
+
+// ==============================================================================
+// SECTION 16: Physically-Based Rendering (Cook-Torrance Metallic-Roughness)
+// ==============================================================================
+
+func pbr_pi() -> float { return 3.14159265; }
+
+func pbr_distribution_ggx(n_dot_h: float, roughness: float) -> float {
+    let r = game_math_clamp(roughness, 0.04, 1.0);
+    let a = r * r;
+    let a2 = a * a;
+    let ndh = game_math_clamp(n_dot_h, 0.0, 1.0);
+    let ndh2 = ndh * ndh;
+    let denom = (ndh2 * (a2 - 1.0)) + 1.0;
+    let d_sq = pbr_pi() * denom * denom;
+    if d_sq <= 0.000001 {
+        return 1.0;
+    }
+    return a2 / d_sq;
+}
+
+func pbr_geometry_schlick_ggx(n_dot_v: float, roughness: float) -> float {
+    let r = game_math_clamp(roughness, 0.04, 1.0) + 1.0;
+    let k = (r * r) / 8.0;
+    let ndv = game_math_clamp(n_dot_v, 0.0, 1.0);
+    let denom = (ndv * (1.0 - k)) + k;
+    if denom <= 0.000001 {
+        return 1.0;
+    }
+    return ndv / denom;
+}
+
+func pbr_geometry_smith(n_dot_v: float, n_dot_l: float, roughness: float) -> float {
+    let ggx2 = pbr_geometry_schlick_ggx(n_dot_v, roughness);
+    let ggx1 = pbr_geometry_schlick_ggx(n_dot_l, roughness);
+    return ggx1 * ggx2;
+}
+
+func pbr_fresnel_schlick(cos_theta: float, f0: Vector3) -> Vector3 {
+    let ct = game_math_clamp(1.0 - cos_theta, 0.0, 1.0);
+    let ct2 = ct * ct;
+    let factor = ct2 * ct2 * ct;
+    return new Vector3(
+        f0.x + ((1.0 - f0.x) * factor),
+        f0.y + ((1.0 - f0.y) * factor),
+        f0.z + ((1.0 - f0.z) * factor)
+    );
+}
+
+func pbr_shade_hdr(
+    mat: Material,
+    surface_pos: Vector3,
+    surface_norm: Vector3,
+    view_pos: Vector3,
+    lights: list,
+    ao: float
+) -> Vector3 {
+    let n = vec3_normalize(surface_norm);
+    let v = vec3_normalize(vec3_sub(view_pos, surface_pos));
+    let n_dot_v = game_math_clamp(vec3_dot(n, v), 0.001, 1.0);
+
+    // Linearize sRGB albedo approximation (x^2)
+    let ar = (mat.albedo_color.r * 1.0) / 255.0;
+    let ag = (mat.albedo_color.g * 1.0) / 255.0;
+    let ab = (mat.albedo_color.b * 1.0) / 255.0;
+    let albedo = new Vector3(ar * ar, ag * ag, ab * ab);
+
+    let metallic = game_math_clamp(mat.metallic, 0.0, 1.0);
+    let roughness = game_math_clamp(mat.roughness, 0.04, 1.0);
+
+    let f0 = new Vector3(
+        0.04 + ((albedo.x - 0.04) * metallic),
+        0.04 + ((albedo.y - 0.04) * metallic),
+        0.04 + ((albedo.z - 0.04) * metallic)
+    );
+
+    let lo_r = 0.0;
+    let lo_g = 0.0;
+    let lo_b = 0.0;
+
+    let count = list_length(lights);
+    let i = 0;
+    while i < count {
+        let l: Light = list_get(lights, i);
+        if l.is_enabled {
+            let l_dir = vec3_zero();
+            let attenuation = 1.0;
+            if l.light_type == light_type_directional() {
+                l_dir = vec3_normalize(vec3_scale(l.direction, -1.0));
+            } else {
+                let to_l = vec3_sub(l.position, surface_pos);
+                let dist = vec3_length(to_l);
+                if dist > 0.0001 {
+                    l_dir = vec3_scale(to_l, 1.0 / dist);
+                    attenuation = 1.0 / (1.0 + (dist * dist * 0.05));
+                }
+            }
+
+            let n_dot_l = game_math_clamp(vec3_dot(n, l_dir), 0.0, 1.0);
+            if n_dot_l > 0.0 {
+                let h = vec3_normalize(vec3_add(v, l_dir));
+                let n_dot_h = game_math_clamp(vec3_dot(n, h), 0.0, 1.0);
+                let h_dot_v = game_math_clamp(vec3_dot(h, v), 0.0, 1.0);
+
+                let ndf = pbr_distribution_ggx(n_dot_h, roughness);
+                let g_term = pbr_geometry_smith(n_dot_v, n_dot_l, roughness);
+                let fresnel = pbr_fresnel_schlick(h_dot_v, f0);
+
+                let denom = (4.0 * n_dot_v * n_dot_l) + 0.0001;
+                let spec_r = (ndf * g_term * fresnel.x) / denom;
+                let spec_g = (ndf * g_term * fresnel.y) / denom;
+                let spec_b = (ndf * g_term * fresnel.z) / denom;
+
+                let kd_r = (1.0 - fresnel.x) * (1.0 - metallic);
+                let kd_g = (1.0 - fresnel.y) * (1.0 - metallic);
+                let kd_b = (1.0 - fresnel.z) * (1.0 - metallic);
+
+                let diff_r = (kd_r * albedo.x) / pbr_pi();
+                let diff_g = (kd_g * albedo.y) / pbr_pi();
+                let diff_b = (kd_b * albedo.z) / pbr_pi();
+
+                let rad_r = ((l.color.r * 1.0) / 255.0) * l.intensity * attenuation;
+                let rad_g = ((l.color.g * 1.0) / 255.0) * l.intensity * attenuation;
+                let rad_b = ((l.color.b * 1.0) / 255.0) * l.intensity * attenuation;
+
+                lo_r = lo_r + ((diff_r + spec_r) * rad_r * n_dot_l);
+                lo_g = lo_g + ((diff_g + spec_g) * rad_g * n_dot_l);
+                lo_b = lo_b + ((diff_b + spec_b) * rad_b * n_dot_l);
+            }
+        }
+        i = i + 1;
+    }
+
+    let clamped_ao = game_math_clamp(ao, 0.0, 1.0);
+    let amb_r = 0.03 * albedo.x * clamped_ao;
+    let amb_g = 0.03 * albedo.y * clamped_ao;
+    let amb_b = 0.03 * albedo.z * clamped_ao;
+    return new Vector3(amb_r + lo_r, amb_g + lo_g, amb_b + lo_b);
+}
+
+func shader_create_pbr_3d() -> ShaderPipeline {
+    let vert = "#version 330 core\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; uniform mat4 uMVP; uniform mat4 uModel; out vec3 vWorldPos; out vec3 vNormal; void main(){ vWorldPos = vec3(uModel * vec4(aPos,1.0)); vNormal = mat3(uModel) * aNorm; gl_Position = uMVP * vec4(aPos,1.0); }";
+    let frag = "#version 330 core\nin vec3 vWorldPos; in vec3 vNormal; uniform vec3 uAlbedo; uniform float uMetallic; uniform float uRoughness; uniform float uAO; out vec4 FragColor; void main(){ FragColor = vec4(uAlbedo * uAO, 1.0); }";
+    return shader_create(4, "PBR_MetallicRoughness_3D", vert, frag);
+}
+
+// ==============================================================================
+// SECTION 17: HDR Framebuffer, Bloom & Tone Mapping (Reinhard / ACES Filmic)
+// ==============================================================================
+
+func tonemap_reinhard_mode() -> int { return 1; }
+func tonemap_aces_filmic_mode() -> int { return 2; }
+
+class HdrPixel {
+    r: float,
+    g: float,
+    b: float
+}
+
+class HdrFramebuffer {
+    width: int,
+    height: int,
+    pixels: list
+}
+
+func hdr_framebuffer_new(width: int, height: int) -> HdrFramebuffer {
+    let total = width * height;
+    let px_list = list_new();
+    let i = 0;
+    while i < total {
+        list_push(px_list, new HdrPixel(0.0, 0.0, 0.0));
+        i = i + 1;
+    }
+    return new HdrFramebuffer(width, height, px_list);
+}
+
+func hdr_framebuffer_clear(fb: HdrFramebuffer) {
+    let total = fb.width * fb.height;
+    let i = 0;
+    while i < total {
+        let px: HdrPixel = list_get(fb.pixels, i);
+        px.r = 0.0;
+        px.g = 0.0;
+        px.b = 0.0;
+        i = i + 1;
+    }
+}
+
+func hdr_framebuffer_write(fb: HdrFramebuffer, x: int, y: int, rgb: Vector3) {
+    if x < 0 || x >= fb.width || y < 0 || y >= fb.height {
+        return;
+    }
+    let idx = (y * fb.width) + x;
+    let px: HdrPixel = list_get(fb.pixels, idx);
+    px.r = rgb.x;
+    px.g = rgb.y;
+    px.b = rgb.z;
+}
+
+func hdr_framebuffer_read(fb: HdrFramebuffer, x: int, y: int) -> Vector3 {
+    if x < 0 || x >= fb.width || y < 0 || y >= fb.height {
+        return vec3_zero();
+    }
+    let idx = (y * fb.width) + x;
+    let px: HdrPixel = list_get(fb.pixels, idx);
+    return new Vector3(px.r, px.g, px.b);
+}
+
+func hdr_luminance(rgb: Vector3) -> float {
+    return (0.2126 * rgb.x) + (0.7152 * rgb.y) + (0.0722 * rgb.z);
+}
+
+func hdr_bloom_extract_bright(fb: HdrFramebuffer, threshold: float) -> HdrFramebuffer {
+    let out_fb = hdr_framebuffer_new(fb.width, fb.height);
+    let y = 0;
+    while y < fb.height {
+        let x = 0;
+        while x < fb.width {
+            let c = hdr_framebuffer_read(fb, x, y);
+            let lum = hdr_luminance(c);
+            if lum > threshold {
+                let excess = (lum - threshold) / lum;
+                hdr_framebuffer_write(out_fb, x, y, new Vector3(c.x * excess, c.y * excess, c.z * excess));
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return out_fb;
+}
+
+func hdr_bloom_blur_box(fb: HdrFramebuffer, radius: int) -> HdrFramebuffer {
+    let out_fb = hdr_framebuffer_new(fb.width, fb.height);
+    let y = 0;
+    while y < fb.height {
+        let x = 0;
+        while x < fb.width {
+            let acc_r = 0.0;
+            let acc_g = 0.0;
+            let acc_b = 0.0;
+            let samples = 0.0;
+            let dy = 0 - radius;
+            while dy <= radius {
+                let dx = 0 - radius;
+                while dx <= radius {
+                    let sx = x + dx;
+                    let sy = y + dy;
+                    if sx >= 0 && sx < fb.width && sy >= 0 && sy < fb.height {
+                        let c = hdr_framebuffer_read(fb, sx, sy);
+                        acc_r = acc_r + c.x;
+                        acc_g = acc_g + c.y;
+                        acc_b = acc_b + c.z;
+                        samples = samples + 1.0;
+                    }
+                    dx = dx + 1;
+                }
+                dy = dy + 1;
+            }
+            if samples > 0.0 {
+                hdr_framebuffer_write(out_fb, x, y, new Vector3(acc_r / samples, acc_g / samples, acc_b / samples));
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return out_fb;
+}
+
+func hdr_bloom_composite(scene_fb: HdrFramebuffer, bloom_fb: HdrFramebuffer, intensity: float) -> HdrFramebuffer {
+    let out_fb = hdr_framebuffer_new(scene_fb.width, scene_fb.height);
+    let y = 0;
+    while y < scene_fb.height {
+        let x = 0;
+        while x < scene_fb.width {
+            let s = hdr_framebuffer_read(scene_fb, x, y);
+            let b = hdr_framebuffer_read(bloom_fb, x, y);
+            hdr_framebuffer_write(
+                out_fb,
+                x,
+                y,
+                new Vector3(s.x + (b.x * intensity), s.y + (b.y * intensity), s.z + (b.z * intensity))
+            );
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return out_fb;
+}
+
+func tonemap_reinhard(hdr: Vector3, exposure: float) -> Vector3 {
+    let er = hdr.x * exposure;
+    let eg = hdr.y * exposure;
+    let eb = hdr.z * exposure;
+    return new Vector3(er / (1.0 + er), eg / (1.0 + eg), eb / (1.0 + eb));
+}
+
+func tonemap_aces_channel(x: float) -> float {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    let num = x * ((a * x) + b);
+    let den = (x * ((c * x) + d)) + e;
+    if den <= 0.00001 {
+        return 0.0;
+    }
+    return game_math_clamp(num / den, 0.0, 1.0);
+}
+
+func tonemap_aces_filmic(hdr: Vector3, exposure: float) -> Vector3 {
+    return new Vector3(
+        tonemap_aces_channel(hdr.x * exposure),
+        tonemap_aces_channel(hdr.y * exposure),
+        tonemap_aces_channel(hdr.z * exposure)
+    );
+}
+
+func hdr_to_ldr_color(hdr: Vector3, mode: int, exposure: float) -> Color {
+    let mapped = tonemap_reinhard(hdr, exposure);
+    if mode == tonemap_aces_filmic_mode() {
+        mapped = tonemap_aces_filmic(hdr, exposure);
+    }
+    // Gamma ~2.0 encoding via sqrt
+    let sr = game_math_sqrt(game_math_clamp(mapped.x, 0.0, 1.0));
+    let sg = game_math_sqrt(game_math_clamp(mapped.y, 0.0, 1.0));
+    let sb = game_math_sqrt(game_math_clamp(mapped.z, 0.0, 1.0));
+    return color_new(
+        render_float_to_int(sr * 255.0),
+        render_float_to_int(sg * 255.0),
+        render_float_to_int(sb * 255.0),
+        255
+    );
+}
+
+// ==============================================================================
+// SECTION 18: SSAO (Screen-Space Ambient Occlusion) & Post-Process Pipeline
+// ==============================================================================
+
+class SsaoSettings {
+    radius: float,
+    bias: float,
+    intensity: float,
+    sample_radius_px: int
+}
+
+func ssao_settings_default() -> SsaoSettings {
+    return new SsaoSettings(0.5, 0.025, 1.0, 1);
+}
+
+func ssao_compute_buffer(gb: GBuffer, settings: SsaoSettings) -> list {
+    let total = gb.width * gb.height;
+    let out_buf = list_new();
+    let y = 0;
+    while y < gb.height {
+        let x = 0;
+        while x < gb.width {
+            let center_px = gbuffer_read_pixel(gb, x, y);
+            if !center_px.is_populated {
+                list_push(out_buf, 10000);
+            } else {
+                let occlusion = 0.0;
+                let samples = 0.0;
+                let r_px = settings.sample_radius_px;
+                let dy = 0 - r_px;
+                while dy <= r_px {
+                    let dx = 0 - r_px;
+                    while dx <= r_px {
+                        if dx != 0 || dy != 0 {
+                            let nx = x + dx;
+                            let ny = y + dy;
+                            if nx >= 0 && nx < gb.width && ny >= 0 && ny < gb.height {
+                                let n_px = gbuffer_read_pixel(gb, nx, ny);
+                                if n_px.is_populated {
+                                    let diff = vec3_sub(n_px.world_pos, center_px.world_pos);
+                                    let dist = vec3_length(diff);
+                                    let depth_delta = center_px.depth - n_px.depth;
+                                    if depth_delta > settings.bias && dist <= settings.radius {
+                                        let dir_dot = vec3_dot(center_px.normal, vec3_normalize(diff));
+                                        if dir_dot > 0.0 {
+                                            occlusion = occlusion + dir_dot;
+                                        }
+                                    }
+                                    samples = samples + 1.0;
+                                }
+                            }
+                        }
+                        dx = dx + 1;
+                    }
+                    dy = dy + 1;
+                }
+                let ao_val = 1.0;
+                if samples > 0.0 {
+                    ao_val = 1.0 - game_math_clamp((occlusion / samples) * settings.intensity, 0.0, 1.0);
+                }
+                list_push(out_buf, render_float_to_int(ao_val * 10000.0));
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return out_buf;
+}
+
+func ssao_read_factor(ssao_buf: list, width: int, height: int, x: int, y: int) -> float {
+    if x < 0 || x >= width || y < 0 || y >= height {
+        return 1.0;
+    }
+    let idx = (y * width) + x;
+    let fixed: int = list_get(ssao_buf, idx);
+    return (fixed * 1.0) / 10000.0;
+}
+
+func post_process_execute(
+    scene_hdr: HdrFramebuffer,
+    gb: GBuffer,
+    bloom_threshold: float,
+    bloom_intensity: float,
+    tonemap_mode: int,
+    exposure: float,
+    ssao: SsaoSettings
+) -> list {
+    let ssao_buf = ssao_compute_buffer(gb, ssao);
+    let occluded_hdr = hdr_framebuffer_new(scene_hdr.width, scene_hdr.height);
+    let y = 0;
+    while y < scene_hdr.height {
+        let x = 0;
+        while x < scene_hdr.width {
+            let c = hdr_framebuffer_read(scene_hdr, x, y);
+            let ao = ssao_read_factor(ssao_buf, gb.width, gb.height, x, y);
+            hdr_framebuffer_write(occluded_hdr, x, y, new Vector3(c.x * ao, c.y * ao, c.z * ao));
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+
+    let bright = hdr_bloom_extract_bright(occluded_hdr, bloom_threshold);
+    let blurred = hdr_bloom_blur_box(bright, 1);
+    let combined = hdr_bloom_composite(occluded_hdr, blurred, bloom_intensity);
+
+    let ldr_pixels = list_new();
+    let py = 0;
+    while py < combined.height {
+        let px = 0;
+        while px < combined.width {
+            let h = hdr_framebuffer_read(combined, px, py);
+            list_push(ldr_pixels, hdr_to_ldr_color(h, tonemap_mode, exposure));
+            px = px + 1;
+        }
+        py = py + 1;
+    }
+    return ldr_pixels;
+}

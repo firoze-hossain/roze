@@ -5944,6 +5944,23 @@ fn native_spr17_render_pipeline_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr17_pbr_postprocess_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr17_pbr_postprocess.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr17_pbr_postprocess.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr17_pbr_postprocess_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Perspective/orthographic cameras & FPS/orbital controllers verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Cook-Torrance PBR metallic-roughness BRDF verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: HDR bloom bright-pass/blur/composite & ACES/Reinhard tone mapping verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: SSAO ambient occlusion & full post-processing pipeline verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-17-T03 CAMERA, PBR & POST-PROCESSING COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

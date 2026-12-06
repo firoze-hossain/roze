@@ -505,7 +505,7 @@ s1_rows = [
     [
         ("SPR-21-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 21 (W41-W42)", 8), "Bare-Metal OS", "Freestanding 64-Bit OS Kernel Architecture (--target freestanding)",
         "Pure Roze bare-metal execution environment: zero standard library dependency, custom freestanding linker scripts (-T link.ld), and entry point (_start) initialization.",
-        "Linux Bare-Metal / Rust no_std Kernel", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Linux Bare-Metal / Rust no_std Kernel", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-21-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 21 (W41-W42)", 8), "Boot Subsystem", "Multiboot2 & UEFI Bootloader Handover Protocol",

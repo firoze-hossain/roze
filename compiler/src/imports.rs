@@ -201,6 +201,9 @@ const STORAGE_BUFFER_POOL_DISPLAY_NAME: &str = "storage_buffer_pool (built-in)";
 const POLARS_DATA_SOURCE: &str = include_str!("../../packages/roze-data/src/lib.roze");
 const POLARS_DATA_DISPLAY_NAME: &str = "roze-data (built-in)";
 
+const WEBSEC_SOURCE: &str = include_str!("../../stdlib/src/websec.roze");
+const WEBSEC_DISPLAY_NAME: &str = "websec (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -761,6 +764,10 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
         || path == "polars" || path == "roze-polars" || path == "roze::polars" || path == "roze_polars"
         || path == "arrow" || path == "roze::arrow" || path == "roze-arrow" || path == "dataframe" || path == "parquet" {
         return Ok((POLARS_DATA_SOURCE.to_string(), POLARS_DATA_DISPLAY_NAME.to_string()));
+    }
+    if path == "websec" || path == "roze.sec.web" || path == "roze::sec::web" || path == "roze::websec"
+        || path == "roze-websec" || path == "roze_websec" || path == "owasp" {
+        return Ok((WEBSEC_SOURCE.to_string(), WEBSEC_DISPLAY_NAME.to_string()));
     }
 
     let primary_path: PathBuf = if path.ends_with(".roze") {

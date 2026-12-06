@@ -446,7 +446,7 @@ s1_rows = [
     [
         ("SPR-15-T03", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Vulnerability Testing", "Automated Web Security Scanner & API Fuzzer",
         "Heuristic vulnerability auditing: SQL injection (boolean/time-based blind), Cross-Site Scripting (XSS), SSRF, Path Traversal, and intelligent mutating REST/JSON fuzzer.",
-        "OWASP ZAP / Burp Suite Pro / AFL++", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "OWASP ZAP / Burp Suite Pro / AFL++", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-16-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 16 (W31-W32)", 6), "Milestone Gate G4", "Cybersecurity & Offensive Tooling Gate",

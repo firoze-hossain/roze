@@ -2945,6 +2945,17 @@ fn spr15_payload_analyzer_suite() {
     assert!(stdout.contains("SPR-15-T02 DEFENSIVE PAYLOAD, ENCODING & INJECTION ANALYZER COMPLETE!"));
 }
 
+#[test]
+fn spr15_websec_fuzzer_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr15_websec_fuzzer.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Scope-Restricted HTTP/HTTPS, Cookie, Redirect & TLS Auditor"));
+    assert!(stdout.contains("SUITE 2 PASSED: Defensive SQLi & XSS Security Auditors"));
+    assert!(stdout.contains("SUITE 3 PASSED: SSRF Allowlist/IP Guard & Path Traversal Canonicalization"));
+    assert!(stdout.contains("SUITE 4 PASSED: 15-Strategy REST/JSON Fuzzer, AFL++/ZAP Bridges & Reports"));
+    assert!(stdout.contains("SPR-15-T03 WEB SECURITY SCANNER & API FUZZER COMPLETE!"));
+}
+
 
 
 

@@ -1,0 +1,130 @@
+// compiler/tests/fixtures/spr15_websec_fuzzer.roze
+// SPR-15-T03: Web Security Scanner, SQLi/XSS/SSRF/Path Auditors & REST/JSON Mutation Fuzzer
+
+import "websec";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+        let crash = 1 / 0;
+    }
+}
+
+func test_suite_1_scope_and_http_tls_auditor() {
+    // 1. Authorization & out-of-scope refusal
+    let unauth = websec_scanner_create("localhost", false, 50, 1000, 10);
+    let obs_unauth = websec_audit_http_response(unauth, "https://localhost/api", "GET", 200, "", "", "", "TLS 1.3", "TLS_AES_256_GCM_SHA384");
+    assert_true(!obs_unauth.in_scope && list_length(obs_unauth.findings) == 1, "Unauthorized scan refused");
+
+    let cfg = websec_scanner_create("localhost", true, 50, 1000, 10);
+    let obs_oob = websec_audit_http_response(cfg, "https://external.example.com/api", "GET", 200, "", "", "", "TLS 1.3", "TLS_AES_256_GCM_SHA384");
+    assert_true(!obs_oob.in_scope, "Out-of-scope host blocked");
+
+    // 2. Weak headers, cookies, external redirect, and deprecated TLS
+    let obs_bad = websec_audit_http_response(
+        cfg, "https://localhost/login", "GET", 302,
+        "Location: https://evil.example.org/cb\nAccess-Control-Allow-Origin: *",
+        "session=abc123", "", "TLS 1.0", "TLS_RSA_WITH_RC4_128_SHA"
+    );
+    assert_true(obs_bad.in_scope, "Authorized localhost in scope");
+    assert_true(list_length(obs_bad.findings) >= 8, "Detected missing CSP/HSTS/XCTO/XFO, wildcard CORS, cookie flags, redirect, TLS 1.0, RC4");
+
+    println("SUITE 1 PASSED: Scope-Restricted HTTP/HTTPS, Cookie, Redirect & TLS Auditor");
+}
+
+func test_suite_2_sqli_and_xss_auditors() {
+    // 1. SQLi SAST + controlled local variance
+    let bad_sql = "let q = \"SELECT * FROM users WHERE name = '\" + user_input + \"'\"; execute_raw(q);";
+    let sqli_sast = websec_sqli_audit_source("user_repo.roze", bad_sql);
+    assert_true(list_length(sqli_sast) == 2, "SQLi SAST detected concatenation + raw_exec");
+
+    let delays = list_new();
+    list_push(delays, 2050);
+    list_push(delays, 2100);
+    let sqli_var = websec_sqli_assess_local_responses(
+        "http://localhost/items", "id",
+        "{\"items\":[1,2]}", 15, "{\"items\":[1,2]}", "{\"items\":[]}", delays
+    );
+    assert_true(sqli_var.boolean_anomaly && sqli_var.timing_anomaly && sqli_var.confidence == "HIGH", "SQLi boolean & timing variance detected");
+
+    // 2. XSS SAST + inert marker reflection + CSP
+    let bad_js = "el.innerHTML = user_name;";
+    let xss_sast = websec_xss_audit_source("profile.js", bad_js);
+    assert_true(list_length(xss_sast) == 1, "XSS DOM sink detected");
+
+    let refl = websec_xss_audit_reflection("http://localhost/search", "q", "roze_inert_9f3a", "<div>roze_inert_9f3a</div>", "default-src 'self' 'unsafe-inline'");
+    assert_true(list_length(refl) == 2, "XSS inert reflection + unsafe-inline CSP detected");
+
+    println("SUITE 2 PASSED: Defensive SQLi & XSS Security Auditors");
+}
+
+func test_suite_3_ssrf_and_path_traversal() {
+    // 1. SSRF validation
+    let allow = "api.trusted.local,cdn.trusted.local";
+    assert_true(!websec_ssrf_validate_url("http://169.254.169.254/latest/meta-data/", allow).is_safe, "Blocked AWS metadata IP");
+    assert_true(!websec_ssrf_validate_url("http://127.0.0.1:8080/admin", allow).is_safe, "Blocked loopback IP");
+    assert_true(!websec_ssrf_validate_url("http://10.0.0.5/internal", allow).is_safe, "Blocked RFC1918 10.x");
+    assert_true(!websec_ssrf_validate_url("file:///etc/passwd", allow).is_safe, "Blocked file:// scheme");
+    assert_true(!websec_ssrf_validate_url("https://untrusted.example.com/hook", allow).is_safe, "Blocked host not in allowlist");
+    assert_true(websec_ssrf_validate_url("https://api.trusted.local/v1/status", allow).is_safe, "Allowed trusted allowlist host");
+
+    // 2. Path traversal validation
+    assert_true(!websec_path_validate("/srv/uploads", "../../etc/passwd").is_safe, "Blocked ../ traversal");
+    assert_true(!websec_path_validate("/srv/uploads", "%2e%2e/%2e%2e/secret").is_safe, "Blocked URL-encoded traversal");
+    assert_true(!websec_path_validate("/srv/uploads", "%252e%252e/secret").is_safe, "Blocked double-URL-encoded traversal");
+    assert_true(!websec_path_validate("/srv/uploads", "/etc/shadow").is_safe, "Blocked absolute path");
+    let safe_p = websec_path_validate("/srv/uploads", "reports/2026/summary.json");
+    assert_true(safe_p.is_safe && safe_p.normalized_path == "/srv/uploads/reports/2026/summary.json", "Allowed safe contained path");
+
+    println("SUITE 3 PASSED: SSRF Allowlist/IP Guard & Path Traversal Canonicalization");
+}
+
+func test_suite_4_api_fuzzer_tools_and_reports() {
+    // 1. Deterministic 15-strategy REST/JSON fuzzer
+    let fcfg = websec_fuzz_config_new("localhost", true, 1337, 15, 512, 500);
+    let fsum = websec_fuzz_run_corpus(fcfg, "http://localhost/api/orders", "quantity");
+    assert_true(fsum.total_cases == 15, "Generated all 15 mutation strategies");
+
+    // Verify deterministic reproducibility
+    let fsum2 = websec_fuzz_run_corpus(fcfg, "http://localhost/api/orders", "quantity");
+    let c0a: FuzzCase = list_get(fsum.cases, 0);
+    let c0b: FuzzCase = list_get(fsum2.cases, 0);
+    assert_true(c0a.payload == c0b.payload, "Deterministic seed produces identical mutations");
+
+    // Record crash, timeout, and 5xx
+    websec_fuzz_record_outcome(fsum, 10, 500, 12, true, 500);  // crash on INVALID_JSON
+    websec_fuzz_record_outcome(fsum, 12, 200, 900, false, 500); // timeout on OVERSIZED_INPUT
+    websec_fuzz_record_outcome(fsum, 14, 502, 20, false, 500);  // 5xx on SERIALIZATION_BOUNDARY
+    assert_true(fsum.crash_count == 1 && fsum.timeout_count == 1 && fsum.server_error_count == 1, "Recorded crash, timeout, and 5xx");
+
+    let mini = websec_fuzz_minimize_payload("{\"quantity\": \"AAAAAAAAAAAA\"}", "\"quantity\"");
+    assert_true(mini == "\"quantity\"", "Payload minimizer isolated minimal trigger");
+
+    // 2. Optional AFL++ & OWASP ZAP probes + output parsing
+    let afl = websec_ext_check_aflpp();
+    let zap = websec_ext_check_zap();
+    assert_true(string_length(afl.status_msg) > 0 && string_length(zap.status_msg) > 0, "Optional AFL++/ZAP probes report status");
+
+    let afl_f = websec_ext_parse_afl_stats("saved_crashes     : 2\nsaved_hangs       : 1\n");
+    let zap_f = websec_ext_parse_zap_alerts("[{\"risk\": \"High\", \"alert\": \"Missing Anti-CSRF\"}]");
+    assert_true(list_length(afl_f) == 2 && list_length(zap_f) == 1, "Parsed AFL++ stats and ZAP alerts");
+
+    // 3. JSON, HTML, and Text reporting
+    let cfg = websec_scanner_create("localhost", true, 50, 1000, 10);
+    let rep = websec_report_build(cfg, fsum.findings, fsum.total_cases);
+    let j = websec_report_generate_json(rep);
+    let h = websec_report_generate_html(rep);
+    let t = websec_report_generate_text(rep);
+    assert_true(ws_str_contains(j, "\"fuzz_cases\": 15"), "JSON report contains fuzz_cases");
+    assert_true(ws_str_contains(h, "<html>") && ws_str_contains(t, "ROZE WEB SECURITY"), "HTML & Text reports generated");
+
+    println("SUITE 4 PASSED: 15-Strategy REST/JSON Fuzzer, AFL++/ZAP Bridges & Reports");
+}
+
+func main() {
+    test_suite_1_scope_and_http_tls_auditor();
+    test_suite_2_sqli_and_xss_auditors();
+    test_suite_3_ssrf_and_path_traversal();
+    test_suite_4_api_fuzzer_tools_and_reports();
+    println("SPR-15-T03 WEB SECURITY SCANNER & API FUZZER COMPLETE!");
+}

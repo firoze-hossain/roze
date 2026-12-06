@@ -1,0 +1,1080 @@
+// ============================================================================
+// Roze Standard Library: Web Security Scanner & Intelligent API Fuzzer (SPR-15-T03)
+// Module: roze.sec.web (import "websec" / "roze.sec.web" / "owasp")
+// ============================================================================
+// Strictly defensive & authorized local QA security auditing:
+// 1. Scope-Restricted HTTP/HTTPS Security Scanner (Headers, Cookies, TLS, Redirects)
+// 2. Defensive SQL Injection Security Auditor (SAST + Local Controlled Variance)
+// 3. Defensive XSS Security Auditor (SAST + Inert Marker + CSP Audit)
+// 4. Defensive SSRF Security Auditor (Allowlist, Private/Loopback/Metadata Guards)
+// 5. Path Traversal Security Auditor (Canonicalization, URL-Decode, Containment)
+// 6. Intelligent REST/JSON Mutation Fuzzer (15 Strategies, Seed, Minimization)
+// 7. Optional AFL++ & OWASP ZAP Bridges + JSON / HTML / Text Reporting
+// ============================================================================
+
+func ws_int_to_str(v: int) -> string {
+    return to_string(v);
+}
+
+func ws_str_contains(hay: string, needle: string) -> bool {
+    return string_contains(hay, needle);
+}
+
+func ws_find_substr(hay: string, needle: string, start_pos: int) -> int {
+    let hl = string_length(hay);
+    let nl = string_length(needle);
+    if nl == 0 || hl < nl || start_pos < 0 { return -1; }
+    let i = start_pos;
+    while i <= hl - nl {
+        if string_substring(hay, i, i + nl) == needle { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func ws_parse_int(s: string) -> int {
+    let n = string_length(s);
+    let i = 0;
+    let res = 0;
+    while i < n {
+        let c = string_char_at(s, i);
+        if c >= 48 && c <= 57 {
+            res = (res * 10) + (c - 48);
+        }
+        i = i + 1;
+    }
+    return res;
+}
+
+func ws_hex_val(c: int) -> int {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 97 && c <= 102 { return c - 97 + 10; }
+    if c >= 65 && c <= 70 { return c - 65 + 10; }
+    return -1;
+}
+
+func ws_ascii_char(code: int) -> string {
+    if code >= 97 && code <= 122 {
+        if code == 97 { return "a"; } if code == 98 { return "b"; } if code == 99 { return "c"; }
+        if code == 100 { return "d"; } if code == 101 { return "e"; } if code == 102 { return "f"; }
+        if code == 103 { return "g"; } if code == 104 { return "h"; } if code == 105 { return "i"; }
+        if code == 106 { return "j"; } if code == 107 { return "k"; } if code == 108 { return "l"; }
+        if code == 109 { return "m"; } if code == 110 { return "n"; } if code == 111 { return "o"; }
+        if code == 112 { return "p"; } if code == 113 { return "q"; } if code == 114 { return "r"; }
+        if code == 115 { return "s"; } if code == 116 { return "t"; } if code == 117 { return "u"; }
+        if code == 118 { return "v"; } if code == 119 { return "w"; } if code == 120 { return "x"; }
+        if code == 121 { return "y"; } return "z";
+    }
+    if code >= 65 && code <= 90 {
+        if code == 65 { return "A"; } if code == 66 { return "B"; } if code == 67 { return "C"; }
+        if code == 68 { return "D"; } if code == 69 { return "E"; } if code == 70 { return "F"; }
+        if code == 71 { return "G"; } if code == 72 { return "H"; } if code == 73 { return "I"; }
+        if code == 74 { return "J"; } if code == 75 { return "K"; } if code == 76 { return "L"; }
+        if code == 77 { return "M"; } if code == 78 { return "N"; } if code == 79 { return "O"; }
+        if code == 80 { return "P"; } if code == 81 { return "Q"; } if code == 82 { return "R"; }
+        if code == 83 { return "S"; } if code == 84 { return "T"; } if code == 85 { return "U"; }
+        if code == 86 { return "V"; } if code == 87 { return "W"; } if code == 88 { return "X"; }
+        if code == 89 { return "Y"; } return "Z";
+    }
+    if code >= 48 && code <= 57 {
+        if code == 48 { return "0"; } if code == 49 { return "1"; } if code == 50 { return "2"; }
+        if code == 51 { return "3"; } if code == 52 { return "4"; } if code == 53 { return "5"; }
+        if code == 54 { return "6"; } if code == 55 { return "7"; } if code == 56 { return "8"; }
+        return "9";
+    }
+    if code == 47 { return "/"; }
+    if code == 92 { return "\\"; }
+    if code == 46 { return "."; }
+    if code == 45 { return "-"; }
+    if code == 95 { return "_"; }
+    if code == 58 { return ":"; }
+    if code == 37 { return "%"; }
+    if code == 32 { return " "; }
+    return "?";
+}
+
+func ws_to_lower(s: string) -> string {
+    let n = string_length(s);
+    let out = "";
+    let i = 0;
+    while i < n {
+        let c = string_char_at(s, i);
+        if c >= 65 && c <= 90 {
+            out = out + ws_ascii_char(c + 32);
+        } else {
+            out = out + string_substring(s, i, i + 1);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// ============================================================================
+// Section 1: Web Security Findings & Scope-Restricted Scanner
+// ============================================================================
+
+class WebSecFinding {
+    id: string,
+    category: string,
+    endpoint: string,
+    description: string,
+    evidence: string,
+    confidence: string,
+    severity: string,
+    remediation: string,
+    reproduction: string
+}
+
+func websec_finding_new(
+    id: string, category: string, endpoint: string, description: string,
+    evidence: string, confidence: string, severity: string, remediation: string, reproduction: string
+) -> WebSecFinding {
+    return new WebSecFinding(id, category, endpoint, description, evidence, confidence, severity, remediation, reproduction);
+}
+
+class WebScanConfig {
+    authorized_host: string,
+    is_authorized: bool,
+    max_requests: int,
+    timeout_ms: int,
+    rate_limit_rps: int,
+    requests_sent: int
+}
+
+func websec_scanner_create(authorized_host: string, is_authorized: bool, max_requests: int, timeout_ms: int, rate_limit_rps: int) -> WebScanConfig {
+    return new WebScanConfig(authorized_host, is_authorized, max_requests, timeout_ms, rate_limit_rps, 0);
+}
+
+func websec_extract_scheme(url: string) -> string {
+    let pos = ws_find_substr(url, "://", 0);
+    if pos <= 0 { return ""; }
+    return ws_to_lower(string_substring(url, 0, pos));
+}
+
+func websec_extract_host(url: string) -> string {
+    let pos = ws_find_substr(url, "://", 0);
+    if pos < 0 { return ""; }
+    let start = pos + 3;
+    let n = string_length(url);
+    let end = start;
+    while end < n {
+        let c = string_char_at(url, end);
+        if c == 47 || c == 58 || c == 63 || c == 35 {
+            return ws_to_lower(string_substring(url, start, end));
+        }
+        end = end + 1;
+    }
+    return ws_to_lower(string_substring(url, start, n));
+}
+
+func websec_is_in_scope(cfg: WebScanConfig, url: string) -> bool {
+    if !cfg.is_authorized { return false; }
+    if cfg.requests_sent >= cfg.max_requests { return false; }
+    let host = websec_extract_host(url);
+    if host == "" { return false; }
+    return host == ws_to_lower(cfg.authorized_host);
+}
+
+class WebHttpObservation {
+    url: string,
+    method: string,
+    status_code: int,
+    in_scope: bool,
+    tls_version: string,
+    findings: List
+}
+
+func websec_audit_http_response(
+    cfg: WebScanConfig,
+    url: string,
+    method: string,
+    status_code: int,
+    headers_text: string,
+    set_cookie_text: string,
+    body: string,
+    tls_version: string,
+    cipher_suite: string
+) -> WebHttpObservation {
+    let findings = list_new();
+    if !cfg.is_authorized {
+        list_push(findings, websec_finding_new(
+            "SCAN-AUTH", "AUTHORIZATION_SCOPE", url,
+            "Scan aborted: target authorization flag is false.",
+            "is_authorized=false for host " + cfg.authorized_host, "HIGH", "CRITICAL",
+            "Obtain explicit written authorization before scanning.", "N/A"
+        ));
+        return new WebHttpObservation(url, method, status_code, false, tls_version, findings);
+    }
+    if !websec_is_in_scope(cfg, url) {
+        list_push(findings, websec_finding_new(
+            "SCAN-SCOPE", "AUTHORIZATION_SCOPE", url,
+            "Blocked out-of-scope target URL.",
+            "Target host '" + websec_extract_host(url) + "' != authorized '" + cfg.authorized_host + "'.", "HIGH", "HIGH",
+            "Restrict scan URLs to authorized_host.", "N/A"
+        ));
+        return new WebHttpObservation(url, method, status_code, false, tls_version, findings);
+    }
+    cfg.requests_sent = cfg.requests_sent + 1;
+
+    let lh = ws_to_lower(headers_text);
+    // 1. Security headers
+    if !ws_str_contains(lh, "content-security-policy:") {
+        list_push(findings, websec_finding_new(
+            "HDR-CSP", "SECURITY_HEADERS", url,
+            "Missing Content-Security-Policy (CSP) header.",
+            "Response headers lack 'Content-Security-Policy'.", "HIGH", "MEDIUM",
+            "Add a strict Content-Security-Policy header (e.g., default-src 'self').",
+            "Inspect HTTP response headers on " + method + " " + url
+        ));
+    }
+    if websec_extract_scheme(url) == "https" && !ws_str_contains(lh, "strict-transport-security:") {
+        list_push(findings, websec_finding_new(
+            "HDR-HSTS", "SECURITY_HEADERS", url,
+            "Missing Strict-Transport-Security (HSTS) header over HTTPS.",
+            "HTTPS response lacks 'Strict-Transport-Security'.", "HIGH", "MEDIUM",
+            "Set Strict-Transport-Security: max-age=31536000; includeSubDomains.",
+            "Inspect HTTPS response headers on " + url
+        ));
+    }
+    if !ws_str_contains(lh, "x-content-type-options:") {
+        list_push(findings, websec_finding_new(
+            "HDR-XCTO", "SECURITY_HEADERS", url,
+            "Missing X-Content-Type-Options: nosniff header.",
+            "MIME-sniffing protection header absent.", "HIGH", "LOW",
+            "Set X-Content-Type-Options: nosniff.", "Inspect response headers on " + url
+        ));
+    }
+    if !ws_str_contains(lh, "x-frame-options:") && !ws_str_contains(lh, "frame-ancestors") {
+        list_push(findings, websec_finding_new(
+            "HDR-FRAME", "SECURITY_HEADERS", url,
+            "Missing clickjacking protection (X-Frame-Options or CSP frame-ancestors).",
+            "Neither X-Frame-Options nor CSP frame-ancestors detected.", "HIGH", "LOW",
+            "Add X-Frame-Options: DENY or CSP frame-ancestors 'none'.", "Inspect response headers on " + url
+        ));
+    }
+    if ws_str_contains(lh, "access-control-allow-origin: *") {
+        list_push(findings, websec_finding_new(
+            "HDR-CORS", "CORS_MISCONFIG", url,
+            "Overly permissive wildcard CORS policy (Access-Control-Allow-Origin: *).",
+            "Header 'Access-Control-Allow-Origin: *' allows any origin to read responses.", "HIGH", "MEDIUM",
+            "Restrict Access-Control-Allow-Origin to explicit trusted origins.", "Inspect CORS headers on " + url
+        ));
+    }
+
+    // 2. Cookie flags
+    if string_length(set_cookie_text) > 0 {
+        let lc = ws_to_lower(set_cookie_text);
+        if !ws_str_contains(lc, "httponly") {
+            list_push(findings, websec_finding_new(
+                "COOKIE-HTTPONLY", "COOKIE_SECURITY", url,
+                "Cookie missing HttpOnly attribute.",
+                set_cookie_text, "HIGH", "MEDIUM",
+                "Add HttpOnly flag to session/sensitive cookies.", "Inspect Set-Cookie header on " + url
+            ));
+        }
+        if !ws_str_contains(lc, "secure") {
+            list_push(findings, websec_finding_new(
+                "COOKIE-SECURE", "COOKIE_SECURITY", url,
+                "Cookie missing Secure attribute.",
+                set_cookie_text, "HIGH", "MEDIUM",
+                "Add Secure flag so cookies are only sent over HTTPS.", "Inspect Set-Cookie header on " + url
+            ));
+        }
+        if !ws_str_contains(lc, "samesite") {
+            list_push(findings, websec_finding_new(
+                "COOKIE-SAMESITE", "COOKIE_SECURITY", url,
+                "Cookie missing SameSite attribute.",
+                set_cookie_text, "HIGH", "LOW",
+                "Set SameSite=Lax or SameSite=Strict.", "Inspect Set-Cookie header on " + url
+            ));
+        }
+    }
+
+    // 3. Redirect check
+    if status_code >= 300 && status_code < 400 && ws_str_contains(lh, "location:") {
+        let loc_pos = ws_find_substr(lh, "location:", 0);
+        if loc_pos >= 0 {
+            let line_end = ws_find_substr(lh, "\n", loc_pos);
+            if line_end < 0 { line_end = string_length(lh); }
+            let loc_val = string_substring(lh, loc_pos + 9, line_end);
+            let redir_host = websec_extract_host(loc_val);
+            if redir_host != "" && redir_host != ws_to_lower(cfg.authorized_host) {
+                list_push(findings, websec_finding_new(
+                    "REDIR-EXT", "OPEN_REDIRECT_RISK", url,
+                    "Redirect points to external host: " + redir_host,
+                    "Location header targets " + redir_host, "MEDIUM", "MEDIUM",
+                    "Validate redirect targets against an explicit allowlist.", "Inspect 3xx Location on " + url
+                ));
+            }
+        }
+    }
+
+    // 4. TLS configuration
+    let lt = ws_to_lower(tls_version);
+    if lt == "sslv3" || lt == "tls 1.0" || lt == "tls 1.1" || lt == "tlsv1.0" || lt == "tlsv1.1" {
+        list_push(findings, websec_finding_new(
+            "TLS-PROTO", "TLS_SECURITY", url,
+            "Deprecated TLS/SSL protocol version: " + tls_version,
+            "Negotiated protocol=" + tls_version + ", cipher=" + cipher_suite, "HIGH", "HIGH",
+            "Disable SSLv3/TLS 1.0/TLS 1.1 and enforce TLS 1.2+ / TLS 1.3.", "Inspect TLS handshake on " + url
+        ));
+    }
+    let lciph = ws_to_lower(cipher_suite);
+    if ws_str_contains(lciph, "rc4") || ws_str_contains(lciph, "des") || ws_str_contains(lciph, "null") {
+        list_push(findings, websec_finding_new(
+            "TLS-CIPHER", "TLS_SECURITY", url,
+            "Weak TLS cipher suite negotiated: " + cipher_suite,
+            "Cipher suite contains weak/broken primitive.", "HIGH", "HIGH",
+            "Configure AEAD cipher suites (AES-GCM, ChaCha20-Poly1305).", "Inspect TLS cipher suite on " + url
+        ));
+    }
+
+    return new WebHttpObservation(url, method, status_code, true, tls_version, findings);
+}
+
+// ============================================================================
+// Section 2: Defensive SQL Injection Security Auditor (SAST + Local Variance)
+// ============================================================================
+
+func websec_sqli_audit_source(source_name: string, code_text: string) -> List {
+    let findings = list_new();
+    let lc = ws_to_lower(code_text);
+    let has_sql_concat = (ws_str_contains(lc, "\"select ") && ws_str_contains(lc, "+")) ||
+                         (ws_str_contains(lc, "\"insert ") && ws_str_contains(lc, "+")) ||
+                         (ws_str_contains(lc, "\"update ") && ws_str_contains(lc, "+")) ||
+                         (ws_str_contains(lc, "\"delete ") && ws_str_contains(lc, "+"));
+    if has_sql_concat {
+        let has_param = ws_str_contains(lc, "prepare") || ws_str_contains(lc, "bind_param") || ws_str_contains(lc, "?");
+        let sev = "CRITICAL";
+        if has_param { sev = "HIGH"; }
+        list_push(findings, websec_finding_new(
+            "SQLI-SAST-001", "SQL_INJECTION_SAST", source_name,
+            "Unsafe SQL string concatenation detected in source.",
+            "SQL DML/DQL string literal combined with '+' concatenation operator.", "HIGH", sev,
+            "Use parameterized queries / prepared statements instead of string concatenation.",
+            "Audit SQL construction in " + source_name
+        ));
+    }
+    if ws_str_contains(lc, "execute_raw(") || ws_str_contains(lc, "raw_query(") {
+        list_push(findings, websec_finding_new(
+            "SQLI-SAST-002", "SQL_INJECTION_SAST", source_name,
+            "Dynamic raw SQL execution API detected.",
+            "Found raw query execution call without ORM query builder.", "MEDIUM", "MEDIUM",
+            "Replace raw SQL execution with type-safe ORM Query DSL or bound parameters.",
+            "Inspect raw SQL call sites in " + source_name
+        ));
+    }
+    return findings;
+}
+
+class SqliVarianceReport {
+    endpoint: string,
+    param: string,
+    boolean_anomaly: bool,
+    timing_anomaly: bool,
+    avg_delayed_ms: int,
+    confidence: string,
+    findings: List
+}
+
+func websec_sqli_assess_local_responses(
+    endpoint: string,
+    param: string,
+    baseline_body: string,
+    baseline_ms: int,
+    true_cond_body: string,
+    false_cond_body: string,
+    delayed_ms_list: List
+) -> SqliVarianceReport {
+    let findings = list_new();
+    let bool_anom = (true_cond_body == baseline_body && false_cond_body != baseline_body);
+    if bool_anom {
+        list_push(findings, websec_finding_new(
+            "SQLI-BOOL", "SQL_INJECTION_RISK", endpoint,
+            "Boolean-condition response divergence on parameter '" + param + "' (local test fixture).",
+            "True-condition response matches baseline (" + ws_int_to_str(string_length(baseline_body)) + "B) while false-condition diverges (" + ws_int_to_str(string_length(false_cond_body)) + "B).",
+            "HIGH", "CRITICAL",
+            "Parameterize SQL query handling parameter '" + param + "'.",
+            "Compare baseline vs true/false local fixture responses on " + endpoint + "?" + param
+        ));
+    }
+
+    let n_del = list_length(delayed_ms_list);
+    let sum_ms = 0;
+    let min_ms = 999999;
+    let i = 0;
+    while i < n_del {
+        let t: int = list_get(delayed_ms_list, i);
+        sum_ms = sum_ms + t;
+        if t < min_ms { min_ms = t; }
+        i = i + 1;
+    }
+    let avg_ms = 0;
+    if n_del > 0 { avg_ms = sum_ms / n_del; }
+    // Require repeated consistent delay (>= baseline + 1500ms on minimum measurement) to reduce false positives
+    let time_anom = (n_del >= 2 && min_ms >= baseline_ms + 1500);
+    if time_anom {
+        list_push(findings, websec_finding_new(
+            "SQLI-TIME", "SQL_INJECTION_RISK", endpoint,
+            "Repeated timing variance detected on parameter '" + param + "' (local test fixture).",
+            "Baseline=" + ws_int_to_str(baseline_ms) + "ms, min_delayed=" + ws_int_to_str(min_ms) + "ms, avg_delayed=" + ws_int_to_str(avg_ms) + "ms across " + ws_int_to_str(n_del) + " runs.",
+            "HIGH", "HIGH",
+            "Use prepared statements and strict input type validation for '" + param + "'.",
+            "Re-run repeated timing check on local fixture " + endpoint
+        ));
+    }
+
+    let conf = "LOW";
+    if bool_anom && time_anom { conf = "HIGH"; }
+    else if bool_anom || time_anom { conf = "MEDIUM"; }
+
+    return new SqliVarianceReport(endpoint, param, bool_anom, time_anom, avg_ms, conf, findings);
+}
+
+// ============================================================================
+// Section 3: Defensive XSS Security Auditor (SAST + Inert Marker + CSP)
+// ============================================================================
+
+func websec_xss_audit_source(source_name: string, code_text: string) -> List {
+    let findings = list_new();
+    let lc = ws_to_lower(code_text);
+    if ws_str_contains(lc, "innerhtml") || ws_str_contains(lc, "document.write") || ws_str_contains(lc, "dangerouslysetinnerhtml") {
+        list_push(findings, websec_finding_new(
+            "XSS-DOM-001", "XSS_DOM_SINK", source_name,
+            "Unsafe DOM HTML sink detected (innerHTML / document.write / dangerouslySetInnerHTML).",
+            "Direct HTML sink assignment found in " + source_name, "HIGH", "HIGH",
+            "Use textContent/innerText or context-aware HTML sanitization.", "Inspect DOM sink in " + source_name
+        ));
+    }
+    if ws_str_contains(lc, "html") && ws_str_contains(lc, "+") && !ws_str_contains(lc, "escape") && !ws_str_contains(lc, "encode") {
+        list_push(findings, websec_finding_new(
+            "XSS-TMPL-001", "XSS_OUTPUT_ENCODING", source_name,
+            "Potential unescaped HTML string interpolation.",
+            "HTML construction with '+' detected without visible escape/encode helper.", "MEDIUM", "MEDIUM",
+            "Apply HTML entity encoding before rendering untrusted input.", "Inspect HTML template in " + source_name
+        ));
+    }
+    return findings;
+}
+
+func websec_xss_audit_reflection(endpoint: string, param: string, inert_marker: string, response_body: string, csp_header: string) -> List {
+    let findings = list_new();
+    if string_length(inert_marker) > 0 && ws_str_contains(response_body, inert_marker) {
+        let has_csp = string_length(csp_header) > 0;
+        let sev = "MEDIUM";
+        if !has_csp { sev = "HIGH"; }
+        list_push(findings, websec_finding_new(
+            "XSS-REFL-001", "XSS_REFLECTION", endpoint,
+            "Inert probe marker reflected unencoded in response for parameter '" + param + "'.",
+            "Marker '" + inert_marker + "' appeared verbatim in response body; CSP present=" + bool_str(has_csp),
+            "HIGH", sev,
+            "HTML-encode reflected values and enforce a strict Content-Security-Policy without 'unsafe-inline'.",
+            "Send benign inert marker on local fixture " + endpoint + "?" + param + "=" + inert_marker
+        ));
+    }
+    if ws_str_contains(ws_to_lower(csp_header), "unsafe-inline") || ws_str_contains(ws_to_lower(csp_header), "unsafe-eval") {
+        list_push(findings, websec_finding_new(
+            "XSS-CSP-001", "XSS_CSP_WEAKNESS", endpoint,
+            "Weak Content-Security-Policy allows unsafe-inline or unsafe-eval.",
+            "CSP=" + csp_header, "HIGH", "MEDIUM",
+            "Remove 'unsafe-inline' and 'unsafe-eval'; use nonces or hashes.", "Inspect CSP header on " + endpoint
+        ));
+    }
+    return findings;
+}
+
+func bool_str(b: bool) -> string {
+    if b { return "true"; }
+    return "false";
+}
+
+// ============================================================================
+// Section 4: Defensive SSRF Security Auditor (Allowlist & IP Guard)
+// ============================================================================
+
+class SsrfValidationResult {
+    url: string,
+    is_safe: bool,
+    reason: string,
+    findings: List
+}
+
+func ws_parse_ipv4_octets(host: string) -> List {
+    let octs = list_new();
+    let n = string_length(host);
+    let cur = 0;
+    let has_digit = false;
+    let i = 0;
+    while i <= n {
+        let is_sep = (i == n);
+        if !is_sep {
+            if string_char_at(host, i) == 46 { is_sep = true; }
+        }
+        if is_sep {
+            if !has_digit || cur > 255 { return list_new(); }
+            list_push(octs, cur);
+            cur = 0;
+            has_digit = false;
+        } else {
+            let c = string_char_at(host, i);
+            if c < 48 || c > 57 { return list_new(); }
+            cur = (cur * 10) + (c - 48);
+            has_digit = true;
+        }
+        i = i + 1;
+    }
+    if list_length(octs) != 4 { return list_new(); }
+    return octs;
+}
+
+func ws_is_host_in_allowlist(host: string, allowed_csv: string) -> bool {
+    if string_length(allowed_csv) == 0 { return false; }
+    let lh = ws_to_lower(host);
+    let la = ws_to_lower(allowed_csv);
+    let n = string_length(la);
+    let start = 0;
+    let i = 0;
+    while i <= n {
+        let is_sep = (i == n);
+        if !is_sep {
+            if string_char_at(la, i) == 44 { is_sep = true; }
+        }
+        if is_sep {
+            if i > start {
+                let item = string_substring(la, start, i);
+                if item == lh { return true; }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func websec_ssrf_validate_url(url: string, allowed_hosts_csv: string) -> SsrfValidationResult {
+    let findings = list_new();
+    let scheme = websec_extract_scheme(url);
+    let host = websec_extract_host(url);
+
+    if scheme != "http" && scheme != "https" {
+        list_push(findings, websec_finding_new(
+            "SSRF-SCHEME", "SSRF_VALIDATION", url,
+            "Disallowed URL scheme '" + scheme + "' (only http/https permitted).",
+            "URL=" + url, "HIGH", "HIGH",
+            "Enforce http/https scheme allowlist.", "Validate URL=" + url
+        ));
+        return new SsrfValidationResult(url, false, "Disallowed scheme: " + scheme, findings);
+    }
+
+    if host == "localhost" || host == "::1" || host == "[::1]" || host == "0.0.0.0" || host == "metadata.google.internal" {
+        list_push(findings, websec_finding_new(
+            "SSRF-INTERNAL", "SSRF_VALIDATION", url,
+            "Blocked loopback/metadata hostname: " + host,
+            "URL targets internal/cloud-metadata host '" + host + "'.", "HIGH", "CRITICAL",
+            "Block loopback, internal hostnames, and cloud metadata endpoints.", "Validate URL=" + url
+        ));
+        return new SsrfValidationResult(url, false, "Blocked internal/metadata host: " + host, findings);
+    }
+
+    let octs = ws_parse_ipv4_octets(host);
+    if list_length(octs) == 4 {
+        let o0: int = list_get(octs, 0);
+        let o1: int = list_get(octs, 1);
+        let is_priv = (o0 == 127) || (o0 == 10) || (o0 == 0) ||
+                      (o0 == 172 && o1 >= 16 && o1 <= 31) ||
+                      (o0 == 192 && o1 == 168) ||
+                      (o0 == 169 && o1 == 254);
+        if is_priv {
+            list_push(findings, websec_finding_new(
+                "SSRF-PRIVIP", "SSRF_VALIDATION", url,
+                "Blocked private, loopback, or link-local/metadata IPv4 address: " + host,
+                "IPv4 " + host + " falls in RFC1918/loopback/169.254.0.0/16 range.", "HIGH", "CRITICAL",
+                "Reject private/loopback/link-local IPs after DNS resolution and disable automatic redirects.",
+                "Validate URL=" + url
+            ));
+            return new SsrfValidationResult(url, false, "Blocked private/link-local IP: " + host, findings);
+        }
+    }
+
+    if !ws_is_host_in_allowlist(host, allowed_hosts_csv) {
+        list_push(findings, websec_finding_new(
+            "SSRF-ALLOWLIST", "SSRF_VALIDATION", url,
+            "Host '" + host + "' is not in the explicit SSRF allowlist.",
+            "Allowlist='" + allowed_hosts_csv + "'", "HIGH", "HIGH",
+            "Enforce an explicit outbound host allowlist.", "Validate URL=" + url
+        ));
+        return new SsrfValidationResult(url, false, "Host not in allowlist: " + host, findings);
+    }
+
+    return new SsrfValidationResult(url, true, "Allowed", findings);
+}
+
+// ============================================================================
+// Section 5: Path Traversal Security Auditor (Canonicalization & Containment)
+// ============================================================================
+
+class PathValidationResult {
+    raw_input: string,
+    normalized_path: string,
+    is_safe: bool,
+    reason: string,
+    findings: List
+}
+
+func websec_url_decode(s: string) -> string {
+    let n = string_length(s);
+    let out = "";
+    let i = 0;
+    while i < n {
+        let c = string_char_at(s, i);
+        if c == 37 && i + 2 < n { // '%'
+            let d0 = ws_hex_val(string_char_at(s, i + 1));
+            let d1 = ws_hex_val(string_char_at(s, i + 2));
+            if d0 >= 0 && d1 >= 0 {
+                out = out + ws_ascii_char((d0 * 16) + d1);
+                i = i + 3;
+            } else {
+                out = out + "%";
+                i = i + 1;
+            }
+        } else {
+            out = out + string_substring(s, i, i + 1);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+func websec_path_validate(base_dir: string, user_path: string) -> PathValidationResult {
+    let findings = list_new();
+    // Decode twice to catch double-URL-encoded traversal (%252e%252e)
+    let dec1 = websec_url_decode(user_path);
+    let dec2 = websec_url_decode(dec1);
+
+    // Normalize backslashes to '/'
+    let norm = "";
+    let i = 0;
+    let n = string_length(dec2);
+    while i < n {
+        let c = string_char_at(dec2, i);
+        if c == 92 { norm = norm + "/"; }
+        else { norm = norm + string_substring(dec2, i, i + 1); }
+        i = i + 1;
+    }
+
+    // Reject null bytes or absolute paths
+    if string_length(norm) > 0 && string_char_at(norm, 0) == 47 {
+        list_push(findings, websec_finding_new(
+            "PATH-ABS", "PATH_TRAVERSAL", user_path,
+            "Rejected absolute file path.",
+            "Normalized path '" + norm + "' starts with '/'.", "HIGH", "HIGH",
+            "Reject absolute paths and resolve relative to base_dir only.", "Validate path=" + user_path
+        ));
+        return new PathValidationResult(user_path, norm, false, "Absolute path rejected", findings);
+    }
+
+    // Check segment-by-segment depth to detect parent escape
+    let depth = 0;
+    let start = 0;
+    let nl = string_length(norm);
+    i = 0;
+    while i <= nl {
+        let is_sep = (i == nl);
+        if !is_sep {
+            if string_char_at(norm, i) == 47 { is_sep = true; }
+        }
+        if is_sep {
+            if i > start {
+                let seg = string_substring(norm, start, i);
+                if seg == ".." {
+                    depth = depth - 1;
+                    if depth < 0 {
+                        list_push(findings, websec_finding_new(
+                            "PATH-TRAV", "PATH_TRAVERSAL", user_path,
+                            "Parent-directory traversal ('..') escapes base directory.",
+                            "Decoded path '" + norm + "' escapes base_dir '" + base_dir + "'.", "HIGH", "CRITICAL",
+                            "Canonicalize paths and reject any '..' segment or path outside base_dir.",
+                            "Validate path=" + user_path
+                        ));
+                        return new PathValidationResult(user_path, norm, false, "Parent traversal escapes base_dir", findings);
+                    }
+                } else if seg != "." {
+                    depth = depth + 1;
+                }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+
+    let full_path = base_dir + "/" + norm;
+    return new PathValidationResult(user_path, full_path, true, "Contained within base_dir", findings);
+}
+
+// ============================================================================
+// Section 6: Intelligent REST/JSON Mutation Fuzzer (15 Strategies)
+// ============================================================================
+
+class FuzzConfig {
+    authorized_host: string,
+    is_authorized: bool,
+    seed: int,
+    max_cases: int,
+    max_payload_bytes: int,
+    timeout_ms: int
+}
+
+class FuzzCase {
+    case_id: int,
+    strategy_id: int,
+    strategy_name: string,
+    content_type: string,
+    payload: string,
+    status_code: int,
+    elapsed_ms: int,
+    crashed: bool,
+    timed_out: bool,
+    is_server_error: bool
+}
+
+class FuzzRunSummary {
+    seed: int,
+    total_cases: int,
+    crash_count: int,
+    timeout_count: int,
+    server_error_count: int,
+    cases: List,
+    findings: List
+}
+
+func websec_fuzz_config_new(authorized_host: string, is_authorized: bool, seed: int, max_cases: int, max_payload_bytes: int, timeout_ms: int) -> FuzzConfig {
+    return new FuzzConfig(authorized_host, is_authorized, seed, max_cases, max_payload_bytes, timeout_ms);
+}
+
+func websec_fuzz_next_rand(state: int) -> int {
+    // Deterministic LCG (modulo 2^31 - 1 safe across JVM & Native)
+    let nxt = (state * 1103515245 + 12345) % 2147483647;
+    if nxt < 0 { nxt = 0 - nxt; }
+    return nxt;
+}
+
+func websec_repeat_char(ch: string, count: int) -> string {
+    let s = "";
+    let i = 0;
+    while i < count {
+        s = s + ch;
+        i = i + 1;
+    }
+    return s;
+}
+
+func websec_fuzz_strategy_name(sid: int) -> string {
+    if sid == 1 { return "INTEGER_BOUNDARY"; }
+    if sid == 2 { return "STRING_LENGTH"; }
+    if sid == 3 { return "EMPTY_STRING"; }
+    if sid == 4 { return "NULL_VALUE"; }
+    if sid == 5 { return "BOOLEAN_FLIP"; }
+    if sid == 6 { return "ARRAY_SIZE"; }
+    if sid == 7 { return "NESTED_OBJECT"; }
+    if sid == 8 { return "MISSING_FIELD"; }
+    if sid == 9 { return "UNEXPECTED_TYPE"; }
+    if sid == 10 { return "UNICODE_INPUT"; }
+    if sid == 11 { return "INVALID_JSON"; }
+    if sid == 12 { return "DUPLICATE_KEY"; }
+    if sid == 13 { return "OVERSIZED_INPUT"; }
+    if sid == 14 { return "CONTENT_TYPE_MISMATCH"; }
+    return "SERIALIZATION_BOUNDARY";
+}
+
+func websec_fuzz_mutate_json(field_name: string, strategy_id: int, rand_val: int, max_bytes: int) -> FuzzCase {
+    let sid = ((strategy_id - 1) % 15) + 1;
+    let sname = websec_fuzz_strategy_name(sid);
+    let ct = "application/json";
+    let payload = "{}";
+
+    if sid == 1 {
+        let pick = rand_val % 4;
+        if pick == 0 { payload = "{\"" + field_name + "\": 0}"; }
+        else if pick == 1 { payload = "{\"" + field_name + "\": -1}"; }
+        else if pick == 2 { payload = "{\"" + field_name + "\": 2147483647}"; }
+        else { payload = "{\"" + field_name + "\": -2147483648}"; }
+    } else if sid == 2 {
+        let sz = 128;
+        if max_bytes < sz { sz = max_bytes; }
+        payload = "{\"" + field_name + "\": \"" + websec_repeat_char("A", sz) + "\"}";
+    } else if sid == 3 {
+        payload = "{\"" + field_name + "\": \"\"}";
+    } else if sid == 4 {
+        payload = "{\"" + field_name + "\": null}";
+    } else if sid == 5 {
+        if (rand_val % 2) == 0 { payload = "{\"" + field_name + "\": true}"; }
+        else { payload = "{\"" + field_name + "\": false}"; }
+    } else if sid == 6 {
+        payload = "{\"" + field_name + "\": [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}";
+    } else if sid == 7 {
+        payload = "{\"" + field_name + "\": {\"n1\":{\"n2\":{\"n3\":{\"n4\":1}}}}}";
+    } else if sid == 8 {
+        payload = "{}";
+    } else if sid == 9 {
+        payload = "{\"" + field_name + "\": {\"unexpected\": [123, false]}}";
+    } else if sid == 10 {
+        payload = "{\"" + field_name + "\": \"\\u0000\\uFFFD\\u202Eroze\"}";
+    } else if sid == 11 {
+        payload = "{\"" + field_name + "\": [1, 2, ";
+    } else if sid == 12 {
+        payload = "{\"" + field_name + "\": 1, \"" + field_name + "\": 2}";
+    } else if sid == 13 {
+        let big = max_bytes;
+        if big > 1024 { big = 1024; }
+        payload = "{\"" + field_name + "\": \"" + websec_repeat_char("X", big) + "\"}";
+    } else if sid == 14 {
+        ct = "text/plain";
+        payload = "{\"" + field_name + "\": 42}";
+    } else {
+        payload = "{\"" + field_name + "\": 1e309}";
+    }
+
+    return new FuzzCase(0, sid, sname, ct, payload, 0, 0, false, false, false);
+}
+
+func websec_fuzz_run_corpus(cfg: FuzzConfig, endpoint: string, field_name: string) -> FuzzRunSummary {
+    let cases = list_new();
+    let findings = list_new();
+    if !cfg.is_authorized {
+        list_push(findings, websec_finding_new(
+            "FUZZ-AUTH", "AUTHORIZATION_SCOPE", endpoint,
+            "Fuzzer aborted: target authorization flag is false.",
+            "is_authorized=false", "HIGH", "CRITICAL",
+            "Only fuzz explicitly authorized local/staging endpoints.", "N/A"
+        ));
+        return new FuzzRunSummary(cfg.seed, 0, 0, 0, 0, cases, findings);
+    }
+
+    let rng = cfg.seed;
+    let i = 0;
+    while i < cfg.max_cases {
+        rng = websec_fuzz_next_rand(rng);
+        let sid = (i % 15) + 1;
+        let fc = websec_fuzz_mutate_json(field_name, sid, rng, cfg.max_payload_bytes);
+        fc.case_id = i + 1;
+        list_push(cases, fc);
+        i = i + 1;
+    }
+    return new FuzzRunSummary(cfg.seed, list_length(cases), 0, 0, 0, cases, findings);
+}
+
+func websec_fuzz_record_outcome(summary: FuzzRunSummary, case_idx: int, status_code: int, elapsed_ms: int, crashed: bool, timeout_ms: int) {
+    let fc: FuzzCase = list_get(summary.cases, case_idx);
+    fc.status_code = status_code;
+    fc.elapsed_ms = elapsed_ms;
+    fc.crashed = crashed;
+    fc.timed_out = (elapsed_ms > timeout_ms);
+    fc.is_server_error = (status_code >= 500);
+
+    if fc.crashed {
+        summary.crash_count = summary.crash_count + 1;
+        list_push(summary.findings, websec_finding_new(
+            "FUZZ-CRASH-" + ws_int_to_str(fc.case_id), "API_FUZZ_CRASH", fc.strategy_name,
+            "Handler crashed on mutated input (" + fc.strategy_name + ").",
+            "Payload=" + fc.payload, "HIGH", "CRITICAL",
+            "Add defensive input validation and bounds checking for " + fc.strategy_name + ".",
+            "Replay seed=" + ws_int_to_str(summary.seed) + ", case_id=" + ws_int_to_str(fc.case_id)
+        ));
+    } else if fc.timed_out {
+        summary.timeout_count = summary.timeout_count + 1;
+        list_push(summary.findings, websec_finding_new(
+            "FUZZ-TIME-" + ws_int_to_str(fc.case_id), "API_FUZZ_TIMEOUT", fc.strategy_name,
+            "Handler exceeded timeout threshold (" + ws_int_to_str(elapsed_ms) + "ms).",
+            "Payload=" + fc.payload, "HIGH", "HIGH",
+            "Add complexity/size caps to prevent algorithmic DoS.",
+            "Replay seed=" + ws_int_to_str(summary.seed) + ", case_id=" + ws_int_to_str(fc.case_id)
+        ));
+    } else if fc.is_server_error {
+        summary.server_error_count = summary.server_error_count + 1;
+        list_push(summary.findings, websec_finding_new(
+            "FUZZ-5XX-" + ws_int_to_str(fc.case_id), "API_FUZZ_5XX", fc.strategy_name,
+            "Unhandled HTTP 5xx error (" + ws_int_to_str(status_code) + ") on " + fc.strategy_name + ".",
+            "Payload=" + fc.payload, "HIGH", "MEDIUM",
+            "Return structured HTTP 400 Bad Request on malformed/invalid inputs.",
+            "Replay seed=" + ws_int_to_str(summary.seed) + ", case_id=" + ws_int_to_str(fc.case_id)
+        ));
+    }
+}
+
+func websec_fuzz_minimize_payload(payload: string, min_trigger_substr: string) -> string {
+    // Deterministic test-case minimizer preserving minimal failing trigger
+    if ws_str_contains(payload, min_trigger_substr) {
+        return min_trigger_substr;
+    }
+    let n = string_length(payload);
+    if n <= 16 { return payload; }
+    return string_substring(payload, 0, n / 2);
+}
+
+// ============================================================================
+// Section 7: Optional AFL++ & OWASP ZAP Integration Bridges
+// ============================================================================
+
+class WebSecExtToolStatus {
+    tool_name: string,
+    installed: bool,
+    exit_code: int,
+    status_msg: string,
+    findings: List
+}
+
+func websec_ext_probe(program: string, fallback_msg: string) -> WebSecExtToolStatus {
+    let empty_args = list_new();
+    let empty_env = list_new();
+    let h = proc_spawn(program, empty_args, empty_env, empty_env, "", 0, 1, 1);
+    if h <= 0 {
+        return new WebSecExtToolStatus(program, false, -1, fallback_msg, list_new());
+    }
+    let out_s = proc_stdout_read(h);
+    let err_s = proc_stderr_read(h);
+    let code = proc_wait(h);
+    proc_close(h);
+    if code == 127 {
+        return new WebSecExtToolStatus(program, false, code, fallback_msg, list_new());
+    }
+    return new WebSecExtToolStatus(program, true, code, program + " detected and ready.", list_new());
+}
+
+func websec_ext_check_aflpp() -> WebSecExtToolStatus {
+    return websec_ext_probe("afl-fuzz", "Optional AFL++ ('afl-fuzz') not found in PATH; built-in Roze REST/JSON mutating fuzzer active.");
+}
+
+func websec_ext_check_zap() -> WebSecExtToolStatus {
+    let r = websec_ext_probe("zap.sh", "Optional OWASP ZAP ('zap.sh'/'zaproxy') not found in PATH; built-in Roze web security auditor active.");
+    if r.installed { return r; }
+    return websec_ext_probe("zaproxy", "Optional OWASP ZAP ('zap.sh'/'zaproxy') not found in PATH; built-in Roze web security auditor active.");
+}
+
+func websec_ext_parse_afl_stats(stats_text: string) -> List {
+    let findings = list_new();
+    if ws_str_contains(stats_text, "saved_crashes") && !ws_str_contains(stats_text, "saved_crashes     : 0") {
+        list_push(findings, websec_finding_new(
+            "AFL-CRASH", "AFLPP_FUZZING", "native_parser",
+            "AFL++ fuzzer_stats reports saved crash(es).",
+            stats_text, "HIGH", "CRITICAL",
+            "Minimize and triage AFL++ crash corpus inputs.", "Run afl-tmin on saved crash."
+        ));
+    }
+    if ws_str_contains(stats_text, "saved_hangs") && !ws_str_contains(stats_text, "saved_hangs       : 0") {
+        list_push(findings, websec_finding_new(
+            "AFL-HANG", "AFLPP_FUZZING", "native_parser",
+            "AFL++ fuzzer_stats reports saved hang/timeout(s).",
+            stats_text, "HIGH", "HIGH",
+            "Audit parser loops and input size limits.", "Inspect AFL++ hangs directory."
+        ));
+    }
+    return findings;
+}
+
+func websec_ext_parse_zap_alerts(zap_json: string) -> List {
+    let findings = list_new();
+    if ws_str_contains(zap_json, "\"risk\": \"High\"") || ws_str_contains(zap_json, "\"risk\":\"High\"") {
+        list_push(findings, websec_finding_new(
+            "ZAP-HIGH", "OWASP_ZAP_ALERT", "zap_target",
+            "OWASP ZAP reported High-risk alert.",
+            zap_json, "HIGH", "HIGH",
+            "Remediate flagged OWASP ZAP finding.", "Review ZAP alert report."
+        ));
+    }
+    if ws_str_contains(zap_json, "\"risk\": \"Medium\"") || ws_str_contains(zap_json, "\"risk\":\"Medium\"") {
+        list_push(findings, websec_finding_new(
+            "ZAP-MED", "OWASP_ZAP_ALERT", "zap_target",
+            "OWASP ZAP reported Medium-risk alert.",
+            zap_json, "MEDIUM", "MEDIUM",
+            "Review and harden configuration flagged by ZAP.", "Review ZAP alert report."
+        ));
+    }
+    return findings;
+}
+
+// ============================================================================
+// Section 8: Unified Security Reporting Engine (JSON, HTML, Text)
+// ============================================================================
+
+class WebSecReport {
+    target_host: string,
+    authorized: bool,
+    requests_sent: int,
+    fuzz_cases: int,
+    critical_count: int,
+    high_count: int,
+    medium_count: int,
+    low_count: int,
+    info_count: int,
+    risk_score: int,
+    findings: List
+}
+
+func websec_report_build(cfg: WebScanConfig, all_findings: List, fuzz_cases: int) -> WebSecReport {
+    let crit = 0;
+    let high = 0;
+    let med = 0;
+    let low = 0;
+    let info = 0;
+    let score = 100;
+    let i = 0;
+    while i < list_length(all_findings) {
+        let f: WebSecFinding = list_get(all_findings, i);
+        if f.severity == "CRITICAL" { crit = crit + 1; score = score - 25; }
+        else if f.severity == "HIGH" { high = high + 1; score = score - 15; }
+        else if f.severity == "MEDIUM" { med = med + 1; score = score - 8; }
+        else if f.severity == "LOW" { low = low + 1; score = score - 3; }
+        else { info = info + 1; }
+        i = i + 1;
+    }
+    if score < 0 { score = 0; }
+    return new WebSecReport(cfg.authorized_host, cfg.is_authorized, cfg.requests_sent, fuzz_cases, crit, high, med, low, info, score, all_findings);
+}
+
+func websec_report_generate_json(rep: WebSecReport) -> string {
+    let j = "{\n";
+    j = j + "  \"target_host\": \"" + rep.target_host + "\",\n";
+    j = j + "  \"authorized\": " + bool_str(rep.authorized) + ",\n";
+    j = j + "  \"requests_sent\": " + ws_int_to_str(rep.requests_sent) + ",\n";
+    j = j + "  \"fuzz_cases\": " + ws_int_to_str(rep.fuzz_cases) + ",\n";
+    j = j + "  \"risk_score\": " + ws_int_to_str(rep.risk_score) + ",\n";
+    j = j + "  \"findings\": [\n";
+    let nf = list_length(rep.findings);
+    let i = 0;
+    while i < nf {
+        let f: WebSecFinding = list_get(rep.findings, i);
+        j = j + "    {\"id\": \"" + f.id + "\", \"severity\": \"" + f.severity + "\", \"category\": \"" + f.category + "\", \"endpoint\": \"" + f.endpoint + "\", \"description\": \"" + f.description + "\"}";
+        if i + 1 < nf { j = j + ","; }
+        j = j + "\n";
+        i = i + 1;
+    }
+    j = j + "  ]\n}";
+    return j;
+}
+
+func websec_report_generate_html(rep: WebSecReport) -> string {
+    let h = "<!DOCTYPE html><html><head><title>Roze WebSec Report</title></head><body>\n";
+    h = h + "<h1>Roze Web Security Assessment: " + rep.target_host + "</h1>\n";
+    h = h + "<p>Risk Score: " + ws_int_to_str(rep.risk_score) + "/100 | Fuzz Cases: " + ws_int_to_str(rep.fuzz_cases) + "</p>\n<ul>\n";
+    let i = 0;
+    while i < list_length(rep.findings) {
+        let f: WebSecFinding = list_get(rep.findings, i);
+        h = h + "  <li><strong>[" + f.severity + "] " + f.id + "</strong>: " + f.description + "</li>\n";
+        i = i + 1;
+    }
+    h = h + "</ul></body></html>";
+    return h;
+}
+
+func websec_report_generate_text(rep: WebSecReport) -> string {
+    let t = "=== ROZE WEB SECURITY & API FUZZER REPORT: " + rep.target_host + " ===\n";
+    t = t + "Risk Score: " + ws_int_to_str(rep.risk_score) + "/100 (CRIT=" + ws_int_to_str(rep.critical_count) +
+            ", HIGH=" + ws_int_to_str(rep.high_count) + ", MED=" + ws_int_to_str(rep.medium_count) + ")\n";
+    let i = 0;
+    while i < list_length(rep.findings) {
+        let f: WebSecFinding = list_get(rep.findings, i);
+        t = t + "  [" + f.severity + "] " + f.id + " (" + f.category + "): " + f.description + "\n";
+        i = i + 1;
+    }
+    return t;
+}

@@ -5910,6 +5910,22 @@ fn native_spr15_payload_analyzer_suite() {
     assert!(stdout.contains("SPR-15-T02 DEFENSIVE PAYLOAD, ENCODING & INJECTION ANALYZER COMPLETE!"));
 }
 
+#[test]
+fn native_spr15_websec_fuzzer_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr15_websec_fuzzer.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr15_websec_fuzzer.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr15_websec_fuzzer_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Scope-Restricted HTTP/HTTPS, Cookie, Redirect & TLS Auditor"));
+    assert!(stdout.contains("SUITE 2 PASSED: Defensive SQLi & XSS Security Auditors"));
+    assert!(stdout.contains("SUITE 3 PASSED: SSRF Allowlist/IP Guard & Path Traversal Canonicalization"));
+    assert!(stdout.contains("SUITE 4 PASSED: 15-Strategy REST/JSON Fuzzer, AFL++/ZAP Bridges & Reports"));
+    assert!(stdout.contains("SPR-15-T03 WEB SECURITY SCANNER & API FUZZER COMPLETE!"));
+}
+
 
 
 

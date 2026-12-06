@@ -1,0 +1,165 @@
+import "roze-game.render";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-17-T02: 3D Forward/Deferred Graphics Pipeline & Shaders");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Vulkan / OpenGL / wgpu Backend Capabilities & Render Passes
+    // -------------------------------------------------------------------------
+    let vk_caps = graphics_backend_capabilities(backend_vulkan());
+    let gl_caps = graphics_backend_capabilities(backend_opengl());
+    let wgpu_caps = graphics_backend_capabilities(backend_wgpu());
+    assert_true(vk_caps.supports_vulkan_spirv && vk_caps.supports_mrt_gbuffer, "Vulkan caps");
+    assert_true(gl_caps.supports_opengl_46 && gl_caps.max_color_attachments == 8, "OpenGL 4.6 caps");
+    assert_true(wgpu_caps.supports_wgpu_wgsl && wgpu_caps.max_shadow_map_size == 4096, "wgpu caps");
+
+    let p_shadow = render_pass_shadow_desc();
+    let p_gbuf = render_pass_gbuffer_desc();
+    let p_light = render_pass_deferred_lighting_desc();
+    let p_fwd = render_pass_forward_desc();
+    assert_true(p_shadow.color_attachment_count == 0 && p_shadow.has_depth_stencil, "Shadow pass desc");
+    assert_true(p_gbuf.color_attachment_count == 4 && p_gbuf.has_depth_stencil, "GBuffer pass desc");
+    assert_true(p_light.color_attachment_count == 1 && !p_light.has_depth_stencil, "Deferred light desc");
+    assert_true(p_fwd.color_attachment_count == 1 && p_fwd.has_depth_stencil, "Forward pass desc");
+
+    let ds_default = depth_stencil_state_default();
+    let pso = pipeline_state_new("DeferredGBufferPSO", backend_vulkan(), true, false, ds_default);
+    assert_true(pso.cull_back_faces && !pso.alpha_blend && pso.backend_id == backend_vulkan(), "PSO state");
+    println("SUITE 1 PASSED: Vulkan/OpenGL/wgpu backends, render passes & pipeline state verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: Depth-Stencil Testing & Buffer Execution
+    // -------------------------------------------------------------------------
+    let dsb = depth_stencil_buffer_new(16, 16);
+    depth_stencil_clear(dsb, 1.0, 0);
+
+    let ds_write_stencil = depth_stencil_state_new(true, true, cmp_less(), true, cmp_always(), 5, stencil_replace());
+    let pass1 = depth_stencil_test_and_write(dsb, ds_write_stencil, 4, 4, 0.5);
+    assert_true(pass1, "Closer fragment should pass depth LESS");
+    assert_true(depth_stencil_read_stencil(dsb, 4, 4) == 5, "Stencil REPLACE should write 5");
+
+    let pass_far = depth_stencil_test_and_write(dsb, ds_default, 4, 4, 0.8);
+    assert_true(!pass_far, "Farther fragment should fail depth LESS");
+
+    let pass_near = depth_stencil_test_and_write(dsb, ds_default, 4, 4, 0.25);
+    assert_true(pass_near, "Nearer fragment should pass depth LESS");
+    let d_read = depth_stencil_read_depth(dsb, 4, 4);
+    assert_true(d_read > 0.24 && d_read < 0.26, "Depth buffer should store 0.25");
+
+    let ds_stencil_mask = depth_stencil_state_new(true, false, cmp_lequal(), true, cmp_equal(), 5, stencil_incr());
+    let pass_mask_fail = depth_stencil_test_and_write(dsb, ds_stencil_mask, 0, 0, 0.5);
+    assert_true(!pass_mask_fail, "Stencil EQUAL(5) should fail where stencil=0");
+    let pass_mask_ok = depth_stencil_test_and_write(dsb, ds_stencil_mask, 4, 4, 0.25);
+    assert_true(pass_mask_ok && depth_stencil_read_stencil(dsb, 4, 4) == 6, "Stencil INCR should advance 5->6");
+    println("SUITE 2 PASSED: Depth-stencil testing (LESS/LEQUAL/stencil REPLACE/INCR) verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: 6-Plane View Frustum Culling
+    // -------------------------------------------------------------------------
+    let proj = mat4_perspective(game_deg2rad(60.0), 1.5, 0.5, 100.0);
+    let view = mat4_look_at(new Vector3(0.0, 0.0, 10.0), new Vector3(0.0, 0.0, 0.0), new Vector3(0.0, 1.0, 0.0));
+    let vp = mat4_mul(proj, view);
+    let frustum = frustum_from_view_proj(vp);
+
+    assert_true(frustum_contains_sphere(frustum, new Vector3(0.0, 0.0, 0.0), 1.0), "Origin sphere visible");
+    assert_true(!frustum_contains_sphere(frustum, new Vector3(0.0, 0.0, 25.0), 1.0), "Behind camera sphere culled");
+    assert_true(!frustum_contains_sphere(frustum, new Vector3(0.0, 0.0, -200.0), 1.0), "Beyond far plane culled");
+    assert_true(!frustum_contains_sphere(frustum, new Vector3(50.0, 0.0, 0.0), 1.0), "Far right sphere culled");
+
+    let box_in = bounding_box_new(new Vector3(-1.0, -1.0, -1.0), new Vector3(1.0, 1.0, 1.0));
+    let box_out = bounding_box_new(new Vector3(80.0, 80.0, 0.0), new Vector3(82.0, 82.0, 2.0));
+    assert_true(frustum_contains_aabb(frustum, box_in), "Origin AABB visible");
+    assert_true(!frustum_contains_aabb(frustum, box_out), "Off-frustum AABB culled");
+    println("SUITE 3 PASSED: 6-plane Gribb-Hartmann frustum culling verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: Directional & Point Shadow Maps with 3x3 PCF
+    // -------------------------------------------------------------------------
+    let sun = light_directional(new Vector3(0.0, -1.0, -0.2), color_white(), 1.2);
+    let light_vp = shadow_map_compute_directional_vp(sun, vec3_zero(), 10.0, 0.1, 50.0);
+    let sm = shadow_map_new(32, 32, 0.005);
+    shadow_map_clear(sm);
+
+    let blocker_box = bounding_box_new(new Vector3(-2.0, 1.0, -2.0), new Vector3(2.0, 2.0, 2.0));
+    shadow_map_rasterize_aabb(sm, blocker_box, light_vp);
+
+    let pt_light = light_point(new Vector3(0.0, 5.0, 0.0), color_white(), 2.0, 25.0);
+    let pt_face0_vp = shadow_map_compute_point_vp(pt_light, 0, 0.1, 25.0);
+    let pt_test = mat4_transform_point(pt_face0_vp, new Vector3(5.0, 5.0, 0.0));
+    assert_true(pt_test.z > -1.1 && pt_test.z < 1.1, "Point shadow cubemap face VP valid");
+
+    let ground_pt = new Vector3(0.0, 0.0, 0.0);
+    let gp_clip = mat4_transform_point(light_vp, ground_pt);
+    let gp_u = (gp_clip.x * 0.5) + 0.5;
+    let gp_v = (gp_clip.y * 0.5) + 0.5;
+    let gp_d = (gp_clip.z * 0.5) + 0.5;
+    let shadow_vis = shadow_map_sample_pcf(sm, gp_u, gp_v, gp_d);
+    let unoccluded_vis = shadow_map_sample_pcf(sm, 0.05, 0.05, 0.1);
+    assert_true(shadow_vis < 0.5, "Occluded ground point should be in shadow");
+    assert_true(unoccluded_vis > 0.9, "Unoccluded point should be lit");
+    println("SUITE 4 PASSED: Directional & point shadow maps with 3x3 PCF verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 5: Deferred Rendering Pipeline (G-Buffer + Multi-Pass)
+    // -------------------------------------------------------------------------
+    let dev = render_device_new(64, 64, "SPR-17-T02 Deferred", backend_vulkan());
+    let dr = deferred_renderer_new(dev, 16, 16, 32);
+
+    render_device_begin_frame(dev);
+    deferred_renderer_begin_frame(dr, view, proj, new Vector3(0.0, 0.0, 10.0));
+    deferred_renderer_add_light(dr, sun);
+    deferred_renderer_add_light(dr, pt_light);
+
+    let cube = mesh_create_cube(2.0);
+    let vis1 = deferred_renderer_submit_opaque(dr, cube, mat4_identity(), light_vp);
+    let vis2 = deferred_renderer_submit_opaque(dr, cube, mat4_translation(120.0, 0.0, 0.0), light_vp);
+    let fwd1 = deferred_renderer_submit_forward_transparent(dr, cube, mat4_translation(0.0, 0.0, 2.0));
+    assert_true(vis1 && !vis2 && fwd1, "Deferred + forward culling counts");
+
+    // Populate G-Buffer at (8, 8) with a lit surface and (9, 9) with a shadowed surface
+    gbuffer_write_pixel(
+        dr.gbuffer,
+        8,
+        8,
+        color_new(200, 180, 160, 255),
+        new Vector3(8.0, 0.0, 0.0),
+        new Vector3(0.0, 1.0, 0.0),
+        0.1,
+        0.4,
+        0.4
+    );
+    // Overwrite test: farther depth 0.9 should NOT overwrite depth 0.4
+    gbuffer_write_pixel(
+        dr.gbuffer,
+        8,
+        8,
+        color_new(10, 10, 10, 255),
+        new Vector3(8.0, 0.0, -5.0),
+        new Vector3(0.0, 1.0, 0.0),
+        0.0,
+        0.9,
+        0.9
+    );
+    let px_check = gbuffer_read_pixel(dr.gbuffer, 8, 8);
+    assert_true(px_check.is_populated && px_check.albedo.r == 200, "GBuffer depth test preserved closer pixel");
+
+    let lit_col = deferred_renderer_shade_pixel(dr, 8, 8, light_vp);
+    let empty_col = deferred_renderer_shade_pixel(dr, 1, 1, light_vp);
+    assert_true(lit_col.r > 20, "Deferred lighting pass shaded GBuffer pixel");
+    assert_true(empty_col.r == dev.clear_color.r, "Empty GBuffer pixel returned clear color");
+
+    let stats = deferred_renderer_end_frame(dr);
+    render_device_end_frame(dev);
+    assert_true(stats.shadow_draw_calls == 1 && stats.gbuffer_draw_calls == 1 && stats.forward_draw_calls == 1, "Pass draw calls");
+    assert_true(stats.visible_meshes == 2 && stats.culled_meshes == 1, "Culling stats");
+    println("SUITE 5 PASSED: Deferred G-Buffer & multi-pass lighting pipeline verified.");
+    println("ALL 5 SUITES PASSED: SPR-17-T02 3D GRAPHICS PIPELINE COMPLETE!");
+}

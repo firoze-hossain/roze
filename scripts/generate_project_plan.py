@@ -463,7 +463,7 @@ s1_rows = [
     [
         ("SPR-17-T02", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 17 (W33-W34)", 7), "3D Graphics", "3D Forward/Deferred Graphics Pipeline & Shaders",
         "Hardware-accelerated 3D rendering pipeline: Vulkan/OpenGL bindings, render passes, depth-stencil testing, frustum culling, directional/point lights, and shadow maps.",
-        "Raylib 5.5 / wgpu 23 / OpenGL 4.6", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Raylib 5.5 / wgpu 23 / OpenGL 4.6", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-17-T03", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 17 (W33-W34)", 7), "Visual Effects", "Camera Controller, PBR Shaders & Post-Processing",

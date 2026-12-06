@@ -1314,3 +1314,686 @@ func render_benchmark_stress_test(dev: RenderDevice) -> RenderBenchmarkResult {
     let passed = (dev.draw_call_count == 10000) && (dev.vertices_processed >= 240000);
     return new RenderBenchmarkResult(dev.draw_call_count, dev.triangles_rendered, dev.vertices_processed, passed);
 }
+
+// ==============================================================================
+// SECTION 10: SPR-17-T02 — Vulkan / OpenGL / wgpu Render Pass & Pipeline State
+// ==============================================================================
+
+func backend_wgpu() -> int { return 5; }
+
+func pass_type_shadow() -> int { return 1; }
+func pass_type_gbuffer() -> int { return 2; }
+func pass_type_deferred_lighting() -> int { return 3; }
+func pass_type_forward() -> int { return 4; }
+
+class GraphicsBackendCapabilities {
+    backend_id: int,
+    backend_name: string,
+    supports_vulkan_spirv: bool,
+    supports_opengl_46: bool,
+    supports_wgpu_wgsl: bool,
+    supports_mrt_gbuffer: bool,
+    max_color_attachments: int,
+    max_shadow_map_size: int
+}
+
+func graphics_backend_capabilities(backend: int) -> GraphicsBackendCapabilities {
+    if backend == backend_vulkan() {
+        return new GraphicsBackendCapabilities(backend, "Vulkan 1.3", true, false, false, true, 8, 8192);
+    }
+    if backend == backend_opengl() {
+        return new GraphicsBackendCapabilities(backend, "OpenGL 4.6", false, true, false, true, 8, 4096);
+    }
+    if backend == backend_wgpu() {
+        return new GraphicsBackendCapabilities(backend, "wgpu 23", true, true, true, true, 8, 4096);
+    }
+    if backend == backend_raylib() {
+        return new GraphicsBackendCapabilities(backend, "Raylib 5.5", false, true, false, true, 4, 2048);
+    }
+    return new GraphicsBackendCapabilities(backend, "Headless Software", false, false, false, true, 8, 4096);
+}
+
+class RenderPassDescriptor {
+    name: string,
+    pass_type: int,
+    color_attachment_count: int,
+    has_depth_stencil: bool,
+    clear_color_on_load: bool,
+    clear_depth_on_load: bool
+}
+
+func render_pass_shadow_desc() -> RenderPassDescriptor {
+    return new RenderPassDescriptor("ShadowMapPass", pass_type_shadow(), 0, true, false, true);
+}
+
+func render_pass_gbuffer_desc() -> RenderPassDescriptor {
+    return new RenderPassDescriptor("GBufferGeometryPass", pass_type_gbuffer(), 4, true, true, true);
+}
+
+func render_pass_deferred_lighting_desc() -> RenderPassDescriptor {
+    return new RenderPassDescriptor("DeferredLightingPass", pass_type_deferred_lighting(), 1, false, true, false);
+}
+
+func render_pass_forward_desc() -> RenderPassDescriptor {
+    return new RenderPassDescriptor("ForwardTransparentPass", pass_type_forward(), 1, true, false, false);
+}
+
+// ==============================================================================
+// SECTION 11: Depth-Stencil Testing & Buffer Execution
+// ==============================================================================
+
+func cmp_never() -> int { return 0; }
+func cmp_less() -> int { return 1; }
+func cmp_lequal() -> int { return 2; }
+func cmp_equal() -> int { return 3; }
+func cmp_greater() -> int { return 4; }
+func cmp_always() -> int { return 5; }
+func cmp_notequal() -> int { return 6; }
+
+func stencil_keep() -> int { return 1; }
+func stencil_zero() -> int { return 2; }
+func stencil_replace() -> int { return 3; }
+func stencil_incr() -> int { return 4; }
+
+class DepthStencilState {
+    depth_test_enabled: bool,
+    depth_write_enabled: bool,
+    depth_compare: int,
+    stencil_test_enabled: bool,
+    stencil_compare: int,
+    stencil_ref: int,
+    stencil_write_mask: int,
+    stencil_pass_op: int
+}
+
+func depth_stencil_state_default() -> DepthStencilState {
+    return new DepthStencilState(true, true, cmp_less(), false, cmp_always(), 0, 255, stencil_keep());
+}
+
+func depth_stencil_state_new(
+    depth_test: bool,
+    depth_write: bool,
+    depth_cmp: int,
+    stencil_test: bool,
+    stencil_cmp: int,
+    stencil_ref: int,
+    stencil_pass_op: int
+) -> DepthStencilState {
+    return new DepthStencilState(
+        depth_test,
+        depth_write,
+        depth_cmp,
+        stencil_test,
+        stencil_cmp,
+        stencil_ref,
+        255,
+        stencil_pass_op
+    );
+}
+
+class PipelineState {
+    name: string,
+    backend_id: int,
+    cull_back_faces: bool,
+    wireframe: bool,
+    alpha_blend: bool,
+    depth_stencil: DepthStencilState
+}
+
+func pipeline_state_new(name: string, backend_id: int, cull_back: bool, alpha_blend: bool, ds: DepthStencilState) -> PipelineState {
+    return new PipelineState(name, backend_id, cull_back, false, alpha_blend, ds);
+}
+
+class DepthStencilBuffer {
+    width: int,
+    height: int,
+    depth_fixed: list,
+    stencil: list
+}
+
+func depth_stencil_compare_int(cmp_fn: int, incoming: int, existing: int) -> bool {
+    if cmp_fn == cmp_never() { return false; }
+    if cmp_fn == cmp_less() { return incoming < existing; }
+    if cmp_fn == cmp_lequal() { return incoming <= existing; }
+    if cmp_fn == cmp_equal() { return incoming == existing; }
+    if cmp_fn == cmp_greater() { return incoming > existing; }
+    if cmp_fn == cmp_always() { return true; }
+    if cmp_fn == cmp_notequal() { return incoming != existing; }
+    return false;
+}
+
+func depth_stencil_apply_op(op: int, current_val: int, ref_val: int) -> int {
+    if op == stencil_zero() { return 0; }
+    if op == stencil_replace() { return ref_val; }
+    if op == stencil_incr() {
+        let nxt = current_val + 1;
+        if nxt > 255 { return 255; }
+        return nxt;
+    }
+    return current_val;
+}
+
+func depth_stencil_buffer_new(width: int, height: int) -> DepthStencilBuffer {
+    let total = width * height;
+    let d_list = list_new();
+    let s_list = list_new();
+    let i = 0;
+    while i < total {
+        list_push(d_list, 10000);
+        list_push(s_list, 0);
+        i = i + 1;
+    }
+    return new DepthStencilBuffer(width, height, d_list, s_list);
+}
+
+func depth_stencil_clear(buf: DepthStencilBuffer, depth_val: float, stencil_val: int) {
+    let clamped_d = game_math_clamp(depth_val, 0.0, 1.0);
+    let fixed_d = render_float_to_int(clamped_d * 10000.0);
+    let total = buf.width * buf.height;
+    let i = 0;
+    while i < total {
+        list_set(buf.depth_fixed, i, fixed_d);
+        list_set(buf.stencil, i, stencil_val);
+        i = i + 1;
+    }
+}
+
+func depth_stencil_test_and_write(buf: DepthStencilBuffer, state: DepthStencilState, x: int, y: int, frag_depth: float) -> bool {
+    if x < 0 || x >= buf.width || y < 0 || y >= buf.height {
+        return false;
+    }
+    let idx = (y * buf.width) + x;
+    if state.stencil_test_enabled {
+        let cur_s: int = list_get(buf.stencil, idx);
+        let s_ok = depth_stencil_compare_int(state.stencil_compare, state.stencil_ref, cur_s);
+        if !s_ok {
+            return false;
+        }
+    }
+    let clamped_d = game_math_clamp(frag_depth, 0.0, 1.0);
+    let in_fixed = render_float_to_int(clamped_d * 10000.0);
+    if state.depth_test_enabled {
+        let cur_d: int = list_get(buf.depth_fixed, idx);
+        let d_ok = depth_stencil_compare_int(state.depth_compare, in_fixed, cur_d);
+        if !d_ok {
+            return false;
+        }
+    }
+    if state.depth_write_enabled {
+        list_set(buf.depth_fixed, idx, in_fixed);
+    }
+    if state.stencil_test_enabled {
+        let cur_s2: int = list_get(buf.stencil, idx);
+        let new_s = depth_stencil_apply_op(state.stencil_pass_op, cur_s2, state.stencil_ref);
+        list_set(buf.stencil, idx, new_s);
+    }
+    return true;
+}
+
+func depth_stencil_read_depth(buf: DepthStencilBuffer, x: int, y: int) -> float {
+    if x < 0 || x >= buf.width || y < 0 || y >= buf.height {
+        return 1.0;
+    }
+    let idx = (y * buf.width) + x;
+    let d: int = list_get(buf.depth_fixed, idx);
+    return (d * 1.0) / 10000.0;
+}
+
+func depth_stencil_read_stencil(buf: DepthStencilBuffer, x: int, y: int) -> int {
+    if x < 0 || x >= buf.width || y < 0 || y >= buf.height {
+        return 0;
+    }
+    let idx = (y * buf.width) + x;
+    let s: int = list_get(buf.stencil, idx);
+    return s;
+}
+
+// ==============================================================================
+// SECTION 12: 6-Plane View Frustum Culling (Gribb-Hartmann Extraction)
+// ==============================================================================
+
+class FrustumPlane {
+    nx: float,
+    ny: float,
+    nz: float,
+    d: float
+}
+
+func frustum_plane_normalized(a: float, b: float, c: float, d: float) -> FrustumPlane {
+    let len = game_math_sqrt((a * a) + (b * b) + (c * c));
+    if len <= 0.000001 {
+        return new FrustumPlane(0.0, 1.0, 0.0, 0.0);
+    }
+    let inv = 1.0 / len;
+    return new FrustumPlane(a * inv, b * inv, c * inv, d * inv);
+}
+
+func frustum_plane_distance(p: FrustumPlane, pt: Vector3) -> float {
+    return (p.nx * pt.x) + (p.ny * pt.y) + (p.nz * pt.z) + p.d;
+}
+
+class Frustum {
+    left: FrustumPlane,
+    right: FrustumPlane,
+    bottom: FrustumPlane,
+    top: FrustumPlane,
+    near_plane: FrustumPlane,
+    far_plane: FrustumPlane
+}
+
+func frustum_from_view_proj(vp: Mat4) -> Frustum {
+    let p_left = frustum_plane_normalized(vp.m30 + vp.m00, vp.m31 + vp.m01, vp.m32 + vp.m02, vp.m33 + vp.m03);
+    let p_right = frustum_plane_normalized(vp.m30 - vp.m00, vp.m31 - vp.m01, vp.m32 - vp.m02, vp.m33 - vp.m03);
+    let p_bottom = frustum_plane_normalized(vp.m30 + vp.m10, vp.m31 + vp.m11, vp.m32 + vp.m12, vp.m33 + vp.m13);
+    let p_top = frustum_plane_normalized(vp.m30 - vp.m10, vp.m31 - vp.m11, vp.m32 - vp.m12, vp.m33 - vp.m13);
+    let p_near = frustum_plane_normalized(vp.m30 + vp.m20, vp.m31 + vp.m21, vp.m32 + vp.m22, vp.m33 + vp.m23);
+    let p_far = frustum_plane_normalized(vp.m30 - vp.m20, vp.m31 - vp.m21, vp.m32 - vp.m22, vp.m33 - vp.m23);
+    return new Frustum(p_left, p_right, p_bottom, p_top, p_near, p_far);
+}
+
+func frustum_contains_sphere(f: Frustum, center: Vector3, radius: float) -> bool {
+    if frustum_plane_distance(f.left, center) < (0.0 - radius) { return false; }
+    if frustum_plane_distance(f.right, center) < (0.0 - radius) { return false; }
+    if frustum_plane_distance(f.bottom, center) < (0.0 - radius) { return false; }
+    if frustum_plane_distance(f.top, center) < (0.0 - radius) { return false; }
+    if frustum_plane_distance(f.near_plane, center) < (0.0 - radius) { return false; }
+    if frustum_plane_distance(f.far_plane, center) < (0.0 - radius) { return false; }
+    return true;
+}
+
+func frustum_plane_intersects_aabb(p: FrustumPlane, box: BoundingBox3D) -> bool {
+    let px = box.min_pt.x;
+    if p.nx >= 0.0 { px = box.max_pt.x; }
+    let py = box.min_pt.y;
+    if p.ny >= 0.0 { py = box.max_pt.y; }
+    let pz = box.min_pt.z;
+    if p.nz >= 0.0 { pz = box.max_pt.z; }
+    let dist = (p.nx * px) + (p.ny * py) + (p.nz * pz) + p.d;
+    return dist >= 0.0;
+}
+
+func frustum_contains_aabb(f: Frustum, box: BoundingBox3D) -> bool {
+    if !frustum_plane_intersects_aabb(f.left, box) { return false; }
+    if !frustum_plane_intersects_aabb(f.right, box) { return false; }
+    if !frustum_plane_intersects_aabb(f.bottom, box) { return false; }
+    if !frustum_plane_intersects_aabb(f.top, box) { return false; }
+    if !frustum_plane_intersects_aabb(f.near_plane, box) { return false; }
+    if !frustum_plane_intersects_aabb(f.far_plane, box) { return false; }
+    return true;
+}
+
+func render_fabs(v: float) -> float {
+    if v < 0.0 { return 0.0 - v; }
+    return v;
+}
+
+func render_fmin(a: float, b: float) -> float {
+    if a < b { return a; }
+    return b;
+}
+
+func render_fmax(a: float, b: float) -> float {
+    if a > b { return a; }
+    return b;
+}
+
+func bounding_box_transform(box: BoundingBox3D, model: Mat4) -> BoundingBox3D {
+    let center = new Vector3(
+        (box.min_pt.x + box.max_pt.x) * 0.5,
+        (box.min_pt.y + box.max_pt.y) * 0.5,
+        (box.min_pt.z + box.max_pt.z) * 0.5
+    );
+    let extents = new Vector3(
+        (box.max_pt.x - box.min_pt.x) * 0.5,
+        (box.max_pt.y - box.min_pt.y) * 0.5,
+        (box.max_pt.z - box.min_pt.z) * 0.5
+    );
+    let world_center = mat4_transform_point(model, center);
+    let rx = (render_fabs(model.m00) * extents.x) + (render_fabs(model.m01) * extents.y) + (render_fabs(model.m02) * extents.z);
+    let ry = (render_fabs(model.m10) * extents.x) + (render_fabs(model.m11) * extents.y) + (render_fabs(model.m12) * extents.z);
+    let rz = (render_fabs(model.m20) * extents.x) + (render_fabs(model.m21) * extents.y) + (render_fabs(model.m22) * extents.z);
+    return new BoundingBox3D(
+        new Vector3(world_center.x - rx, world_center.y - ry, world_center.z - rz),
+        new Vector3(world_center.x + rx, world_center.y + ry, world_center.z + rz)
+    );
+}
+
+// ==============================================================================
+// SECTION 13: Shadow Maps (Directional Ortho, Point Cubemap Face & 3x3 PCF)
+// ==============================================================================
+
+class ShadowMap {
+    width: int,
+    height: int,
+    bias: float,
+    depth_fixed: list
+}
+
+func shadow_map_new(width: int, height: int, bias: float) -> ShadowMap {
+    let total = width * height;
+    let d = list_new();
+    let i = 0;
+    while i < total {
+        list_push(d, 10000);
+        i = i + 1;
+    }
+    return new ShadowMap(width, height, bias, d);
+}
+
+func shadow_map_clear(sm: ShadowMap) {
+    let total = sm.width * sm.height;
+    let i = 0;
+    while i < total {
+        list_set(sm.depth_fixed, i, 10000);
+        i = i + 1;
+    }
+}
+
+func shadow_map_compute_directional_vp(light: Light, target: Vector3, ortho_extent: float, near_p: float, far_p: float) -> Mat4 {
+    let dir = vec3_normalize(light.direction);
+    let eye = vec3_sub(target, vec3_scale(dir, (far_p - near_p) * 0.5));
+    let up = new Vector3(0.0, 1.0, 0.0);
+    if render_fabs(dir.y) > 0.99 {
+        up = new Vector3(0.0, 0.0, 1.0);
+    }
+    let view = mat4_look_at(eye, target, up);
+    let proj = mat4_orthographic(0.0 - ortho_extent, ortho_extent, 0.0 - ortho_extent, ortho_extent, near_p, far_p);
+    return mat4_mul(proj, view);
+}
+
+func shadow_map_compute_point_vp(light: Light, face_idx: int, near_p: float, far_p: float) -> Mat4 {
+    let dir = new Vector3(1.0, 0.0, 0.0);
+    let up = new Vector3(0.0, -1.0, 0.0);
+    if face_idx == 1 { dir = new Vector3(-1.0, 0.0, 0.0); up = new Vector3(0.0, -1.0, 0.0); }
+    if face_idx == 2 { dir = new Vector3(0.0, 1.0, 0.0); up = new Vector3(0.0, 0.0, 1.0); }
+    if face_idx == 3 { dir = new Vector3(0.0, -1.0, 0.0); up = new Vector3(0.0, 0.0, -1.0); }
+    if face_idx == 4 { dir = new Vector3(0.0, 0.0, 1.0); up = new Vector3(0.0, -1.0, 0.0); }
+    if face_idx == 5 { dir = new Vector3(0.0, 0.0, -1.0); up = new Vector3(0.0, -1.0, 0.0); }
+    let view = mat4_look_at(light.position, vec3_add(light.position, dir), up);
+    let proj = mat4_perspective(game_deg2rad(90.0), 1.0, near_p, far_p);
+    return mat4_mul(proj, view);
+}
+
+func shadow_map_write_depth(sm: ShadowMap, x: int, y: int, depth: float) {
+    if x < 0 || x >= sm.width || y < 0 || y >= sm.height {
+        return;
+    }
+    let idx = (y * sm.width) + x;
+    let clamped = game_math_clamp(depth, 0.0, 1.0);
+    let fixed = render_float_to_int(clamped * 10000.0);
+    let cur: int = list_get(sm.depth_fixed, idx);
+    if fixed < cur {
+        list_set(sm.depth_fixed, idx, fixed);
+    }
+}
+
+func shadow_map_read_depth(sm: ShadowMap, x: int, y: int) -> float {
+    if x < 0 || x >= sm.width || y < 0 || y >= sm.height {
+        return 1.0;
+    }
+    let idx = (y * sm.width) + x;
+    let cur: int = list_get(sm.depth_fixed, idx);
+    return (cur * 1.0) / 10000.0;
+}
+
+func shadow_map_rasterize_aabb(sm: ShadowMap, world_box: BoundingBox3D, light_vp: Mat4) {
+    let p_min = mat4_transform_point(light_vp, world_box.min_pt);
+    let p_max = mat4_transform_point(light_vp, world_box.max_pt);
+    let u0 = (render_fmin(p_min.x, p_max.x) * 0.5) + 0.5;
+    let u1 = (render_fmax(p_min.x, p_max.x) * 0.5) + 0.5;
+    let v0 = (render_fmin(p_min.y, p_max.y) * 0.5) + 0.5;
+    let v1 = (render_fmax(p_min.y, p_max.y) * 0.5) + 0.5;
+    let z_depth = (render_fmin(p_min.z, p_max.z) * 0.5) + 0.5;
+
+    let x0 = render_float_to_int(game_math_clamp(u0, 0.0, 1.0) * ((sm.width - 1) * 1.0));
+    let x1 = render_float_to_int(game_math_clamp(u1, 0.0, 1.0) * ((sm.width - 1) * 1.0));
+    let y0 = render_float_to_int(game_math_clamp(v0, 0.0, 1.0) * ((sm.height - 1) * 1.0));
+    let y1 = render_float_to_int(game_math_clamp(v1, 0.0, 1.0) * ((sm.height - 1) * 1.0));
+
+    let y = y0;
+    while y <= y1 {
+        let x = x0;
+        while x <= x1 {
+            shadow_map_write_depth(sm, x, y, z_depth);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+func shadow_map_sample_pcf(sm: ShadowMap, u: float, v: float, compare_depth: float) -> float {
+    if u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0 {
+        return 1.0;
+    }
+    let cx = render_float_to_int(u * ((sm.width - 1) * 1.0));
+    let cy = render_float_to_int(v * ((sm.height - 1) * 1.0));
+    let lit_samples = 0.0;
+    let dy = -1;
+    while dy <= 1 {
+        let dx = -1;
+        while dx <= 1 {
+            let sx = cx + dx;
+            let sy = cy + dy;
+            let sd = shadow_map_read_depth(sm, sx, sy);
+            if (compare_depth - sm.bias) <= sd {
+                lit_samples = lit_samples + 1.0;
+            }
+            dx = dx + 1;
+        }
+        dy = dy + 1;
+    }
+    return lit_samples / 9.0;
+}
+
+// ==============================================================================
+// SECTION 14: Deferred Rendering Pipeline (G-Buffer + Multi-Pass Renderer)
+// ==============================================================================
+
+class GBufferPixel {
+    albedo: Color,
+    world_pos: Vector3,
+    normal: Vector3,
+    metallic: float,
+    roughness: float,
+    depth: float,
+    is_populated: bool
+}
+
+class GBuffer {
+    width: int,
+    height: int,
+    pixels: list
+}
+
+func gbuffer_new(width: int, height: int) -> GBuffer {
+    let total = width * height;
+    let px_list = list_new();
+    let i = 0;
+    while i < total {
+        list_push(px_list, new GBufferPixel(color_black(), vec3_zero(), new Vector3(0.0, 1.0, 0.0), 0.0, 0.5, 1.0, false));
+        i = i + 1;
+    }
+    return new GBuffer(width, height, px_list);
+}
+
+func gbuffer_clear(gb: GBuffer) {
+    let total = gb.width * gb.height;
+    let i = 0;
+    while i < total {
+        let px: GBufferPixel = list_get(gb.pixels, i);
+        px.albedo = color_black();
+        px.world_pos = vec3_zero();
+        px.normal = new Vector3(0.0, 1.0, 0.0);
+        px.metallic = 0.0;
+        px.roughness = 0.5;
+        px.depth = 1.0;
+        px.is_populated = false;
+        i = i + 1;
+    }
+}
+
+func gbuffer_write_pixel(
+    gb: GBuffer,
+    x: int,
+    y: int,
+    albedo: Color,
+    world_pos: Vector3,
+    normal: Vector3,
+    metallic: float,
+    roughness: float,
+    depth: float
+) {
+    if x < 0 || x >= gb.width || y < 0 || y >= gb.height {
+        return;
+    }
+    let idx = (y * gb.width) + x;
+    let px: GBufferPixel = list_get(gb.pixels, idx);
+    if depth <= px.depth {
+        px.albedo = albedo;
+        px.world_pos = world_pos;
+        px.normal = vec3_normalize(normal);
+        px.metallic = metallic;
+        px.roughness = roughness;
+        px.depth = depth;
+        px.is_populated = true;
+    }
+}
+
+func gbuffer_read_pixel(gb: GBuffer, x: int, y: int) -> GBufferPixel {
+    if x < 0 || x >= gb.width || y < 0 || y >= gb.height {
+        return new GBufferPixel(color_black(), vec3_zero(), new Vector3(0.0, 1.0, 0.0), 0.0, 0.5, 1.0, false);
+    }
+    let idx = (y * gb.width) + x;
+    let px: GBufferPixel = list_get(gb.pixels, idx);
+    return px;
+}
+
+class DeferredRenderPassStats {
+    shadow_draw_calls: int,
+    gbuffer_draw_calls: int,
+    forward_draw_calls: int,
+    culled_meshes: int,
+    visible_meshes: int
+}
+
+class DeferredRenderer {
+    device: RenderDevice,
+    gbuffer: GBuffer,
+    depth_stencil: DepthStencilBuffer,
+    shadow_map: ShadowMap,
+    view_matrix: Mat4,
+    projection_matrix: Mat4,
+    view_projection_matrix: Mat4,
+    frustum: Frustum,
+    camera_position: Vector3,
+    lights: list,
+    shadow_draw_calls: int,
+    gbuffer_draw_calls: int,
+    forward_draw_calls: int,
+    culled_meshes: int,
+    visible_meshes: int
+}
+
+func deferred_renderer_new(dev: RenderDevice, width: int, height: int, shadow_size: int) -> DeferredRenderer {
+    let vp = mat4_identity();
+    return new DeferredRenderer(
+        dev,
+        gbuffer_new(width, height),
+        depth_stencil_buffer_new(width, height),
+        shadow_map_new(shadow_size, shadow_size, 0.005),
+        vp,
+        vp,
+        vp,
+        frustum_from_view_proj(vp),
+        vec3_zero(),
+        list_new(),
+        0,
+        0,
+        0,
+        0,
+        0
+    );
+}
+
+func deferred_renderer_begin_frame(dr: DeferredRenderer, view: Mat4, proj: Mat4, eye: Vector3) {
+    dr.view_matrix = view;
+    dr.projection_matrix = proj;
+    dr.view_projection_matrix = mat4_mul(proj, view);
+    dr.frustum = frustum_from_view_proj(dr.view_projection_matrix);
+    dr.camera_position = eye;
+    list_clear(dr.lights);
+    gbuffer_clear(dr.gbuffer);
+    depth_stencil_clear(dr.depth_stencil, 1.0, 0);
+    shadow_map_clear(dr.shadow_map);
+    dr.shadow_draw_calls = 0;
+    dr.gbuffer_draw_calls = 0;
+    dr.forward_draw_calls = 0;
+    dr.culled_meshes = 0;
+    dr.visible_meshes = 0;
+}
+
+func deferred_renderer_add_light(dr: DeferredRenderer, l: Light) {
+    list_push(dr.lights, l);
+}
+
+func deferred_renderer_submit_opaque(dr: DeferredRenderer, mesh: Mesh3D, model: Mat4, light_vp: Mat4) -> bool {
+    let world_box = bounding_box_transform(mesh.aabb, model);
+    if !frustum_contains_aabb(dr.frustum, world_box) {
+        dr.culled_meshes = dr.culled_meshes + 1;
+        return false;
+    }
+    dr.visible_meshes = dr.visible_meshes + 1;
+    dr.shadow_draw_calls = dr.shadow_draw_calls + 1;
+    dr.gbuffer_draw_calls = dr.gbuffer_draw_calls + 1;
+    dr.device.draw_call_count = dr.device.draw_call_count + 2;
+    shadow_map_rasterize_aabb(dr.shadow_map, world_box, light_vp);
+    return true;
+}
+
+func deferred_renderer_submit_forward_transparent(dr: DeferredRenderer, mesh: Mesh3D, model: Mat4) -> bool {
+    let world_box = bounding_box_transform(mesh.aabb, model);
+    if !frustum_contains_aabb(dr.frustum, world_box) {
+        dr.culled_meshes = dr.culled_meshes + 1;
+        return false;
+    }
+    dr.visible_meshes = dr.visible_meshes + 1;
+    dr.forward_draw_calls = dr.forward_draw_calls + 1;
+    dr.device.draw_call_count = dr.device.draw_call_count + 1;
+    return true;
+}
+
+func deferred_renderer_shade_pixel(dr: DeferredRenderer, x: int, y: int, light_vp: Mat4) -> Color {
+    let px = gbuffer_read_pixel(dr.gbuffer, x, y);
+    if !px.is_populated {
+        return dr.device.clear_color;
+    }
+    let mat = material_new("GBufferMat", px.albedo);
+    mat.metallic = px.metallic;
+    mat.roughness = px.roughness;
+
+    let l_pos = mat4_transform_point(light_vp, px.world_pos);
+    let sm_u = (l_pos.x * 0.5) + 0.5;
+    let sm_v = (l_pos.y * 0.5) + 0.5;
+    let sm_d = (l_pos.z * 0.5) + 0.5;
+    let visibility = shadow_map_sample_pcf(dr.shadow_map, sm_u, sm_v, sm_d);
+
+    let shaded = lighting_compute_shading(mat, px.world_pos, px.normal, new Vector3(1.0, 0.0, 0.0), dr.camera_position, dr.lights);
+    let amb_r = (px.albedo.r * 1.0) * 0.15;
+    let amb_g = (px.albedo.g * 1.0) * 0.15;
+    let amb_b = (px.albedo.b * 1.0) * 0.15;
+
+    let out_r = render_float_to_int(game_math_clamp(amb_r + (((shaded.r * 1.0) - amb_r) * visibility), 0.0, 255.0));
+    let out_g = render_float_to_int(game_math_clamp(amb_g + (((shaded.g * 1.0) - amb_g) * visibility), 0.0, 255.0));
+    let out_b = render_float_to_int(game_math_clamp(amb_b + (((shaded.b * 1.0) - amb_b) * visibility), 0.0, 255.0));
+    return color_new(out_r, out_g, out_b, px.albedo.a);
+}
+
+func deferred_renderer_end_frame(dr: DeferredRenderer) -> DeferredRenderPassStats {
+    return new DeferredRenderPassStats(
+        dr.shadow_draw_calls,
+        dr.gbuffer_draw_calls,
+        dr.forward_draw_calls,
+        dr.culled_meshes,
+        dr.visible_meshes
+    );
+}

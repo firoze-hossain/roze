@@ -5926,6 +5926,24 @@ fn native_spr15_websec_fuzzer_suite() {
     assert!(stdout.contains("SPR-15-T03 WEB SECURITY SCANNER & API FUZZER COMPLETE!"));
 }
 
+#[test]
+fn native_spr17_render_pipeline_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr17_render_pipeline.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr17_render_pipeline.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr17_render_pipeline_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Vulkan/OpenGL/wgpu backends, render passes & pipeline state verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Depth-stencil testing (LESS/LEQUAL/stencil REPLACE/INCR) verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: 6-plane Gribb-Hartmann frustum culling verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Directional & point shadow maps with 3x3 PCF verified."));
+    assert!(stdout.contains("SUITE 5 PASSED: Deferred G-Buffer & multi-pass lighting pipeline verified."));
+    assert!(stdout.contains("ALL 5 SUITES PASSED: SPR-17-T02 3D GRAPHICS PIPELINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

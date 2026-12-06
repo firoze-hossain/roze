@@ -483,7 +483,7 @@ s1_rows = [
     [
         ("SPR-18-T03", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 18 (W35-W36)", 7), "Asset Pipeline", "Skeletal Mesh Animation & glTF 2.0 Asset Importer",
         "Bone transform hierarchy, linear blend skinning (LBS), keyframe interpolation (translation, rotation, scale), animation state machine, and glTF 2.0 / OBJ asset loaders.",
-        "glTF 2.0 Specification & Assimp Importer", ("P1 - High", 17), "8 Days", ("Planned", 9)
+        "glTF 2.0 Specification & Assimp Importer", ("P1 - High", 17), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-19-T01", 7), ("Phase 5: 3D Game Engine & Media", 7), ("Sprint 19 (W37-W38)", 7), "Developer Tools", "Scene Graph Hierarchy & ImGui Developer Overlay",

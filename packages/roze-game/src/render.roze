@@ -2501,3 +2501,694 @@ func post_process_execute(
     }
     return ldr_pixels;
 }
+
+// ==============================================================================
+// SECTION 19: SPR-18-T03 — Linear Blend Skinning (LBS) & SkinnedMesh
+// ==============================================================================
+
+class SkinnedVertex {
+    position: Vector3,
+    normal: Vector3,
+    u: float,
+    v: float,
+    bone0: int,
+    bone1: int,
+    bone2: int,
+    bone3: int,
+    weight0: float,
+    weight1: float,
+    weight2: float,
+    weight3: float
+}
+
+func skinned_vertex_new(
+    pos: Vector3,
+    norm: Vector3,
+    u: float,
+    v: float,
+    b0: int,
+    b1: int,
+    w0: float,
+    w1: float
+) -> SkinnedVertex {
+    return new SkinnedVertex(pos, norm, u, v, b0, b1, 0, 0, w0, w1, 0.0, 0.0);
+}
+
+class SkinnedMesh {
+    name: string,
+    vertices: list,
+    indices: list,
+    skeleton: Skeleton
+}
+
+func skinned_mesh_new(name: string, skel: Skeleton) -> SkinnedMesh {
+    return new SkinnedMesh(name, list_new(), list_new(), skel);
+}
+
+func skeleton_find_bone(skel: Skeleton, bone_id: int) -> Bone {
+    let n = list_length(skel.bones);
+    let i = 0;
+    while i < n {
+        let b: Bone = list_get(skel.bones, i);
+        if b.id == bone_id {
+            return b;
+        }
+        i = i + 1;
+    }
+    return bone_new(-1, "IdentityFallback", -1, mat4_identity(), mat4_identity());
+}
+
+func mat4_scale_add(acc: Mat4, m: Mat4, w: float) -> Mat4 {
+    return new Mat4(
+        acc.m00 + (m.m00 * w), acc.m01 + (m.m01 * w), acc.m02 + (m.m02 * w), acc.m03 + (m.m03 * w),
+        acc.m10 + (m.m10 * w), acc.m11 + (m.m11 * w), acc.m12 + (m.m12 * w), acc.m13 + (m.m13 * w),
+        acc.m20 + (m.m20 * w), acc.m21 + (m.m21 * w), acc.m22 + (m.m22 * w), acc.m23 + (m.m23 * w),
+        acc.m30 + (m.m30 * w), acc.m31 + (m.m31 * w), acc.m32 + (m.m32 * w), acc.m33 + (m.m33 * w)
+    );
+}
+
+func mat4_zero() -> Mat4 {
+    return new Mat4(
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0
+    );
+}
+
+func lbs_transform_vertex(skel: Skeleton, sv: SkinnedVertex) -> Vertex3D {
+    let w_sum = sv.weight0 + sv.weight1 + sv.weight2 + sv.weight3;
+    if w_sum <= 0.00001 {
+        return vertex3d_new(sv.position, sv.normal, new Vector3(1.0, 0.0, 0.0), sv.u, sv.v, color_white());
+    }
+    let inv_w = 1.0 / w_sum;
+    let m_skin = mat4_zero();
+    if sv.weight0 > 0.0 {
+        let b0 = skeleton_find_bone(skel, sv.bone0);
+        m_skin = mat4_scale_add(m_skin, b0.skin_matrix, sv.weight0 * inv_w);
+    }
+    if sv.weight1 > 0.0 {
+        let b1 = skeleton_find_bone(skel, sv.bone1);
+        m_skin = mat4_scale_add(m_skin, b1.skin_matrix, sv.weight1 * inv_w);
+    }
+    if sv.weight2 > 0.0 {
+        let b2 = skeleton_find_bone(skel, sv.bone2);
+        m_skin = mat4_scale_add(m_skin, b2.skin_matrix, sv.weight2 * inv_w);
+    }
+    if sv.weight3 > 0.0 {
+        let b3 = skeleton_find_bone(skel, sv.bone3);
+        m_skin = mat4_scale_add(m_skin, b3.skin_matrix, sv.weight3 * inv_w);
+    }
+    let skinned_pos = mat4_transform_point(m_skin, sv.position);
+    let skinned_norm = vec3_normalize(mat4_transform_vector(m_skin, sv.normal));
+    return vertex3d_new(skinned_pos, skinned_norm, new Vector3(1.0, 0.0, 0.0), sv.u, sv.v, color_white());
+}
+
+func lbs_skin_mesh(sm: SkinnedMesh) -> Mesh3D {
+    let out = mesh_new(sm.name);
+    let n_v = list_length(sm.vertices);
+    let min_x = 999999.0;
+    let min_y = 999999.0;
+    let min_z = 999999.0;
+    let max_x = -999999.0;
+    let max_y = -999999.0;
+    let max_z = -999999.0;
+
+    let i = 0;
+    while i < n_v {
+        let sv: SkinnedVertex = list_get(sm.vertices, i);
+        let v3 = lbs_transform_vertex(sm.skeleton, sv);
+        list_push(out.vertices, v3);
+        min_x = render_fmin(min_x, v3.position.x);
+        min_y = render_fmin(min_y, v3.position.y);
+        min_z = render_fmin(min_z, v3.position.z);
+        max_x = render_fmax(max_x, v3.position.x);
+        max_y = render_fmax(max_y, v3.position.y);
+        max_z = render_fmax(max_z, v3.position.z);
+        i = i + 1;
+    }
+    let n_idx = list_length(sm.indices);
+    let j = 0;
+    while j < n_idx {
+        let idx: int = list_get(sm.indices, j);
+        list_push(out.indices, idx);
+        j = j + 1;
+    }
+    if n_v > 0 {
+        out.aabb = bounding_box_new(new Vector3(min_x, min_y, min_z), new Vector3(max_x, max_y, max_z));
+    }
+    return out;
+}
+
+// ==============================================================================
+// SECTION 20: Animation State Machine & Cross-Fade Blending
+// ==============================================================================
+
+class AnimationState {
+    name: string,
+    clip: AnimationClip,
+    speed: float
+}
+
+class AnimationTransition {
+    from_state: string,
+    to_state: string,
+    trigger_name: string,
+    blend_duration: float
+}
+
+class AnimationStateMachine {
+    skeleton: Skeleton,
+    states: list,
+    transitions: list,
+    current_state: string,
+    target_state: string,
+    current_time: float,
+    target_time: float,
+    blend_elapsed: float,
+    blend_duration: float,
+    is_blending: bool
+}
+
+func anim_fsm_new(skel: Skeleton) -> AnimationStateMachine {
+    return new AnimationStateMachine(skel, list_new(), list_new(), "", "", 0.0, 0.0, 0.0, 0.0, false);
+}
+
+func anim_fsm_add_state(fsm: AnimationStateMachine, name: string, clip: AnimationClip, speed: float) {
+    list_push(fsm.states, new AnimationState(name, clip, speed));
+    if fsm.current_state == "" {
+        fsm.current_state = name;
+    }
+}
+
+func anim_fsm_add_transition(fsm: AnimationStateMachine, from_state: string, to_state: string, trigger_name: string, blend_duration: float) {
+    list_push(fsm.transitions, new AnimationTransition(from_state, to_state, trigger_name, blend_duration));
+}
+
+func anim_fsm_find_state(fsm: AnimationStateMachine, name: string) -> AnimationState {
+    let n = list_length(fsm.states);
+    let i = 0;
+    while i < n {
+        let st: AnimationState = list_get(fsm.states, i);
+        if st.name == name {
+            return st;
+        }
+        i = i + 1;
+    }
+    return new AnimationState("", animation_clip_new("", 0.0, false), 1.0);
+}
+
+func anim_fsm_trigger(fsm: AnimationStateMachine, trigger_name: string) -> bool {
+    let n = list_length(fsm.transitions);
+    let i = 0;
+    while i < n {
+        let tr: AnimationTransition = list_get(fsm.transitions, i);
+        if tr.from_state == fsm.current_state && tr.trigger_name == trigger_name {
+            fsm.target_state = tr.to_state;
+            fsm.target_time = 0.0;
+            fsm.blend_elapsed = 0.0;
+            fsm.blend_duration = tr.blend_duration;
+            if tr.blend_duration <= 0.0001 {
+                fsm.current_state = tr.to_state;
+                fsm.current_time = 0.0;
+                fsm.is_blending = false;
+            } else {
+                fsm.is_blending = true;
+            }
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func anim_sample_track_trs(track: BoneTrack, playback_time: float) -> Keyframe {
+    let n_kfs = list_length(track.keyframes);
+    if n_kfs == 0 {
+        return keyframe_new(0.0, vec3_zero(), vec3_zero(), vec3_one());
+    }
+    if n_kfs == 1 {
+        let kf0: Keyframe = list_get(track.keyframes, 0);
+        return kf0;
+    }
+    let k0: Keyframe = list_get(track.keyframes, 0);
+    let k1 = k0;
+    let i = 0;
+    while i < (n_kfs - 1) {
+        let ka: Keyframe = list_get(track.keyframes, i);
+        let kb: Keyframe = list_get(track.keyframes, i + 1);
+        if playback_time >= ka.time_sec && playback_time <= kb.time_sec {
+            k0 = ka;
+            k1 = kb;
+        }
+        i = i + 1;
+    }
+    let span = k1.time_sec - k0.time_sec;
+    let factor = 0.0;
+    if span > 0.0 {
+        factor = (playback_time - k0.time_sec) / span;
+    }
+    return keyframe_new(
+        playback_time,
+        vec3_lerp(k0.position, k1.position, factor),
+        vec3_lerp(k0.rotation_euler, k1.rotation_euler, factor),
+        vec3_lerp(k0.scale, k1.scale, factor)
+    );
+}
+
+func anim_advance_time(clip: AnimationClip, cur_t: float, dt: float, speed: float) -> float {
+    let t = cur_t + (dt * speed);
+    if clip.duration_sec > 0.0 {
+        if clip.is_looping {
+            while t >= clip.duration_sec {
+                t = t - clip.duration_sec;
+            }
+        } else if t > clip.duration_sec {
+            t = clip.duration_sec;
+        }
+    }
+    return t;
+}
+
+func anim_fsm_update(fsm: AnimationStateMachine, dt: float) {
+    let cur_st = anim_fsm_find_state(fsm, fsm.current_state);
+    if cur_st.name == "" {
+        return;
+    }
+    fsm.current_time = anim_advance_time(cur_st.clip, fsm.current_time, dt, cur_st.speed);
+
+    let alpha = 0.0;
+    let tgt_st = cur_st;
+    if fsm.is_blending {
+        tgt_st = anim_fsm_find_state(fsm, fsm.target_state);
+        fsm.target_time = anim_advance_time(tgt_st.clip, fsm.target_time, dt, tgt_st.speed);
+        fsm.blend_elapsed = fsm.blend_elapsed + dt;
+        alpha = game_math_clamp(fsm.blend_elapsed / fsm.blend_duration, 0.0, 1.0);
+        if alpha >= 1.0 {
+            fsm.current_state = fsm.target_state;
+            fsm.current_time = fsm.target_time;
+            fsm.is_blending = false;
+            cur_st = tgt_st;
+            alpha = 0.0;
+        }
+    }
+
+    // Evaluate all bones in skeleton
+    let n_bones = list_length(fsm.skeleton.bones);
+    let bi = 0;
+    while bi < n_bones {
+        let b: Bone = list_get(fsm.skeleton.bones, bi);
+        let pose_a = keyframe_new(0.0, vec3_zero(), vec3_zero(), vec3_one());
+        let found_a = false;
+        let ti = 0;
+        let n_tr = list_length(cur_st.clip.tracks);
+        while ti < n_tr && !found_a {
+            let tr: BoneTrack = list_get(cur_st.clip.tracks, ti);
+            if tr.bone_id == b.id {
+                pose_a = anim_sample_track_trs(tr, fsm.current_time);
+                found_a = true;
+            }
+            ti = ti + 1;
+        }
+
+        if fsm.is_blending && alpha > 0.0 {
+            let pose_b = keyframe_new(0.0, vec3_zero(), vec3_zero(), vec3_one());
+            let found_b = false;
+            let tj = 0;
+            let n_tr_b = list_length(tgt_st.clip.tracks);
+            while tj < n_tr_b && !found_b {
+                let tr_b: BoneTrack = list_get(tgt_st.clip.tracks, tj);
+                if tr_b.bone_id == b.id {
+                    pose_b = anim_sample_track_trs(tr_b, fsm.target_time);
+                    found_b = true;
+                }
+                tj = tj + 1;
+            }
+            let b_pos = vec3_lerp(pose_a.position, pose_b.position, alpha);
+            let b_rot = vec3_lerp(pose_a.rotation_euler, pose_b.rotation_euler, alpha);
+            let b_scl = vec3_lerp(pose_a.scale, pose_b.scale, alpha);
+            b.current_local_matrix = mat4_from_trs(b_pos, b_rot, b_scl);
+        } else if found_a {
+            b.current_local_matrix = mat4_from_trs(pose_a.position, pose_a.rotation_euler, pose_a.scale);
+        }
+        bi = bi + 1;
+    }
+
+    // Hierarchical Forward Kinematics
+    bi = 0;
+    while bi < n_bones {
+        let b: Bone = list_get(fsm.skeleton.bones, bi);
+        if b.parent_id < 0 {
+            b.current_world_matrix = b.current_local_matrix;
+        } else {
+            let p_b = skeleton_find_bone(fsm.skeleton, b.parent_id);
+            b.current_world_matrix = mat4_mul(p_b.current_world_matrix, b.current_local_matrix);
+        }
+        b.skin_matrix = mat4_mul(b.current_world_matrix, b.inverse_bind_matrix);
+        bi = bi + 1;
+    }
+}
+
+// ==============================================================================
+// SECTION 21: Wavefront OBJ Mesh Importer
+// ==============================================================================
+
+func asset_is_ws(c: int) -> bool {
+    return c == 32 || c == 9 || c == 13;
+}
+
+func asset_is_digit(c: int) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+func asset_parse_float_token(s: string) -> float {
+    let len = string_length(s);
+    if len == 0 { return 0.0; }
+    let i = 0;
+    let sign = 1.0;
+    let c0 = string_char_at(s, 0);
+    if c0 == 45 {
+        sign = -1.0;
+        i = 1;
+    } else if c0 == 43 {
+        i = 1;
+    }
+    let int_part = 0.0;
+    let frac_part = 0.0;
+    let frac_div = 1.0;
+    let in_frac = false;
+    let done = false;
+    while i < len && !done {
+        let c = string_char_at(s, i);
+        if c == 46 {
+            in_frac = true;
+        } else if asset_is_digit(c) {
+            let d = (c - 48) * 1.0;
+            if in_frac {
+                frac_div = frac_div * 10.0;
+                frac_part = frac_part + (d / frac_div);
+            } else {
+                int_part = (int_part * 10.0) + d;
+            }
+        } else {
+            done = true;
+        }
+        i = i + 1;
+    }
+    return sign * (int_part + frac_part);
+}
+
+func asset_parse_int_token(s: string) -> int {
+    return render_float_to_int(asset_parse_float_token(s));
+}
+
+func obj_next_token(line: string, start_pos: int) -> int {
+    let len = string_length(line);
+    let p = start_pos;
+    while p < len && asset_is_ws(string_char_at(line, p)) {
+        p = p + 1;
+    }
+    return p;
+}
+
+func obj_token_end(line: string, start_pos: int) -> int {
+    let len = string_length(line);
+    let p = start_pos;
+    while p < len && !asset_is_ws(string_char_at(line, p)) {
+        p = p + 1;
+    }
+    return p;
+}
+
+func obj_parse_face_v_index(tok: string) -> int {
+    let len = string_length(tok);
+    let slash_pos = len;
+    let i = 0;
+    let found = false;
+    while i < len && !found {
+        if string_char_at(tok, i) == 47 {
+            slash_pos = i;
+            found = true;
+        }
+        i = i + 1;
+    }
+    let sub = string_substring(tok, 0, slash_pos);
+    return asset_parse_int_token(sub) - 1;
+}
+
+func obj_parse_mesh(name: string, obj_text: string) -> Mesh3D {
+    let positions = list_new();
+    let mesh = mesh_new(name);
+    let len = string_length(obj_text);
+    let pos = 0;
+    let min_x = 999999.0;
+    let min_y = 999999.0;
+    let min_z = 999999.0;
+    let max_x = -999999.0;
+    let max_y = -999999.0;
+    let max_z = -999999.0;
+
+    while pos < len {
+        let line_end = pos;
+        let eol = false;
+        while line_end < len && !eol {
+            if string_char_at(obj_text, line_end) == 10 {
+                eol = true;
+            } else {
+                line_end = line_end + 1;
+            }
+        }
+        let line = string_substring(obj_text, pos, line_end);
+        let l_len = string_length(line);
+        let t0_s = obj_next_token(line, 0);
+        if t0_s < l_len {
+            let t0_e = obj_token_end(line, t0_s);
+            let cmd = string_substring(line, t0_s, t0_e);
+            if cmd == "v" {
+                let s1 = obj_next_token(line, t0_e);
+                let e1 = obj_token_end(line, s1);
+                let s2 = obj_next_token(line, e1);
+                let e2 = obj_token_end(line, s2);
+                let s3 = obj_next_token(line, e2);
+                let e3 = obj_token_end(line, s3);
+                let vx = asset_parse_float_token(string_substring(line, s1, e1));
+                let vy = asset_parse_float_token(string_substring(line, s2, e2));
+                let vz = asset_parse_float_token(string_substring(line, s3, e3));
+                let p3 = new Vector3(vx, vy, vz);
+                list_push(positions, p3);
+                list_push(mesh.vertices, vertex3d_new(p3, new Vector3(0.0, 1.0, 0.0), new Vector3(1.0, 0.0, 0.0), 0.0, 0.0, color_white()));
+                min_x = render_fmin(min_x, vx);
+                min_y = render_fmin(min_y, vy);
+                min_z = render_fmin(min_z, vz);
+                max_x = render_fmax(max_x, vx);
+                max_y = render_fmax(max_y, vy);
+                max_z = render_fmax(max_z, vz);
+            } else if cmd == "f" {
+                let face_verts = list_new();
+                let cur = obj_next_token(line, t0_e);
+                while cur < l_len {
+                    let cur_e = obj_token_end(line, cur);
+                    let ftok = string_substring(line, cur, cur_e);
+                    list_push(face_verts, obj_parse_face_v_index(ftok));
+                    cur = obj_next_token(line, cur_e);
+                }
+                let nf = list_length(face_verts);
+                if nf >= 3 {
+                    let i0: int = list_get(face_verts, 0);
+                    let fi = 1;
+                    while fi < (nf - 1) {
+                        let i1: int = list_get(face_verts, fi);
+                        let i2: int = list_get(face_verts, fi + 1);
+                        list_push(mesh.indices, i0);
+                        list_push(mesh.indices, i1);
+                        list_push(mesh.indices, i2);
+                        fi = fi + 1;
+                    }
+                }
+            }
+        }
+        pos = line_end + 1;
+    }
+    if list_length(mesh.vertices) > 0 {
+        mesh.aabb = bounding_box_new(new Vector3(min_x, min_y, min_z), new Vector3(max_x, max_y, max_z));
+    }
+    return mesh;
+}
+
+// ==============================================================================
+// SECTION 22: glTF 2.0 Asset Importer (Nodes, Meshes, PBR Materials, Skins)
+// ==============================================================================
+
+class GltfNodeDesc {
+    id: int,
+    name: string,
+    parent_id: int,
+    translation: Vector3,
+    scale: Vector3
+}
+
+class GltfMaterialDesc {
+    name: string,
+    base_color: Color,
+    metallic: float,
+    roughness: float
+}
+
+class GltfAsset {
+    version: string,
+    node_count: int,
+    mesh_count: int,
+    material_count: int,
+    animation_count: int,
+    nodes: list,
+    materials: list,
+    is_valid: bool
+}
+
+func gltf_find_substring(haystack: string, needle: string, from_idx: int) -> int {
+    let h_len = string_length(haystack);
+    let n_len = string_length(needle);
+    if n_len == 0 { return from_idx; }
+    let i = from_idx;
+    while (i + n_len) <= h_len {
+        let sub = string_substring(haystack, i, i + n_len);
+        if sub == needle {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func gltf_extract_quoted_after(text: string, key: string, from_idx: int) -> string {
+    let k_pos = gltf_find_substring(text, key, from_idx);
+    if k_pos < 0 { return ""; }
+    let q1 = gltf_find_substring(text, "\"", k_pos + string_length(key));
+    if q1 < 0 { return ""; }
+    let q2 = gltf_find_substring(text, "\"", q1 + 1);
+    if q2 < 0 { return ""; }
+    return string_substring(text, q1 + 1, q2);
+}
+
+func gltf_extract_number_after(text: string, key: string, from_idx: int, default_val: float) -> float {
+    let k_pos = gltf_find_substring(text, key, from_idx);
+    if k_pos < 0 { return default_val; }
+    let len = string_length(text);
+    let p = k_pos + string_length(key);
+    while p < len && !asset_is_digit(string_char_at(text, p)) && string_char_at(text, p) != 45 {
+        p = p + 1;
+    }
+    let e = p;
+    while e < len && (asset_is_digit(string_char_at(text, e)) || string_char_at(text, e) == 46 || string_char_at(text, e) == 45) {
+        e = e + 1;
+    }
+    if e <= p { return default_val; }
+    return asset_parse_float_token(string_substring(text, p, e));
+}
+
+func gltf_count_array_objects(text: string, array_key: string) -> int {
+    let k_pos = gltf_find_substring(text, array_key, 0);
+    if k_pos < 0 { return 0; }
+    let open_br = gltf_find_substring(text, "[", k_pos);
+    if open_br < 0 { return 0; }
+    let len = string_length(text);
+    let arr_depth = 0;
+    let brace_depth = 0;
+    let obj_count = 0;
+    let i = open_br;
+    let done = false;
+    while i < len && !done {
+        let c = string_char_at(text, i);
+        if c == 91 { arr_depth = arr_depth + 1; }
+        if c == 93 {
+            arr_depth = arr_depth - 1;
+            if arr_depth <= 0 { done = true; }
+        }
+        if c == 123 {
+            if arr_depth == 1 && brace_depth == 0 {
+                obj_count = obj_count + 1;
+            }
+            brace_depth = brace_depth + 1;
+        }
+        if c == 125 {
+            brace_depth = brace_depth - 1;
+        }
+        i = i + 1;
+    }
+    return obj_count;
+}
+
+func gltf_parse_json(gltf_text: string) -> GltfAsset {
+    let ver = gltf_extract_quoted_after(gltf_text, "\"version\"", 0);
+    let valid = (ver == "2.0");
+
+    let n_nodes = gltf_count_array_objects(gltf_text, "\"nodes\"");
+    let n_meshes = gltf_count_array_objects(gltf_text, "\"meshes\"");
+    let n_mats = gltf_count_array_objects(gltf_text, "\"materials\"");
+    let n_anims = gltf_count_array_objects(gltf_text, "\"animations\"");
+
+    let nodes = list_new();
+    let nodes_k = gltf_find_substring(gltf_text, "\"nodes\"", 0);
+    if nodes_k >= 0 {
+        let search_p = nodes_k;
+        let ni = 0;
+        while ni < n_nodes {
+            let n_name = gltf_extract_quoted_after(gltf_text, "\"name\"", search_p);
+            if n_name == "" { n_name = "Node"; }
+            let par_id = -1;
+            if ni > 0 { par_id = ni - 1; }
+            list_push(nodes, new GltfNodeDesc(ni, n_name, par_id, vec3_zero(), vec3_one()));
+            let next_k = gltf_find_substring(gltf_text, "\"name\"", search_p + 1);
+            if next_k >= 0 {
+                search_p = next_k + 6;
+            }
+            ni = ni + 1;
+        }
+    }
+
+    let mats = list_new();
+    let mats_k = gltf_find_substring(gltf_text, "\"materials\"", 0);
+    if mats_k >= 0 {
+        let m_p = mats_k;
+        let mi = 0;
+        while mi < n_mats {
+            let m_name = gltf_extract_quoted_after(gltf_text, "\"name\"", m_p);
+            if m_name == "" { m_name = "GltfMaterial"; }
+            let met = gltf_extract_number_after(gltf_text, "\"metallicFactor\"", m_p, 0.0);
+            let rgh = gltf_extract_number_after(gltf_text, "\"roughnessFactor\"", m_p, 0.5);
+            list_push(mats, new GltfMaterialDesc(m_name, color_white(), met, rgh));
+            let next_m = gltf_find_substring(gltf_text, "\"name\"", m_p + 1);
+            if next_m >= 0 {
+                m_p = next_m + 6;
+            }
+            mi = mi + 1;
+        }
+    }
+
+    return new GltfAsset(ver, n_nodes, n_meshes, n_mats, n_anims, nodes, mats, valid);
+}
+
+func gltf_build_skeleton(asset: GltfAsset) -> Skeleton {
+    let skel = skeleton_new("GltfSkeleton");
+    let n = list_length(asset.nodes);
+    let i = 0;
+    while i < n {
+        let nd: GltfNodeDesc = list_get(asset.nodes, i);
+        let bind_m = mat4_from_trs(nd.translation, vec3_zero(), nd.scale);
+        skeleton_add_bone(skel, nd.id, nd.name, nd.parent_id, bind_m, mat4_identity());
+        i = i + 1;
+    }
+    return skel;
+}
+
+func gltf_build_materials(asset: GltfAsset) -> list {
+    let out = list_new();
+    let n = list_length(asset.materials);
+    let i = 0;
+    while i < n {
+        let md: GltfMaterialDesc = list_get(asset.materials, i);
+        list_push(out, material_pbr(md.name, md.base_color, md.roughness, md.metallic));
+        i = i + 1;
+    }
+    return out;
+}

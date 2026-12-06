@@ -3005,6 +3005,18 @@ fn spr18_audio_engine_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr18_skeletal_gltf_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr18_skeletal_gltf.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Bone hierarchy, TRS interpolation & Linear Blend Skinning verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Animation state machine & cross-fade blending verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Wavefront OBJ mesh parser & quad triangulation verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: glTF 2.0 asset importer (nodes, PBR materials, skeleton) verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-18-T03 SKELETAL ANIMATION & GLTF 2.0 COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -426,7 +426,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
         "roze-storage" | "roze-storage::lib" | "roze::storage" | "roze.storage" | "roze_storage" | "storage" => {
             Some("roze-storage/src/lib.roze".to_string())
         }
-        "roze-data" | "roze-data::lib" | "roze::data" | "roze.data" | "roze_data"
+        "roze-data" | "roze-data::lib" | "roze_data"
         | "polars" | "roze-polars" | "roze::polars" | "roze_polars"
         | "arrow" | "roze::arrow" | "roze-arrow" | "dataframe" | "parquet" => {
             Some("roze-data/src/lib.roze".to_string())
@@ -760,7 +760,7 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
         || path == "buffer_pool" || path == "lru_k" {
         return Ok((STORAGE_BUFFER_POOL_SOURCE.to_string(), STORAGE_BUFFER_POOL_DISPLAY_NAME.to_string()));
     }
-    if path == "roze-data" || path == "roze-data::lib" || path == "roze::data" || path == "roze.data" || path == "roze_data"
+    if path == "roze-data" || path == "roze-data::lib" || path == "roze_data"
         || path == "polars" || path == "roze-polars" || path == "roze::polars" || path == "roze_polars"
         || path == "arrow" || path == "roze::arrow" || path == "roze-arrow" || path == "dataframe" || path == "parquet" {
         return Ok((POLARS_DATA_SOURCE.to_string(), POLARS_DATA_DISPLAY_NAME.to_string()));

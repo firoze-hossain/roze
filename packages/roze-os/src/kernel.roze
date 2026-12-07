@@ -1473,3 +1473,334 @@ func roze_os_run_diagnostics(kernel: RozeOsKernel) -> KernelDiagnosticsResult {
         net_ok, blk_ok, sh_ok, all_passed
     );
 }
+
+// ==============================================================================
+// SECTION 12: SPR-21-T02 — Multiboot2 Binary Parser, UEFI GOP, ACPI & COM1 Serial
+// ==============================================================================
+
+func mb2_header_magic() -> int { return -397258538; }      // 0xE85250D6 signed 32-bit
+func mb2_bootloader_magic() -> int { return 920085129; }   // 0x36D76289
+
+func mb2_tag_end() -> int { return 0; }
+func mb2_tag_cmdline() -> int { return 1; }
+func mb2_tag_bootloader_name() -> int { return 2; }
+func mb2_tag_basic_meminfo() -> int { return 4; }
+func mb2_tag_mmap() -> int { return 6; }
+func mb2_tag_framebuffer() -> int { return 8; }
+func mb2_tag_acpi_old() -> int { return 14; }
+func mb2_tag_acpi_new() -> int { return 15; }
+
+func os_read_u16_le(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    return (b0 % 256) + ((b1 % 256) * 256);
+}
+
+func os_read_u32_le(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    let b2: int = list_get(bytes, off + 2);
+    let b3: int = list_get(bytes, off + 3);
+    return (b0 % 256) + ((b1 % 256) * 256) + ((b2 % 256) * 65536) + ((b3 % 256) * 16777216);
+}
+
+func os_read_u64_le(bytes: list, off: int) -> int {
+    return os_read_u32_le(bytes, off);
+}
+
+func os_push_u32_le(bytes: list, val: int) {
+    let lo = val % 65536;
+    if lo < 0 { lo = lo + 65536; }
+    let hi = (val - lo) / 65536;
+    let hi16 = hi % 65536;
+    if hi16 < 0 { hi16 = hi16 + 65536; }
+    list_push(bytes, lo % 256);
+    list_push(bytes, (lo / 256) % 256);
+    list_push(bytes, hi16 % 256);
+    list_push(bytes, (hi16 / 256) % 256);
+}
+
+func os_push_u64_le(bytes: list, val: int) {
+    os_push_u32_le(bytes, val);
+    os_push_u32_le(bytes, 0);
+}
+
+func os_ascii_char(code: int) -> string {
+    if code == 10 { return "\n"; }
+    if code == 13 { return "\r"; }
+    if code >= 32 && code <= 126 {
+        let table = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        let idx = code - 32;
+        return string_substring(table, idx, idx + 1);
+    }
+    return "";
+}
+
+func os_read_ascii_z(bytes: list, off: int, max_len: int) -> string {
+    let out = "";
+    let i = 0;
+    let done = false;
+    let total = list_length(bytes);
+    while i < max_len && (off + i) < total && !done {
+        let b: int = list_get(bytes, off + i);
+        let c = b % 256;
+        if c == 0 {
+            done = true;
+        } else {
+            out = out + os_ascii_char(c);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+class Multiboot2Header {
+    magic: int,
+    architecture: int,
+    header_length: int,
+    checksum: int,
+    valid: bool
+}
+
+func mb2_parse_header_bytes(bytes: list) -> Multiboot2Header {
+    if list_length(bytes) < 16 {
+        return new Multiboot2Header(0, 0, 0, 0, false);
+    }
+    let m0: int = list_get(bytes, 0);
+    let m1: int = list_get(bytes, 1);
+    let m2: int = list_get(bytes, 2);
+    let m3: int = list_get(bytes, 3);
+    let magic_ok = (m0 == 214) && (m1 == 80) && (m2 == 82) && (m3 == 232); // 0xE85250D6 LE
+    let magic = os_read_u32_le(bytes, 0);
+    let arch = os_read_u32_le(bytes, 4);
+    let hlen = os_read_u32_le(bytes, 8);
+    let csum = os_read_u32_le(bytes, 12);
+    let lo_sum = os_read_u16_le(bytes, 0) + os_read_u16_le(bytes, 4) + os_read_u16_le(bytes, 8) + os_read_u16_le(bytes, 12);
+    let hi_sum = os_read_u16_le(bytes, 2) + os_read_u16_le(bytes, 6) + os_read_u16_le(bytes, 10) + os_read_u16_le(bytes, 14) + (lo_sum / 65536);
+    let sum_ok = ((lo_sum % 65536) == 0) && ((hi_sum % 65536) == 0);
+    let valid = magic_ok && sum_ok && (hlen >= 16);
+    return new Multiboot2Header(magic, arch, hlen, csum, valid);
+}
+
+func mb2_align8(val: int) -> int {
+    let rem = val % 8;
+    if rem == 0 { return val; }
+    return val + (8 - rem);
+}
+
+func mb2_parse_boot_info_bytes(magic: int, bytes: list) -> Multiboot2BootInfo {
+    let len = list_length(bytes);
+    let valid_magic = (magic == mb2_bootloader_magic()) || (magic == mb2_magic_constant());
+    if len < 16 || !valid_magic {
+        return new Multiboot2BootInfo(magic, 0, "", "", 0, 0, 0, list_new(), mb2_framebuffer_new(0, 0, 0, 0, 0), 0, false);
+    }
+    let total_size = os_read_u32_le(bytes, 0);
+    let cmdline = "";
+    let bootloader = "";
+    let mem_lower = 0;
+    let mem_upper = 0;
+    let mmap = list_new();
+    let fb = mb2_framebuffer_new(0, 0, 0, 0, 0);
+    let rsdp_addr = 0;
+
+    let off = 8;
+    let done = false;
+    while (off + 8) <= len && off < total_size && !done {
+        let tag_type = os_read_u32_le(bytes, off);
+        let tag_size = os_read_u32_le(bytes, off + 4);
+        if tag_size < 8 {
+            done = true;
+        } else if tag_type == mb2_tag_end() {
+            done = true;
+        } else {
+            if tag_type == mb2_tag_cmdline() && tag_size > 8 {
+                cmdline = os_read_ascii_z(bytes, off + 8, tag_size - 8);
+            } else if tag_type == mb2_tag_bootloader_name() && tag_size > 8 {
+                bootloader = os_read_ascii_z(bytes, off + 8, tag_size - 8);
+            } else if tag_type == mb2_tag_basic_meminfo() && tag_size >= 16 {
+                mem_lower = os_read_u32_le(bytes, off + 8);
+                mem_upper = os_read_u32_le(bytes, off + 12);
+            } else if tag_type == mb2_tag_mmap() && tag_size >= 16 {
+                let entry_size = os_read_u32_le(bytes, off + 8);
+                if entry_size >= 24 {
+                    let e_off = off + 16;
+                    while (e_off + 24) <= (off + tag_size) {
+                        let e_base = os_read_u64_le(bytes, e_off);
+                        let e_len = os_read_u64_le(bytes, e_off + 8);
+                        let e_type = os_read_u32_le(bytes, e_off + 16);
+                        list_push(mmap, mb2_entry_new(e_base, e_len, e_type));
+                        e_off = e_off + entry_size;
+                    }
+                }
+            } else if tag_type == mb2_tag_framebuffer() && tag_size >= 32 {
+                let fb_addr = os_read_u64_le(bytes, off + 8);
+                let fb_pitch = os_read_u32_le(bytes, off + 16);
+                let fb_w = os_read_u32_le(bytes, off + 20);
+                let fb_h = os_read_u32_le(bytes, off + 24);
+                let fb_bpp: int = list_get(bytes, off + 28);
+                fb = mb2_framebuffer_new(fb_addr, fb_pitch, fb_w, fb_h, fb_bpp % 256);
+            } else if (tag_type == mb2_tag_acpi_old() || tag_type == mb2_tag_acpi_new()) && tag_size >= 16 {
+                rsdp_addr = os_read_u64_le(bytes, off + 8);
+            }
+            off = off + mb2_align8(tag_size);
+        }
+    }
+
+    let total_ram = (mem_lower + mem_upper) * 1024;
+    if total_ram == 0 && list_length(mmap) > 0 {
+        let mi = 0;
+        let nm = list_length(mmap);
+        while mi < nm {
+            let me: MemoryMapEntry = list_get(mmap, mi);
+            if me.mem_type == mmap_type_usable() {
+                total_ram = total_ram + me.length;
+            }
+            mi = mi + 1;
+        }
+    }
+    return new Multiboot2BootInfo(magic, total_size, cmdline, bootloader, mem_lower, mem_upper, total_ram, mmap, fb, rsdp_addr, true);
+}
+
+// UEFI GOP Framebuffer Setup & Pixel Addressing
+func uefi_gop_init(base_addr: int, width: int, height: int, pixels_per_scanline: int, pixel_format: int) -> UefiGopInfo {
+    let fb_size = pixels_per_scanline * height * 4;
+    return new UefiGopInfo(base_addr, fb_size, width, height, pixels_per_scanline, pixel_format);
+}
+
+func uefi_gop_pixel_offset(gop: UefiGopInfo, x: int, y: int) -> int {
+    if x < 0 || x >= gop.width || y < 0 || y >= gop.height {
+        return -1;
+    }
+    return ((y * gop.pixels_per_scanline) + x) * 4;
+}
+
+func uefi_gop_pack_pixel(pixel_format: int, r: int, g: int, b: int) -> int {
+    let cr = r % 256;
+    let cg = g % 256;
+    let cb = b % 256;
+    if pixel_format == 1 {
+        // BGRX (UEFI PixelBlueGreenRedReserved8BitPerColor)
+        return cb + (cg * 256) + (cr * 65536);
+    }
+    // RGBX
+    return cr + (cg * 256) + (cb * 65536);
+}
+
+// ACPI RSDP & XSDT Discovery + Checksum Validation
+class AcpiRsdpInfo {
+    signature_valid: bool,
+    oem_id: string,
+    revision: int,
+    rsdt_addr: int,
+    xsdt_addr: int,
+    checksum_valid: bool
+}
+
+class AcpiSdtHeader {
+    signature: string,
+    length: int,
+    revision: int,
+    oem_id: string,
+    checksum_valid: bool
+}
+
+func acpi_validate_checksum(bytes: list, start: int, len: int) -> bool {
+    if len <= 0 || (start + len) > list_length(bytes) {
+        return false;
+    }
+    let sum = 0;
+    let i = 0;
+    while i < len {
+        let b: int = list_get(bytes, start + i);
+        sum = sum + (b % 256);
+        i = i + 1;
+    }
+    return (sum % 256) == 0;
+}
+
+func acpi_parse_rsdp(bytes: list, offset: int) -> AcpiRsdpInfo {
+    if (offset + 20) > list_length(bytes) {
+        return new AcpiRsdpInfo(false, "", 0, 0, 0, false);
+    }
+    let sig = os_read_ascii_z(bytes, offset, 8);
+    let sig_ok = (sig == "RSD PTR ");
+    let oem = os_read_ascii_z(bytes, offset + 9, 6);
+    let rev_b: int = list_get(bytes, offset + 15);
+    let rev = rev_b % 256;
+    let rsdt = os_read_u32_le(bytes, offset + 16);
+    let csum_ok = acpi_validate_checksum(bytes, offset, 20);
+    let xsdt = 0;
+    if rev >= 2 && (offset + 36) <= list_length(bytes) {
+        xsdt = os_read_u64_le(bytes, offset + 24);
+        csum_ok = csum_ok && acpi_validate_checksum(bytes, offset, 36);
+    }
+    return new AcpiRsdpInfo(sig_ok, oem, rev, rsdt, xsdt, csum_ok);
+}
+
+func acpi_parse_sdt_header(bytes: list, offset: int) -> AcpiSdtHeader {
+    if (offset + 36) > list_length(bytes) {
+        return new AcpiSdtHeader("", 0, 0, "", false);
+    }
+    let sig = os_read_ascii_z(bytes, offset, 4);
+    let length = os_read_u32_le(bytes, offset + 4);
+    let rev_b: int = list_get(bytes, offset + 8);
+    let oem = os_read_ascii_z(bytes, offset + 10, 6);
+    let csum_ok = acpi_validate_checksum(bytes, offset, length);
+    return new AcpiSdtHeader(sig, length, rev_b % 256, oem, csum_ok);
+}
+
+// Early Serial Console Output (COM1 0x3F8 @ 115200 Baud)
+func com1_base_port() -> int { return 1016; } // 0x3F8
+
+class SerialConsole {
+    base_port: int,
+    baud_rate: int,
+    divisor: int,
+    line_control: int,
+    fifo_control: int,
+    tx_bytes: list,
+    tx_count: int,
+    initialized: bool
+}
+
+func serial_com1_init(baud_rate: int) -> SerialConsole {
+    let br = baud_rate;
+    if br <= 0 { br = 115200; }
+    let div = 115200 / br;
+    if div < 1 { div = 1; }
+    // 8N1 (0x03), FIFO enable + clear + 14-byte threshold (0xC7)
+    return new SerialConsole(com1_base_port(), br, div, 3, 199, list_new(), 0, true);
+}
+
+func serial_write_byte(con: SerialConsole, byte_val: int) {
+    if !con.initialized { return; }
+    list_push(con.tx_bytes, byte_val % 256);
+    con.tx_count = con.tx_count + 1;
+}
+
+func serial_write_string(con: SerialConsole, msg: string) {
+    let len = string_length(msg);
+    let i = 0;
+    while i < len {
+        serial_write_byte(con, string_char_at(msg, i));
+        i = i + 1;
+    }
+}
+
+func serial_writeln(con: SerialConsole, msg: string) {
+    serial_write_string(con, msg);
+    serial_write_byte(con, 13);
+    serial_write_byte(con, 10);
+}
+
+func serial_read_tx_string(con: SerialConsole) -> string {
+    let out = "";
+    let n = list_length(con.tx_bytes);
+    let i = 0;
+    while i < n {
+        let b: int = list_get(con.tx_bytes, i);
+        out = out + os_ascii_char(b);
+        i = i + 1;
+    }
+    return out;
+}

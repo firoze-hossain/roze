@@ -1,0 +1,162 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func push_ascii(buf: list, s: string) {
+    let n = string_length(s);
+    let i = 0;
+    while i < n {
+        list_push(buf, string_char_at(s, i));
+        i = i + 1;
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-21-T02: Multiboot2 & UEFI Bootloader Handover Protocol");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Multiboot2 Binary Header & Tag Stream Parser
+    // -------------------------------------------------------------------------
+    let hdr_bytes = list_new();
+    let magic = mb2_header_magic(); // 0xE85250D6
+    let arch = 0; // x86 protected/long mode
+    let hlen = 24;
+    let csum = 0 - (magic + arch + hlen);
+    os_push_u32_le(hdr_bytes, magic);
+    os_push_u32_le(hdr_bytes, arch);
+    os_push_u32_le(hdr_bytes, hlen);
+    os_push_u32_le(hdr_bytes, csum);
+    let hdr = mb2_parse_header_bytes(hdr_bytes);
+    assert_true(hdr.valid && hdr.header_length == 24, "Multiboot2 header valid");
+
+    // Build Multiboot2 boot info stream: total_size(4) + reserved(4) + cmdline(tag 1) + mmap(tag 6) + fb(tag 8) + end(tag 0)
+    let mb_info = list_new();
+    os_push_u32_le(mb_info, 128); // total_size placeholder (>= actual)
+    os_push_u32_le(mb_info, 0);   // reserved
+
+    // Tag 1: cmdline = "roze=1" (7 bytes + 8 header = 15 -> padded to 16)
+    os_push_u32_le(mb_info, mb2_tag_cmdline());
+    os_push_u32_le(mb_info, 15);
+    push_ascii(mb_info, "roze=1");
+    list_push(mb_info, 0); // NUL
+    list_push(mb_info, 0); // align8 pad
+
+    // Tag 6: memory map (16 header + 24 entry = 40 bytes)
+    os_push_u32_le(mb_info, mb2_tag_mmap());
+    os_push_u32_le(mb_info, 40);
+    os_push_u32_le(mb_info, 24); // entry_size
+    os_push_u32_le(mb_info, 0);  // entry_version
+    os_push_u64_le(mb_info, 1048576);    // 1 MiB base
+    os_push_u64_le(mb_info, 536870912);  // 512 MiB usable RAM
+    os_push_u32_le(mb_info, mmap_type_usable());
+    os_push_u32_le(mb_info, 0);
+
+    // Tag 8: framebuffer (32 bytes)
+    os_push_u32_le(mb_info, mb2_tag_framebuffer());
+    os_push_u32_le(mb_info, 32);
+    os_push_u64_le(mb_info, 1048576000); // 0x3E800000
+    os_push_u32_le(mb_info, 7680);       // pitch
+    os_push_u32_le(mb_info, 1920);       // width
+    os_push_u32_le(mb_info, 1080);       // height
+    list_push(mb_info, 32);              // bpp
+    list_push(mb_info, 1); list_push(mb_info, 0); list_push(mb_info, 0);
+
+    // Tag 0: end
+    os_push_u32_le(mb_info, mb2_tag_end());
+    os_push_u32_le(mb_info, 8);
+
+    let parsed_mb = mb2_parse_boot_info_bytes(mb2_bootloader_magic(), mb_info);
+    assert_true(parsed_mb.valid && parsed_mb.cmdline == "roze=1", "Multiboot2 cmdline parsed");
+    assert_true(list_length(parsed_mb.memory_map) == 1 && parsed_mb.total_ram_bytes == 536870912, "Multiboot2 mmap tag parsed");
+    assert_true(parsed_mb.fb.width == 1920 && parsed_mb.fb.height == 1080 && parsed_mb.fb.bpp == 32, "Multiboot2 framebuffer tag parsed");
+    println("SUITE 1 PASSED: Multiboot2 header, cmdline, mmap & framebuffer tag parser verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: UEFI GOP Framebuffer Setup & Pixel Packing
+    // -------------------------------------------------------------------------
+    let gop = uefi_gop_init(1048576000, 1920, 1080, 1920, 1);
+    assert_true(gop.framebuffer_size == (1920 * 1080 * 4), "UEFI GOP buffer size");
+    assert_true(uefi_gop_pixel_offset(gop, 10, 2) == (((2 * 1920) + 10) * 4), "UEFI GOP pixel offset");
+    let packed_bgrx = uefi_gop_pack_pixel(1, 255, 0, 16);
+    assert_true(packed_bgrx == (16 + (255 * 65536)), "UEFI GOP BGRX pixel packing");
+    println("SUITE 2 PASSED: UEFI GOP framebuffer setup & pixel addressing verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: ACPI RSDP & XSDT Discovery & Checksum Validation
+    // -------------------------------------------------------------------------
+    let rsdp_bytes = list_new();
+    push_ascii(rsdp_bytes, "RSD PTR "); // 0..7
+    list_push(rsdp_bytes, 0);          // 8: checksum1 placeholder
+    push_ascii(rsdp_bytes, "ROZEOS");  // 9..14: OEM ID
+    list_push(rsdp_bytes, 2);          // 15: revision = 2 (ACPI 2.0+)
+    os_push_u32_le(rsdp_bytes, 1048576); // 16..19: rsdt_addr
+
+    // Compute ACPI 1.0 20-byte checksum at index 8
+    let sum20 = 0;
+    let ri = 0;
+    while ri < 20 {
+        let bv: int = list_get(rsdp_bytes, ri);
+        sum20 = sum20 + bv;
+        ri = ri + 1;
+    }
+    list_set(rsdp_bytes, 8, (256 - (sum20 % 256)) % 256);
+
+    // Extended ACPI 2.0 fields (bytes 20..35)
+    os_push_u32_le(rsdp_bytes, 36);        // 20..23: length = 36
+    os_push_u64_le(rsdp_bytes, 2097152);   // 24..31: xsdt_addr = 2 MiB
+    list_push(rsdp_bytes, 0);              // 32: ext_checksum placeholder
+    list_push(rsdp_bytes, 0); list_push(rsdp_bytes, 0); list_push(rsdp_bytes, 0); // 33..35 reserved
+    let sum36 = 0;
+    let rj = 0;
+    while rj < 36 {
+        let bv2: int = list_get(rsdp_bytes, rj);
+        sum36 = sum36 + bv2;
+        rj = rj + 1;
+    }
+    list_set(rsdp_bytes, 32, (256 - (sum36 % 256)) % 256);
+
+    let rsdp = acpi_parse_rsdp(rsdp_bytes, 0);
+    assert_true(rsdp.signature_valid && rsdp.checksum_valid && rsdp.revision == 2, "ACPI 2.0 RSDP valid");
+    assert_true(rsdp.oem_id == "ROZEOS" && rsdp.xsdt_addr == 2097152, "ACPI XSDT address discovered");
+
+    // XSDT SDT Header (36 bytes)
+    let xsdt_bytes = list_new();
+    push_ascii(xsdt_bytes, "XSDT");
+    os_push_u32_le(xsdt_bytes, 36);
+    list_push(xsdt_bytes, 1); // revision
+    list_push(xsdt_bytes, 0); // checksum placeholder at 9
+    push_ascii(xsdt_bytes, "ROZEOS");
+    let xi = 16;
+    while xi < 36 {
+        list_push(xsdt_bytes, 0);
+        xi = xi + 1;
+    }
+    let sum_xsdt = 0;
+    let xj = 0;
+    while xj < 36 {
+        let bx: int = list_get(xsdt_bytes, xj);
+        sum_xsdt = sum_xsdt + bx;
+        xj = xj + 1;
+    }
+    list_set(xsdt_bytes, 9, (256 - (sum_xsdt % 256)) % 256);
+    let xsdt_hdr = acpi_parse_sdt_header(xsdt_bytes, 0);
+    assert_true(xsdt_hdr.signature == "XSDT" && xsdt_hdr.checksum_valid && xsdt_hdr.oem_id == "ROZEOS", "ACPI XSDT header valid");
+    println("SUITE 3 PASSED: ACPI RSDP & XSDT discovery & checksum validation verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: Early Serial Console Output (COM1 0x3F8 @ 115200 Baud)
+    // -------------------------------------------------------------------------
+    let com1 = serial_com1_init(115200);
+    assert_true(com1.initialized && com1.base_port == 1016 && com1.divisor == 1, "COM1 115200 baud divisor=1");
+    serial_writeln(com1, "[BOOT] RozeOS Early Serial OK");
+    let tx_str = serial_read_tx_string(com1);
+    assert_true(com1.tx_count == 31 && string_starts_with(tx_str, "[BOOT] RozeOS Early Serial OK"), "COM1 serial output logged");
+    println("SUITE 4 PASSED: Early serial console COM1 115200 baud verified.");
+    println("ALL 4 SUITES PASSED: SPR-21-T02 BOOT SUBSYSTEM COMPLETE!");
+}

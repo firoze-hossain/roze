@@ -6059,6 +6059,23 @@ fn native_spr20_gate_g5_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr21_boot_subsystem_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr21_boot_subsystem.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr21_boot_subsystem.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr21_boot_subsystem_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Multiboot2 header, cmdline, mmap & framebuffer tag parser verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: UEFI GOP framebuffer setup & pixel addressing verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: ACPI RSDP & XSDT discovery & checksum validation verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: Early serial console COM1 115200 baud verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-21-T02 BOOT SUBSYSTEM COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

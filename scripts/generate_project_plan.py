@@ -510,7 +510,7 @@ s1_rows = [
     [
         ("SPR-21-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 21 (W41-W42)", 8), "Boot Subsystem", "Multiboot2 & UEFI Bootloader Handover Protocol",
         "Multiboot2 header parsing, UEFI GOP framebuffer setup, memory map tag parsing, ACPI RSDP/XSDT discovery, and early serial console output (COM1 115200 baud).",
-        "GRUB2 Multiboot2 & Linux Early Boot", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "GRUB2 Multiboot2 & Linux Early Boot", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-21-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 21 (W41-W42)", 8), "Virtual Memory", "4-Level Paging Virtual Memory Manager (PML4)",

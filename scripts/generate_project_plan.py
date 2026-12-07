@@ -515,7 +515,7 @@ s1_rows = [
     [
         ("SPR-21-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 21 (W41-W42)", 8), "Virtual Memory", "4-Level Paging Virtual Memory Manager (PML4)",
         "PML4 -> PDPT -> PD -> PT page table hierarchy. 4KB standard and 2MB huge page mapping, NX bit enforcement, page fault handler (CR2), and TLB invalidation (invlpg).",
-        "Linux x86_64 Paging & Redox OS VMM", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Linux x86_64 Paging & Redox OS VMM", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-22-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Kernel Memory", "Buddy Physical Frame Allocator & 64-Byte Slab Cache",

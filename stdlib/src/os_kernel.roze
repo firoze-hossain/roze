@@ -1804,3 +1804,388 @@ func serial_read_tx_string(con: SerialConsole) -> string {
     }
     return out;
 }
+
+// ==============================================================================
+// SECTION 13: SPR-21-T03 — 4-Level PML4 Page Table Hierarchy, NX, CR2 & TLB
+// ==============================================================================
+
+func pml4_idx_safe(vaddr: int) -> int {
+    return (vaddr / 1073741824) / 512;
+}
+
+func pdpt_idx_safe(vaddr: int) -> int {
+    return (vaddr / 1073741824) % 512;
+}
+
+func pd_idx_safe(vaddr: int) -> int {
+    return (vaddr / 2097152) % 512;
+}
+
+func pt_idx_safe(vaddr: int) -> int {
+    return (vaddr / 4096) % 512;
+}
+
+func page_offset_safe(vaddr: int) -> int {
+    return vaddr % 4096;
+}
+
+func pml4_has_flag(flags: int, bit_val: int) -> bool {
+    return ((flags / bit_val) % 2) == 1;
+}
+
+class PageTableEntry {
+    index: int,
+    phys_addr: int,
+    flags: int,
+    present: bool,
+    is_huge: bool,
+    next_table_id: int
+}
+
+class PageTable {
+    table_id: int,
+    level: int,
+    entries: list
+}
+
+class TlbEntry {
+    virt_page: int,
+    phys_page: int,
+    flags: int,
+    is_huge: bool,
+    valid: bool
+}
+
+class Pml4Vmm {
+    cr3_phys: int,
+    tables: list,
+    pml4_table_id: int,
+    tlb: list,
+    tlb_hits: int,
+    tlb_misses: int,
+    invlpg_count: int,
+    tlb_flushes: int,
+    last_cr2: int,
+    nx_violations: int,
+    protection_faults: int,
+    cow_faults: int,
+    demand_pages: int
+}
+
+func pml4_alloc_table(vmm: Pml4Vmm, level: int) -> PageTable {
+    let tid = list_length(vmm.tables);
+    let tbl = new PageTable(tid, level, list_new());
+    list_push(vmm.tables, tbl);
+    return tbl;
+}
+
+func pml4_get_table(vmm: Pml4Vmm, table_id: int) -> PageTable {
+    let tbl: PageTable = list_get(vmm.tables, table_id);
+    return tbl;
+}
+
+func pml4_find_entry_idx(tbl: PageTable, idx: int) -> int {
+    let n = list_length(tbl.entries);
+    let i = 0;
+    while i < n {
+        let e: PageTableEntry = list_get(tbl.entries, i);
+        if e.index == idx {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func pml4_get_or_create_next_table(vmm: Pml4Vmm, parent_tid: int, idx: int, child_level: int) -> int {
+    let tbl = pml4_get_table(vmm, parent_tid);
+    let e_pos = pml4_find_entry_idx(tbl, idx);
+    if e_pos >= 0 {
+        let e: PageTableEntry = list_get(tbl.entries, e_pos);
+        if e.present && e.next_table_id >= 0 {
+            return e.next_table_id;
+        }
+    }
+    let child = pml4_alloc_table(vmm, child_level);
+    let phys = (child.table_id + 1) * 4096;
+    let fl = vmm_flag_present() + vmm_flag_writable() + vmm_flag_user();
+    if e_pos >= 0 {
+        let e2: PageTableEntry = list_get(tbl.entries, e_pos);
+        e2.phys_addr = phys;
+        e2.flags = fl;
+        e2.present = true;
+        e2.is_huge = false;
+        e2.next_table_id = child.table_id;
+    } else {
+        list_push(tbl.entries, new PageTableEntry(idx, phys, fl, true, false, child.table_id));
+    }
+    return child.table_id;
+}
+
+func pml4_vmm_new(cr3_phys: int) -> Pml4Vmm {
+    let vmm = new Pml4Vmm(cr3_phys, list_new(), 0, list_new(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let root = pml4_alloc_table(vmm, 4);
+    vmm.pml4_table_id = root.table_id;
+    return vmm;
+}
+
+func pml4_invlpg(vmm: Pml4Vmm, virt: int) {
+    vmm.invlpg_count = vmm.invlpg_count + 1;
+    let page_v = virt - (virt % 4096);
+    let huge_v = virt - (virt % 2097152);
+    let n = list_length(vmm.tlb);
+    let i = 0;
+    while i < n {
+        let te: TlbEntry = list_get(vmm.tlb, i);
+        if te.valid {
+            if te.is_huge && te.virt_page == huge_v {
+                te.valid = false;
+            } else if !te.is_huge && te.virt_page == page_v {
+                te.valid = false;
+            }
+        }
+        i = i + 1;
+    }
+}
+
+func pml4_tlb_flush_all(vmm: Pml4Vmm) {
+    vmm.tlb_flushes = vmm.tlb_flushes + 1;
+    let n = list_length(vmm.tlb);
+    let i = 0;
+    while i < n {
+        let te: TlbEntry = list_get(vmm.tlb, i);
+        if te.valid && !pml4_has_flag(te.flags, vmm_flag_global()) {
+            te.valid = false;
+        }
+        i = i + 1;
+    }
+}
+
+func pml4_tlb_insert(vmm: Pml4Vmm, virt_page: int, phys_page: int, flags: int, is_huge: bool) {
+    let n = list_length(vmm.tlb);
+    let i = 0;
+    while i < n {
+        let te: TlbEntry = list_get(vmm.tlb, i);
+        if !te.valid || (te.virt_page == virt_page && te.is_huge == is_huge) {
+            te.virt_page = virt_page;
+            te.phys_page = phys_page;
+            te.flags = flags;
+            te.is_huge = is_huge;
+            te.valid = true;
+            return;
+        }
+        i = i + 1;
+    }
+    list_push(vmm.tlb, new TlbEntry(virt_page, phys_page, flags, is_huge, true));
+}
+
+func pml4_map_4kb(vmm: Pml4Vmm, virt: int, phys: int, flags: int) -> bool {
+    let aligned_v = virt - (virt % 4096);
+    let aligned_p = phys - (phys % 4096);
+    let fl = flags;
+    if !pml4_has_flag(fl, vmm_flag_present()) {
+        fl = fl + vmm_flag_present();
+    }
+
+    let pdpt_id = pml4_get_or_create_next_table(vmm, vmm.pml4_table_id, pml4_idx_safe(aligned_v), 3);
+    let pd_id = pml4_get_or_create_next_table(vmm, pdpt_id, pdpt_idx_safe(aligned_v), 2);
+    let pt_id = pml4_get_or_create_next_table(vmm, pd_id, pd_idx_safe(aligned_v), 1);
+
+    let pt = pml4_get_table(vmm, pt_id);
+    let pt_i = pt_idx_safe(aligned_v);
+    let e_pos = pml4_find_entry_idx(pt, pt_i);
+    if e_pos >= 0 {
+        let e: PageTableEntry = list_get(pt.entries, e_pos);
+        e.phys_addr = aligned_p;
+        e.flags = fl;
+        e.present = true;
+        e.is_huge = false;
+        e.next_table_id = -1;
+    } else {
+        list_push(pt.entries, new PageTableEntry(pt_i, aligned_p, fl, true, false, -1));
+    }
+    pml4_invlpg(vmm, aligned_v);
+    return true;
+}
+
+func pml4_map_2mb(vmm: Pml4Vmm, virt: int, phys: int, flags: int) -> bool {
+    let aligned_v = virt - (virt % 2097152);
+    let aligned_p = phys - (phys % 2097152);
+    let fl = flags;
+    if !pml4_has_flag(fl, vmm_flag_present()) {
+        fl = fl + vmm_flag_present();
+    }
+    if !pml4_has_flag(fl, vmm_flag_huge()) {
+        fl = fl + vmm_flag_huge();
+    }
+
+    let pdpt_id = pml4_get_or_create_next_table(vmm, vmm.pml4_table_id, pml4_idx_safe(aligned_v), 3);
+    let pd_id = pml4_get_or_create_next_table(vmm, pdpt_id, pdpt_idx_safe(aligned_v), 2);
+
+    let pd = pml4_get_table(vmm, pd_id);
+    let pd_i = pd_idx_safe(aligned_v);
+    let e_pos = pml4_find_entry_idx(pd, pd_i);
+    if e_pos >= 0 {
+        let e: PageTableEntry = list_get(pd.entries, e_pos);
+        e.phys_addr = aligned_p;
+        e.flags = fl;
+        e.present = true;
+        e.is_huge = true;
+        e.next_table_id = -1;
+    } else {
+        list_push(pd.entries, new PageTableEntry(pd_i, aligned_p, fl, true, true, -1));
+    }
+    pml4_invlpg(vmm, aligned_v);
+    return true;
+}
+
+func pml4_lookup_leaf(vmm: Pml4Vmm, virt: int) -> PageTableEntry {
+    let pml4 = pml4_get_table(vmm, vmm.pml4_table_id);
+    let pml4_e_pos = pml4_find_entry_idx(pml4, pml4_idx_safe(virt));
+    if pml4_e_pos < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+    let pml4_e: PageTableEntry = list_get(pml4.entries, pml4_e_pos);
+    if !pml4_e.present || pml4_e.next_table_id < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+
+    let pdpt = pml4_get_table(vmm, pml4_e.next_table_id);
+    let pdpt_e_pos = pml4_find_entry_idx(pdpt, pdpt_idx_safe(virt));
+    if pdpt_e_pos < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+    let pdpt_e: PageTableEntry = list_get(pdpt.entries, pdpt_e_pos);
+    if !pdpt_e.present || pdpt_e.next_table_id < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+
+    let pd = pml4_get_table(vmm, pdpt_e.next_table_id);
+    let pd_e_pos = pml4_find_entry_idx(pd, pd_idx_safe(virt));
+    if pd_e_pos < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+    let pd_e: PageTableEntry = list_get(pd.entries, pd_e_pos);
+    if !pd_e.present {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+    if pd_e.is_huge {
+        return pd_e;
+    }
+    if pd_e.next_table_id < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+
+    let pt = pml4_get_table(vmm, pd_e.next_table_id);
+    let pt_e_pos = pml4_find_entry_idx(pt, pt_idx_safe(virt));
+    if pt_e_pos < 0 {
+        return new PageTableEntry(-1, 0, 0, false, false, -1);
+    }
+    let pt_e: PageTableEntry = list_get(pt.entries, pt_e_pos);
+    return pt_e;
+}
+
+func pml4_unmap(vmm: Pml4Vmm, virt: int) -> bool {
+    let leaf = pml4_lookup_leaf(vmm, virt);
+    if !leaf.present {
+        return false;
+    }
+    leaf.present = false;
+    leaf.flags = 0;
+    pml4_invlpg(vmm, virt);
+    return true;
+}
+
+func pml4_translate(vmm: Pml4Vmm, virt: int) -> int {
+    let page_v = virt - (virt % 4096);
+    let huge_v = virt - (virt % 2097152);
+    let n = list_length(vmm.tlb);
+    let i = 0;
+    while i < n {
+        let te: TlbEntry = list_get(vmm.tlb, i);
+        if te.valid {
+            if te.is_huge && te.virt_page == huge_v {
+                vmm.tlb_hits = vmm.tlb_hits + 1;
+                return te.phys_page + (virt % 2097152);
+            }
+            if !te.is_huge && te.virt_page == page_v {
+                vmm.tlb_hits = vmm.tlb_hits + 1;
+                return te.phys_page + (virt % 4096);
+            }
+        }
+        i = i + 1;
+    }
+
+    vmm.tlb_misses = vmm.tlb_misses + 1;
+    let leaf = pml4_lookup_leaf(vmm, virt);
+    if !leaf.present {
+        return -1;
+    }
+    if leaf.is_huge {
+        pml4_tlb_insert(vmm, huge_v, leaf.phys_addr, leaf.flags, true);
+        return leaf.phys_addr + (virt % 2097152);
+    }
+    pml4_tlb_insert(vmm, page_v, leaf.phys_addr, leaf.flags, false);
+    return leaf.phys_addr + (virt % 4096);
+}
+
+func pml4_access_check(vmm: Pml4Vmm, virt: int, is_write: bool, is_exec: bool, is_user: bool) -> int {
+    let leaf = pml4_lookup_leaf(vmm, virt);
+    let err = 0;
+    if is_write { err = err + 2; }
+    if is_user { err = err + 4; }
+    if is_exec { err = err + 16; }
+
+    if !leaf.present {
+        vmm.last_cr2 = virt;
+        return err;
+    }
+    err = err + 1;
+    if is_user && !pml4_has_flag(leaf.flags, vmm_flag_user()) {
+        vmm.last_cr2 = virt;
+        vmm.protection_faults = vmm.protection_faults + 1;
+        return err;
+    }
+    if is_write && !pml4_has_flag(leaf.flags, vmm_flag_writable()) {
+        vmm.last_cr2 = virt;
+        vmm.protection_faults = vmm.protection_faults + 1;
+        return err;
+    }
+    if is_exec && pml4_has_flag(leaf.flags, vmm_flag_noexec()) {
+        vmm.last_cr2 = virt;
+        vmm.nx_violations = vmm.nx_violations + 1;
+        return err;
+    }
+    return 0;
+}
+
+func pml4_handle_page_fault(vmm: Pml4Vmm, cr2_addr: int, err_code: int) -> bool {
+    vmm.last_cr2 = cr2_addr;
+    let is_present = (err_code % 2) == 1;
+    let is_write = ((err_code / 2) % 2) == 1;
+    let is_exec = ((err_code / 16) % 2) == 1;
+
+    if is_exec {
+        vmm.nx_violations = vmm.nx_violations + 1;
+        return false;
+    }
+    if is_present && is_write {
+        let leaf = pml4_lookup_leaf(vmm, cr2_addr);
+        if leaf.present && pml4_has_flag(leaf.flags, vmm_flag_cow()) {
+            leaf.flags = leaf.flags - vmm_flag_cow() + vmm_flag_writable();
+            leaf.phys_addr = leaf.phys_addr + 1048576;
+            vmm.cow_faults = vmm.cow_faults + 1;
+            pml4_invlpg(vmm, cr2_addr);
+            return true;
+        }
+        vmm.protection_faults = vmm.protection_faults + 1;
+        return false;
+    }
+    if !is_present {
+        let new_phys = 67108864 + (vmm.demand_pages * 4096);
+        vmm.demand_pages = vmm.demand_pages + 1;
+        pml4_map_4kb(vmm, cr2_addr, new_phys, vmm_flag_present() + vmm_flag_writable());
+        return true;
+    }
+    return false;
+}

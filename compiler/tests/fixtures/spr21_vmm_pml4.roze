@@ -1,0 +1,81 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-21-T03: 4-Level Paging Virtual Memory Manager (PML4)");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: 4-Level PML4 -> PDPT -> PD -> PT Page Table Hierarchy & 4KB Map
+    // -------------------------------------------------------------------------
+    let vmm = pml4_vmm_new(1048576);
+    let fl_rw = vmm_flag_present() + vmm_flag_writable() + vmm_flag_user();
+    assert_true(pml4_map_4kb(vmm, 4194304, 16777216, fl_rw), "Map 4KB page at 4MB -> 16MB");
+    assert_true(list_length(vmm.tables) == 4, "4-level hierarchy allocated PML4, PDPT, PD, PT");
+
+    let phys_4k = pml4_translate(vmm, 4194304 + 256);
+    assert_true(phys_4k == (16777216 + 256), "4KB translate 0x400100 -> 0x1000100");
+    assert_true(vmm.tlb_misses == 1 && vmm.tlb_hits == 0, "First lookup was TLB miss");
+
+    let phys_4k_cached = pml4_translate(vmm, 4194304 + 512);
+    assert_true(phys_4k_cached == (16777216 + 512), "Second lookup in same 4KB page");
+    assert_true(vmm.tlb_hits == 1, "Second lookup hit TLB");
+    println("SUITE 1 PASSED: 4-level PML4->PDPT->PD->PT 4KB mapping & TLB caching verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: 2MB Huge Page Mapping (Stopping at PD Level)
+    // -------------------------------------------------------------------------
+    let fl_huge_global = vmm_flag_present() + vmm_flag_writable() + vmm_flag_global();
+    assert_true(pml4_map_2mb(vmm, 8388608, 33554432, fl_huge_global), "Map 2MB huge page at 8MB -> 32MB");
+    let phys_2m = pml4_translate(vmm, 8388608 + 1048576 + 64);
+    assert_true(phys_2m == (33554432 + 1048576 + 64), "2MB huge page offset translation");
+    println("SUITE 2 PASSED: 2MB huge page mapping & translation verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: NX Bit Enforcement, User/Write Protection & CR2 Page Fault Handler
+    // -------------------------------------------------------------------------
+    let fl_data_nx = vmm_flag_present() + vmm_flag_writable() + vmm_flag_user() + vmm_flag_noexec();
+    assert_true(pml4_map_4kb(vmm, 12582912, 50331648, fl_data_nx), "Map NX data page at 12MB");
+
+    let rw_ok = pml4_access_check(vmm, 12582912, true, false, true);
+    let nx_err = pml4_access_check(vmm, 12582912, false, true, true);
+    assert_true(rw_ok == 0, "Data write permitted on NX page");
+    assert_true(nx_err > 0 && vmm.last_cr2 == 12582912 && vmm.nx_violations == 1, "Instruction fetch on NX page faulted with CR2");
+    assert_true(!pml4_handle_page_fault(vmm, 12582912, nx_err), "NX page fault rejected by handler");
+
+    // Demand paging fault on unmapped address 16MB
+    let np_err = pml4_access_check(vmm, 16777216, true, false, false);
+    assert_true((np_err % 2) == 0 && vmm.last_cr2 == 16777216, "Unmapped address triggers Not-Present fault");
+    assert_true(pml4_handle_page_fault(vmm, 16777216, np_err), "Demand paging allocates 4KB frame");
+    assert_true(pml4_translate(vmm, 16777216) >= 67108864, "Demand-paged address now translates");
+
+    // Copy-On-Write (COW) fault resolution
+    let fl_cow = vmm_flag_present() + vmm_flag_user() + vmm_flag_cow();
+    assert_true(pml4_map_4kb(vmm, 20971520, 4096000, fl_cow), "Map COW page at 20MB");
+    let cow_err = pml4_access_check(vmm, 20971520, true, false, true);
+    assert_true(pml4_handle_page_fault(vmm, 20971520, cow_err) && vmm.cow_faults == 1, "COW fault resolved with private frame");
+    assert_true(pml4_access_check(vmm, 20971520, true, false, true) == 0, "COW page now writable");
+    println("SUITE 3 PASSED: NX enforcement, CR2 page fault handler, demand paging & COW verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 4: TLB Invalidation (invlpg) & Global-Preserving TLB Flush
+    // -------------------------------------------------------------------------
+    let prev_inv = vmm.invlpg_count;
+    assert_true(pml4_unmap(vmm, 4194304), "Unmap 4KB page at 4MB");
+    assert_true(vmm.invlpg_count == (prev_inv + 1), "Unmap called invlpg");
+    assert_true(pml4_translate(vmm, 4194304) == -1, "Unmapped page returns -1 after invlpg");
+
+    pml4_tlb_flush_all(vmm);
+    assert_true(vmm.tlb_flushes == 1, "TLB flush recorded");
+    let hits_before = vmm.tlb_hits;
+    let _p2 = pml4_translate(vmm, 8388608); // Global 2MB page survives CR3 flush!
+    assert_true(vmm.tlb_hits == (hits_before + 1), "Global 2MB huge page preserved across TLB flush");
+    println("SUITE 4 PASSED: TLB invalidation (invlpg) & global-preserving flush verified.");
+    println("ALL 4 SUITES PASSED: SPR-21-T03 4-LEVEL PAGING VMM COMPLETE!");
+}

@@ -6076,6 +6076,23 @@ fn native_spr21_boot_subsystem_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr21_vmm_pml4_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr21_vmm_pml4.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr21_vmm_pml4.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr21_vmm_pml4_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: 4-level PML4->PDPT->PD->PT 4KB mapping & TLB caching verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: 2MB huge page mapping & translation verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: NX enforcement, CR2 page fault handler, demand paging & COW verified."));
+    assert!(stdout.contains("SUITE 4 PASSED: TLB invalidation (invlpg) & global-preserving flush verified."));
+    assert!(stdout.contains("ALL 4 SUITES PASSED: SPR-21-T03 4-LEVEL PAGING VMM COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

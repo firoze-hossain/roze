@@ -3094,6 +3094,17 @@ fn spr22_idt_gdt_ctx_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr22_smp_apic_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr22_smp_apic.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Binary ACPI MADT parser (Local APIC, I/O APIC, Overrides) verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Local APIC, I/O APIC routing & SMP INIT/SIPI verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Priority-aware preemptive SMP round-robin scheduler verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-22-T03 SMP APIC/MADT & SCHEDULER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

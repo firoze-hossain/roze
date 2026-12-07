@@ -2600,3 +2600,208 @@ func context_switch(
     context_pushaq(next_stack, next_ctx);
     return context_popaq(next_stack);
 }
+
+// ==============================================================================
+// SECTION 16: SPR-22-T03 — Binary MADT Parser, Local/IO APIC & Priority SMP
+// ==============================================================================
+
+func madt_parse_bytes(bytes: list) -> MadtParser {
+    let len = list_length(bytes);
+    if len < 44 {
+        return new MadtParser(0, list_new(), list_new(), list_new(), false);
+    }
+    let hdr = acpi_parse_sdt_header(bytes, 0);
+    if hdr.signature != "APIC" || !hdr.checksum_valid {
+        return new MadtParser(0, list_new(), list_new(), list_new(), false);
+    }
+    let lapic_addr = os_read_u32_le(bytes, 36);
+    let lapics = list_new();
+    let ioapics = list_new();
+    let overrides = list_new();
+
+    let off = 44;
+    let limit = hdr.length;
+    if limit > len { limit = len; }
+    let done = false;
+    while (off + 2) <= limit && !done {
+        let rec_t: int = list_get(bytes, off);
+        let rec_l: int = list_get(bytes, off + 1);
+        let rec_type = rec_t % 256;
+        let rec_len = rec_l % 256;
+        if rec_len < 2 || (off + rec_len) > limit {
+            done = true;
+        } else {
+            if rec_type == 0 && rec_len >= 8 {
+                let proc_id: int = list_get(bytes, off + 2);
+                let apic_id: int = list_get(bytes, off + 3);
+                let flags = os_read_u32_le(bytes, off + 4);
+                let enabled = (flags % 2) == 1;
+                list_push(lapics, new MadtLocalApic(proc_id % 256, apic_id % 256, flags, enabled));
+            } else if rec_type == 1 && rec_len >= 12 {
+                let io_id: int = list_get(bytes, off + 2);
+                let io_addr = os_read_u32_le(bytes, off + 4);
+                let gsi_base = os_read_u32_le(bytes, off + 8);
+                list_push(ioapics, new MadtIoApic(io_id % 256, io_addr, gsi_base));
+            } else if rec_type == 2 && rec_len >= 10 {
+                let bus: int = list_get(bytes, off + 2);
+                let src_irq: int = list_get(bytes, off + 3);
+                let gsi = os_read_u32_le(bytes, off + 4);
+                let ov_fl = os_read_u16_le(bytes, off + 8);
+                list_push(overrides, new MadtOverride(bus % 256, src_irq % 256, gsi, ov_fl));
+            }
+            off = off + rec_len;
+        }
+    }
+    return new MadtParser(lapic_addr, lapics, ioapics, overrides, true);
+}
+
+class LocalApicDriver {
+    base_addr: int,
+    apic_id: int,
+    svr_reg: int,
+    tpr_reg: int,
+    timer_lvt: int,
+    timer_initial_count: int,
+    icr_low: int,
+    icr_high: int,
+    eoi_count: int,
+    enabled: bool
+}
+
+func lapic_init(base_addr: int, apic_id: int) -> LocalApicDriver {
+    // Enable APIC in Spurious Interrupt Vector Register (0x100 | 0xFF = 511)
+    return new LocalApicDriver(base_addr, apic_id, 511, 0, 0, 0, 0, 0, 0, true);
+}
+
+func lapic_configure_timer(lapic: LocalApicDriver, vector: int, periodic: bool, initial_count: int) {
+    let mode_bit = 0;
+    if periodic { mode_bit = 131072; } // bit 17 = periodic
+    lapic.timer_lvt = (vector % 256) + mode_bit;
+    lapic.timer_initial_count = initial_count;
+}
+
+func lapic_send_eoi(lapic: LocalApicDriver) {
+    lapic.eoi_count = lapic.eoi_count + 1;
+}
+
+func lapic_send_ipi(lapic: LocalApicDriver, smp: SmpController, dest_apic_id: int, delivery_mode: int, vector: int) -> bool {
+    lapic.icr_high = dest_apic_id * 16777216;
+    lapic.icr_low = (vector % 256) + ((delivery_mode % 8) * 256);
+    return smp_send_ipi(smp, dest_apic_id, delivery_mode, vector);
+}
+
+class IoApicRoute {
+    gsi: int,
+    vector: int,
+    dest_apic_id: int,
+    masked: bool
+}
+
+class IoApicDriver {
+    io_apic_id: int,
+    mmio_base: int,
+    gsi_base: int,
+    routes: list
+}
+
+func ioapic_init(madt_io: MadtIoApic) -> IoApicDriver {
+    let routes = list_new();
+    let i = 0;
+    while i < 24 {
+        list_push(routes, new IoApicRoute(madt_io.gsi_base + i, 32 + i, 0, true));
+        i = i + 1;
+    }
+    return new IoApicDriver(madt_io.io_apic_id, madt_io.address, madt_io.gsi_base, routes);
+}
+
+func ioapic_resolve_gsi(madt: MadtParser, irq: int) -> int {
+    let n = list_length(madt.overrides);
+    let i = 0;
+    while i < n {
+        let ov: MadtOverride = list_get(madt.overrides, i);
+        if ov.source_irq == irq {
+            return ov.gsi;
+        }
+        i = i + 1;
+    }
+    return irq;
+}
+
+func ioapic_route_irq(ioapic: IoApicDriver, madt: MadtParser, irq: int, vector: int, dest_apic_id: int, masked: bool) -> int {
+    let gsi = ioapic_resolve_gsi(madt, irq);
+    let idx = gsi - ioapic.gsi_base;
+    if idx < 0 || idx >= list_length(ioapic.routes) {
+        return -1;
+    }
+    let r: IoApicRoute = list_get(ioapic.routes, idx);
+    r.vector = vector;
+    r.dest_apic_id = dest_apic_id;
+    r.masked = masked;
+    return gsi;
+}
+
+func sched_pick_next_priority(sched: PreemptiveScheduler, core_id: int) -> int {
+    let q_len = list_length(sched.ready_queue);
+    if q_len == 0 {
+        return core_id;
+    }
+    let best_pos = 0;
+    let first_tid: int = list_get(sched.ready_queue, 0);
+    let first_tcb: ThreadControlBlock = list_get(sched.threads, first_tid);
+    let best_prio = first_tcb.priority;
+
+    let i = 1;
+    while i < q_len {
+        let tid: int = list_get(sched.ready_queue, i);
+        let tcb: ThreadControlBlock = list_get(sched.threads, tid);
+        if tcb.priority > best_prio {
+            best_prio = tcb.priority;
+            best_pos = i;
+        }
+        i = i + 1;
+    }
+
+    let chosen_tid: int = list_get(sched.ready_queue, best_pos);
+    list_remove(sched.ready_queue, best_pos);
+
+    let chosen: ThreadControlBlock = list_get(sched.threads, chosen_tid);
+    chosen.state = 1; // Running
+    chosen.cpu_core = core_id;
+    chosen.remaining_slice = chosen.time_slice;
+    list_set(sched.current_thread_per_core, core_id, chosen_tid);
+    sched.context_switches = sched.context_switches + 1;
+    return chosen_tid;
+}
+
+func sched_smp_tick(sched: PreemptiveScheduler, core_id: int, lapic: LocalApicDriver) -> bool {
+    lapic_send_eoi(lapic);
+    sched.total_ticks = sched.total_ticks + 1;
+    let cur_tid: int = list_get(sched.current_thread_per_core, core_id);
+    let cur_tcb: ThreadControlBlock = list_get(sched.threads, cur_tid);
+    cur_tcb.total_ticks = cur_tcb.total_ticks + 1;
+    cur_tcb.remaining_slice = cur_tcb.remaining_slice - 1;
+
+    // Preempt if slice expired OR a higher-priority ready thread is waiting
+    let higher_waiting = false;
+    let q_len = list_length(sched.ready_queue);
+    let qi = 0;
+    while qi < q_len && !higher_waiting {
+        let r_tid: int = list_get(sched.ready_queue, qi);
+        let r_tcb: ThreadControlBlock = list_get(sched.threads, r_tid);
+        if r_tcb.priority > cur_tcb.priority {
+            higher_waiting = true;
+        }
+        qi = qi + 1;
+    }
+
+    if (cur_tcb.remaining_slice <= 0 && cur_tcb.priority > 0) || higher_waiting {
+        if cur_tcb.priority > 0 {
+            cur_tcb.preemptions = cur_tcb.preemptions + 1;
+            cur_tcb.state = 0;
+            list_push(sched.ready_queue, cur_tid);
+        }
+        sched_pick_next_priority(sched, core_id);
+        return true;
+    }
+    return false;
+}

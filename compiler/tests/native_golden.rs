@@ -6124,6 +6124,22 @@ fn native_spr22_idt_gdt_ctx_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr22_smp_apic_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr22_smp_apic.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr22_smp_apic.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr22_smp_apic_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Binary ACPI MADT parser (Local APIC, I/O APIC, Overrides) verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Local APIC, I/O APIC routing & SMP INIT/SIPI verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Priority-aware preemptive SMP round-robin scheduler verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-22-T03 SMP APIC/MADT & SCHEDULER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

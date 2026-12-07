@@ -1,0 +1,135 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func push_ascii(buf: list, s: string) {
+    let n = string_length(s);
+    let i = 0;
+    while i < n {
+        list_push(buf, string_char_at(s, i));
+        i = i + 1;
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-22-T03: SMP Multicore APIC/MADT & Preemptive Thread Scheduler");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Binary ACPI MADT ("APIC") Table Parser
+    // -------------------------------------------------------------------------
+    let madt_bytes = list_new();
+    push_ascii(madt_bytes, "APIC");         // 0..3: Signature
+    os_push_u32_le(madt_bytes, 74);         // 4..7: total length = 44 + 8 + 8 + 12 + 10 = 82? wait let's compute exact!
+    list_push(madt_bytes, 3);               // 8: revision
+    list_push(madt_bytes, 0);               // 9: checksum placeholder
+    push_ascii(madt_bytes, "ROZEOS");       // 10..15: OEM ID
+    let hi = 16;
+    while hi < 36 {
+        list_push(madt_bytes, 0);
+        hi = hi + 1;
+    }
+    os_push_u32_le(madt_bytes, 1075838976); // 36..39: Local APIC MMIO addr
+    os_push_u32_le(madt_bytes, 1);          // 40..43: PCAT_COMPAT flags
+
+    // Record 0 (8 bytes): Local APIC Core 0
+    list_push(madt_bytes, 0); list_push(madt_bytes, 8);
+    list_push(madt_bytes, 0); list_push(madt_bytes, 0);
+    os_push_u32_le(madt_bytes, 1);
+
+    // Record 0 (8 bytes): Local APIC Core 1
+    list_push(madt_bytes, 0); list_push(madt_bytes, 8);
+    list_push(madt_bytes, 1); list_push(madt_bytes, 1);
+    os_push_u32_le(madt_bytes, 1);
+
+    // Record 1 (12 bytes): I/O APIC
+    list_push(madt_bytes, 1); list_push(madt_bytes, 12);
+    list_push(madt_bytes, 1); list_push(madt_bytes, 0);
+    os_push_u32_le(madt_bytes, 1073741824);
+    os_push_u32_le(madt_bytes, 0);
+
+    // Record 2 (10 bytes): ISO IRQ0 -> GSI 2
+    list_push(madt_bytes, 2); list_push(madt_bytes, 10);
+    list_push(madt_bytes, 0); list_push(madt_bytes, 0);
+    os_push_u32_le(madt_bytes, 2);
+    list_push(madt_bytes, 0); list_push(madt_bytes, 0);
+
+    // Patch exact length (82) at offset 4..7
+    let total_len = list_length(madt_bytes);
+    list_set(madt_bytes, 4, total_len % 256);
+    list_set(madt_bytes, 5, (total_len / 256) % 256);
+
+    // Compute ACPI checksum at offset 9
+    let sum = 0;
+    let si = 0;
+    while si < total_len {
+        let b: int = list_get(madt_bytes, si);
+        sum = sum + b;
+        si = si + 1;
+    }
+    list_set(madt_bytes, 9, (256 - (sum % 256)) % 256);
+
+    let madt = madt_parse_bytes(madt_bytes);
+    assert_true(madt.valid && madt.lapic_addr == 1075838976, "Binary MADT parsed");
+    assert_true(list_length(madt.local_apics) == 2 && list_length(madt.io_apics) == 1 && list_length(madt.overrides) == 1, "MADT records extracted");
+    println("SUITE 1 PASSED: Binary ACPI MADT parser (Local APIC, I/O APIC, Overrides) verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: Local APIC, I/O APIC & SMP INIT/SIPI Boot
+    // -------------------------------------------------------------------------
+    let smp = smp_init(madt);
+    let lapic0 = lapic_init(madt.lapic_addr, 0);
+    lapic_configure_timer(lapic0, 32, true, 100000);
+    assert_true(lapic0.enabled && lapic0.svr_reg == 511 && lapic0.timer_lvt == (32 + 131072), "Local APIC periodic timer configured");
+
+    let booted = smp_boot_ap_cores(smp);
+    assert_true(booted == 1 && smp.ipi_sent == 2, "SMP booted AP Core 1 via INIT+SIPI IPIs");
+    assert_true(lapic_send_ipi(lapic0, smp, 1, 0, 254), "Local APIC sent reschedule IPI to Core 1");
+
+    let madt_io0: MadtIoApic = list_get(madt.io_apics, 0);
+    let ioapic = ioapic_init(madt_io0);
+    let routed_gsi = ioapic_route_irq(ioapic, madt, 0, 32, 0, false);
+    assert_true(routed_gsi == 2, "I/O APIC applied MADT override IRQ0 -> GSI 2");
+    println("SUITE 2 PASSED: Local APIC, I/O APIC routing & SMP INIT/SIPI verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: Priority-Aware Preemptive Round-Robin SMP Scheduler
+    // -------------------------------------------------------------------------
+    let sched = scheduler_new(2);
+    let pid = sched_spawn_process(sched, "kernel_workers", 8192);
+    let tid_low = sched_spawn_thread(sched, pid, "low_bg", 4194304, 1048576, 1);
+    let tid_rt = sched_spawn_thread(sched, pid, "rt_audio", 4198400, 1052672, 4);
+    let tid_norm = sched_spawn_thread(sched, pid, "norm_net", 4202496, 1056768, 2);
+    let tid_norm2 = sched_spawn_thread(sched, pid, "norm_fs", 4206592, 1060864, 2);
+
+    // Core 0 picks highest-priority thread first (tid_rt, prio 4)
+    let picked0 = sched_pick_next_priority(sched, 0);
+    assert_true(picked0 == tid_rt, "Priority scheduler picked realtime thread first");
+
+    // Core 1 picks next highest-priority thread (tid_norm, prio 2)
+    let picked1 = sched_pick_next_priority(sched, 1);
+    assert_true(picked1 == tid_norm, "Core 1 picked normal priority thread");
+
+    sched_tick(sched, 1);
+    assert_true(sched_smp_tick(sched, 0, lapic0) == false, "Core 0 keeps running realtime thread");
+    assert_true(lapic0.eoi_count == 1, "Local APIC EOI sent on timer tick");
+
+    // Exhaust slice of tid_norm on Core 1 -> round-robin preempts to equal-priority tid_norm2!
+    let t_i = 0;
+    let preempted = false;
+    while t_i < 12 && !preempted {
+        if sched_smp_tick(sched, 1, lapic0) {
+            preempted = true;
+        }
+        t_i = t_i + 1;
+    }
+    let core1_cur: int = list_get(sched.current_thread_per_core, 1);
+    assert_true(preempted && core1_cur == tid_norm2 && tid_low > 0, "Slice expiration preempted Core 1 to next equal-priority ready thread");
+    println("SUITE 3 PASSED: Priority-aware preemptive SMP round-robin scheduler verified.");
+    println("ALL 3 SUITES PASSED: SPR-22-T03 SMP APIC/MADT & SCHEDULER COMPLETE!");
+}

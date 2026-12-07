@@ -530,7 +530,7 @@ s1_rows = [
     [
         ("SPR-22-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Multiprocessing", "SMP Multicore APIC/MADT & Preemptive Thread Scheduler",
         "Local APIC & I/O APIC setup, SMP multicore initialization via Inter-Processor Interrupts (IPI SIPI/INIT), and preemptive priority round-robin thread scheduler.",
-        "Linux SMP CFS Scheduler & APIC Driver", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Linux SMP CFS Scheduler & APIC Driver", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-23-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Device Drivers", "PCI Bus Scan & VirtIO Network and Block Drivers",

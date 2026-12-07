@@ -3073,6 +3073,16 @@ fn spr21_vmm_pml4_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr22_buddy_slab_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr22_buddy_slab.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Buddy physical allocator orders 0..10 split & coalesce verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: 64-byte cache-aligned KmemCache lifecycle, double-free guard & reaping verified."));
+    assert!(stdout.contains("ALL 2 SUITES PASSED: SPR-22-T01 BUDDY & SLAB CACHE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

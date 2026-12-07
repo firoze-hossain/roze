@@ -6093,6 +6093,21 @@ fn native_spr21_vmm_pml4_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr22_buddy_slab_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr22_buddy_slab.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr22_buddy_slab.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr22_buddy_slab_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Buddy physical allocator orders 0..10 split & coalesce verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: 64-byte cache-aligned KmemCache lifecycle, double-free guard & reaping verified."));
+    assert!(stdout.contains("ALL 2 SUITES PASSED: SPR-22-T01 BUDDY & SLAB CACHE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

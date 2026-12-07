@@ -2189,3 +2189,210 @@ func pml4_handle_page_fault(vmm: Pml4Vmm, cr2_addr: int, err_code: int) -> bool 
     }
     return false;
 }
+
+// ==============================================================================
+// SECTION 14: SPR-22-T01 — Buddy Coalescing (Orders 0..10) & 64-Byte Slab Cache
+// ==============================================================================
+
+func buddy_order_bytes(order: int) -> int {
+    let bytes = 4096;
+    let i = 0;
+    while i < order {
+        bytes = bytes * 2;
+        i = i + 1;
+    }
+    return bytes;
+}
+
+func buddy_compute_partner_addr(base_phys: int, addr: int, order: int) -> int {
+    let block_bytes = buddy_order_bytes(order);
+    let rel = addr - base_phys;
+    let blk_idx = rel / block_bytes;
+    if (blk_idx % 2) == 0 {
+        return addr + block_bytes;
+    }
+    return addr - block_bytes;
+}
+
+func buddy_find_node_idx(alloc: BuddyAllocator, phys_addr: int) -> int {
+    let n = list_length(alloc.nodes);
+    let i = 0;
+    while i < n {
+        let node: BuddyNode = list_get(alloc.nodes, i);
+        if node.phys_addr == phys_addr {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func buddy_free_coalesce(alloc: BuddyAllocator, phys_addr: int) -> bool {
+    let idx = buddy_find_node_idx(alloc, phys_addr);
+    if idx < 0 {
+        return false;
+    }
+    let node: BuddyNode = list_get(alloc.nodes, idx);
+    if node.is_free {
+        return false;
+    }
+    node.is_free = true;
+    let frames_freed = buddy_order_bytes(node.order) / 4096;
+    alloc.free_frames = alloc.free_frames + frames_freed;
+    alloc.used_frames = alloc.used_frames - frames_freed;
+    alloc.free_ops = alloc.free_ops + 1;
+
+    let cur_c: int = list_get(alloc.order_free_counts, node.order);
+    list_set(alloc.order_free_counts, node.order, cur_c + 1);
+
+    // Coalesce free buddy pairs up to order 10
+    let keep_merging = true;
+    while keep_merging && node.order < 10 {
+        let partner_addr = buddy_compute_partner_addr(alloc.base_phys_addr, node.phys_addr, node.order);
+        let p_idx = buddy_find_node_idx(alloc, partner_addr);
+        if p_idx < 0 {
+            keep_merging = false;
+        } else {
+            let partner: BuddyNode = list_get(alloc.nodes, p_idx);
+            if !partner.is_free || partner.order != node.order {
+                keep_merging = false;
+            } else {
+                // Decrement order_free_counts for the two merged blocks
+                let oc: int = list_get(alloc.order_free_counts, node.order);
+                list_set(alloc.order_free_counts, node.order, oc - 2);
+
+                let merged_addr = node.phys_addr;
+                if partner.phys_addr < merged_addr {
+                    merged_addr = partner.phys_addr;
+                }
+                node.phys_addr = merged_addr;
+                node.order = node.order + 1;
+
+                let nc: int = list_get(alloc.order_free_counts, node.order);
+                list_set(alloc.order_free_counts, node.order, nc + 1);
+
+                list_remove(alloc.nodes, p_idx);
+            }
+        }
+    }
+    return true;
+}
+
+class KmemSlab {
+    slab_phys: int,
+    total_objects: int,
+    free_count: int,
+    object_stride: int,
+    used_slots: list
+}
+
+class KmemCache {
+    name: string,
+    obj_size: int,
+    aligned_stride: int,
+    slabs: list,
+    total_allocs: int,
+    total_frees: int,
+    ctor_calls: int,
+    dtor_calls: int,
+    reaped_slabs: int
+}
+
+func kmem_cache_create(name: string, obj_size: int) -> KmemCache {
+    let stride = kheap_align_to(obj_size, 64);
+    if stride < 64 { stride = 64; }
+    return new KmemCache(name, obj_size, stride, list_new(), 0, 0, 0, 0, 0);
+}
+
+func kmem_slab_grow(cache: KmemCache, buddy: BuddyAllocator) -> bool {
+    let page_phys = buddy_alloc(buddy, 0); // 1 x 4KB page
+    if page_phys < 0 {
+        return false;
+    }
+    let cap = 4096 / cache.aligned_stride;
+    if cap < 1 { cap = 1; }
+    let used = list_new();
+    let i = 0;
+    while i < cap {
+        list_push(used, 0);
+        i = i + 1;
+    }
+    list_push(cache.slabs, new KmemSlab(page_phys, cap, cap, cache.aligned_stride, used));
+    return true;
+}
+
+func kmem_cache_alloc(cache: KmemCache, buddy: BuddyAllocator) -> int {
+    let n_slabs = list_length(cache.slabs);
+    let si = 0;
+    while si < n_slabs {
+        let slab: KmemSlab = list_get(cache.slabs, si);
+        if slab.free_count > 0 {
+            let slot_i = 0;
+            while slot_i < slab.total_objects {
+                let u: int = list_get(slab.used_slots, slot_i);
+                if u == 0 {
+                    list_set(slab.used_slots, slot_i, 1);
+                    slab.free_count = slab.free_count - 1;
+                    cache.total_allocs = cache.total_allocs + 1;
+                    cache.ctor_calls = cache.ctor_calls + 1;
+                    return slab.slab_phys + (slot_i * slab.object_stride);
+                }
+                slot_i = slot_i + 1;
+            }
+        }
+        si = si + 1;
+    }
+    if !kmem_slab_grow(cache, buddy) {
+        return 0;
+    }
+    let last_slab: KmemSlab = list_get(cache.slabs, list_length(cache.slabs) - 1);
+    list_set(last_slab.used_slots, 0, 1);
+    last_slab.free_count = last_slab.free_count - 1;
+    cache.total_allocs = cache.total_allocs + 1;
+    cache.ctor_calls = cache.ctor_calls + 1;
+    return last_slab.slab_phys;
+}
+
+func kmem_cache_free(cache: KmemCache, ptr: int) -> bool {
+    let n_slabs = list_length(cache.slabs);
+    let si = 0;
+    while si < n_slabs {
+        let slab: KmemSlab = list_get(cache.slabs, si);
+        let slab_end = slab.slab_phys + (slab.total_objects * slab.object_stride);
+        if ptr >= slab.slab_phys && ptr < slab_end {
+            let off = ptr - slab.slab_phys;
+            if (off % slab.object_stride) != 0 {
+                return false;
+            }
+            let slot_i = off / slab.object_stride;
+            let u: int = list_get(slab.used_slots, slot_i);
+            if u == 0 {
+                return false; // Double free guard
+            }
+            list_set(slab.used_slots, slot_i, 0);
+            slab.free_count = slab.free_count + 1;
+            cache.total_frees = cache.total_frees + 1;
+            cache.dtor_calls = cache.dtor_calls + 1;
+            return true;
+        }
+        si = si + 1;
+    }
+    return false;
+}
+
+func kmem_cache_reap(cache: KmemCache, buddy: BuddyAllocator) -> int {
+    let reaped = 0;
+    let si = list_length(cache.slabs) - 1;
+    while si >= 0 {
+        let slab: KmemSlab = list_get(cache.slabs, si);
+        if slab.free_count == slab.total_objects {
+            if buddy_free_coalesce(buddy, slab.slab_phys) {
+                list_remove(cache.slabs, si);
+                reaped = reaped + 1;
+                cache.reaped_slabs = cache.reaped_slabs + 1;
+            }
+        }
+        si = si - 1;
+    }
+    return reaped;
+}

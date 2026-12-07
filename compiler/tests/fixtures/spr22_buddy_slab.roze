@@ -1,0 +1,59 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-22-T01: Buddy Physical Frame Allocator & 64-Byte Slab Cache");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: Buddy Allocator Splitting & Coalescing (Orders 0..10)
+    // -------------------------------------------------------------------------
+    let buddy = buddy_allocator_new(16777216, 1024); // 1024 frames = 4MB (order-10)
+    let ord10_init: int = list_get(buddy.order_free_counts, 10);
+    assert_true(ord10_init == 1 && buddy.free_frames == 1024, "Initial order-10 4MB block");
+
+    let p0 = buddy_alloc(buddy, 0); // 4KB (splits 10 -> 9..0)
+    let p1 = buddy_alloc(buddy, 0); // buddy 4KB
+    assert_true(p0 == 16777216 && p1 == (16777216 + 4096), "Buddy split allocated adjacent order-0 frames");
+    assert_true(buddy.free_frames == 1022 && buddy.used_frames == 2, "Buddy frame accounting");
+
+    // Coalesce p0 and p1 all the way back to a single order-10 4MB block!
+    assert_true(buddy_free_coalesce(buddy, p0), "Free p0");
+    assert_true(buddy_free_coalesce(buddy, p1), "Free p1 and coalesce");
+    let ord10_after: int = list_get(buddy.order_free_counts, 10);
+    assert_true(ord10_after == 1 && buddy.free_frames == 1024 && list_length(buddy.nodes) == 1, "Coalesced back to 1 order-10 4MB block");
+    println("SUITE 1 PASSED: Buddy physical allocator orders 0..10 split & coalesce verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: 64-Byte Cache-Aligned Slab Cache (KmemCache) Object Lifecycle
+    // -------------------------------------------------------------------------
+    let task_cache = kmem_cache_create("task_struct", 88); // 88 bytes -> aligned to 128-byte stride
+    assert_true(task_cache.aligned_stride == 128 && (task_cache.aligned_stride % 64) == 0, "Stride aligned to 64-byte cache line");
+
+    let obj0 = kmem_cache_alloc(task_cache, buddy);
+    let obj1 = kmem_cache_alloc(task_cache, buddy);
+    let obj2 = kmem_cache_alloc(task_cache, buddy);
+    assert_true(kheap_is_cache_aligned(obj0) && kheap_is_cache_aligned(obj1) && kheap_is_cache_aligned(obj2), "All slab objects 64-byte cache-aligned");
+    assert_true(obj1 == (obj0 + 128) && task_cache.ctor_calls == 3, "Slab stride spacing & ctor tracking");
+
+    // Free and verify double-free guard + slot reuse
+    assert_true(kmem_cache_free(task_cache, obj1), "Free obj1");
+    assert_true(!kmem_cache_free(task_cache, obj1), "Double-free rejected");
+    let reused = kmem_cache_alloc(task_cache, buddy);
+    assert_true(reused == obj1, "Slab recycled freed slot obj1");
+
+    // Free all objects and reap empty slab back to BuddyAllocator
+    assert_true(kmem_cache_free(task_cache, obj0), "Free obj0");
+    assert_true(kmem_cache_free(task_cache, reused), "Free reused obj1");
+    assert_true(kmem_cache_free(task_cache, obj2), "Free obj2");
+    let reaped = kmem_cache_reap(task_cache, buddy);
+    assert_true(reaped == 1 && list_length(task_cache.slabs) == 0 && buddy.free_frames == 1024, "Reaped empty slab back to BuddyAllocator");
+    println("SUITE 2 PASSED: 64-byte cache-aligned KmemCache lifecycle, double-free guard & reaping verified.");
+    println("ALL 2 SUITES PASSED: SPR-22-T01 BUDDY & SLAB CACHE COMPLETE!");
+}

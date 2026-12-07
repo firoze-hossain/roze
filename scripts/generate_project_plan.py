@@ -520,7 +520,7 @@ s1_rows = [
     [
         ("SPR-22-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Kernel Memory", "Buddy Physical Frame Allocator & 64-Byte Slab Cache",
         "Power-of-two Buddy physical allocator managing orders 0..10 (4KB to 4MB blocks). Slab cache allocator with 64-byte CPU cache alignment for kernel object lifecycles.",
-        "Linux Buddy Allocator & SLAB Cache", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Linux Buddy Allocator & SLAB Cache", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-22-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Interrupt Architecture", "IDT/GDT Interrupt Tables & Context Switch Engine",

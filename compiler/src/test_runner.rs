@@ -105,8 +105,10 @@ pub fn run_single_test_file(
         crate::target::Target::Wasm32 => "wasm32",
         crate::target::Target::Wasm32Wasi => "wasm32-wasi",
         crate::target::Target::Thumbv7mNoneEabi => "thumbv7m",
+        crate::target::Target::Thumbv7emNoneEabihf => "thumbv7em",
         crate::target::Target::Thumbv6mNoneEabi => "thumbv6m",
         crate::target::Target::Riscv32imc => "riscv32imc",
+        crate::target::Target::Riscv64gc => "riscv64gc",
         crate::target::Target::XtensaEsp32NoneElf => "esp32",
     };
 

@@ -540,7 +540,7 @@ s1_rows = [
     [
         ("SPR-23-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Microcontroller Platform", "Microcontroller Cross-Compiler & PAC CMSIS-SVD Tool",
         "Cross-compilation pipeline: ARM Cortex-M (thumbv6m, thumbv7m, thumbv7em) and RISC-V (riscv32imc, riscv64gc). Automated SVD register generator (roze svd).",
-        "Rust svd2rust & CMSIS Peripheral Access Crate", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Rust svd2rust & CMSIS Peripheral Access Crate", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-23-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Embedded Hardware", "Pure Roze embedded-hal Drivers & Flasher CLI",

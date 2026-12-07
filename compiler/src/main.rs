@@ -834,6 +834,12 @@ fn build_file(
             codegen::embedded::EmbeddedArch::CortexM3M4,
             chip,
         ).map(|_| ()),
+        Target::Thumbv7emNoneEabihf => codegen::embedded::compile_embedded_target(
+            typed_program,
+            filename,
+            codegen::embedded::EmbeddedArch::CortexM4F,
+            chip,
+        ).map(|_| ()),
         Target::Thumbv6mNoneEabi => codegen::embedded::compile_embedded_target(
             typed_program,
             filename,
@@ -844,6 +850,12 @@ fn build_file(
             typed_program,
             filename,
             codegen::embedded::EmbeddedArch::Riscv32Imc,
+            chip,
+        ).map(|_| ()),
+        Target::Riscv64gc => codegen::embedded::compile_embedded_target(
+            typed_program,
+            filename,
+            codegen::embedded::EmbeddedArch::Riscv64Gc,
             chip,
         ).map(|_| ()),
         Target::XtensaEsp32NoneElf => codegen::embedded::compile_embedded_target(
@@ -878,7 +890,7 @@ fn run_file(filename: &str, classpath: Option<&str>, target: Target) -> Result<(
             };
             codegen::wasm::run_wasm(&wasm_file)
         }
-        Target::Thumbv7mNoneEabi | Target::Thumbv6mNoneEabi | Target::Riscv32imc | Target::XtensaEsp32NoneElf => {
+        Target::Thumbv7mNoneEabi | Target::Thumbv7emNoneEabihf | Target::Thumbv6mNoneEabi | Target::Riscv32imc | Target::Riscv64gc | Target::XtensaEsp32NoneElf => {
             println!("{} Microcontroller firmware binary ready for hardware deployment ('roze flash')", "✅ [Embedded Firmware]".bright_green().bold());
             Ok(())
         }

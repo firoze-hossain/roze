@@ -20,8 +20,10 @@ use std::process::Command;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmbeddedArch {
     CortexM3M4,   // thumbv7m-none-eabi (STM32F1/F4)
+    CortexM4F,    // thumbv7em-none-eabihf (STM32F4/F7/H7)
     CortexM0Plus, // thumbv6m-none-eabi (RP2040 Pico)
     Riscv32Imc,   // riscv32imc (ESP32-C3 / GD32VF103)
+    Riscv64Gc,    // riscv64gc (SiFive U74 / QEMU virt)
     XtensaEsp32,  // xtensa-esp32-none-elf (ESP32)
 }
 
@@ -73,8 +75,8 @@ impl EmbeddedMemoryMap {
 pub fn generate_embedded_linker_script(arch: EmbeddedArch, mmap: &EmbeddedMemoryMap) -> String {
     let estack = mmap.ram_origin + mmap.ram_length;
     let entry_symbol = match arch {
-        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus => "Reset_Handler",
-        EmbeddedArch::Riscv32Imc => "_start_riscv",
+        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus => "Reset_Handler",
+        EmbeddedArch::Riscv32Imc | EmbeddedArch::Riscv64Gc => "_start_riscv",
         EmbeddedArch::XtensaEsp32 => "call_start_cpu0",
     };
 
@@ -361,8 +363,10 @@ pub fn compile_embedded_target(
 
     let (mmap, chip_name) = match chip.unwrap_or(match arch {
         EmbeddedArch::CortexM3M4 => "stm32f103",
+        EmbeddedArch::CortexM4F => "stm32f407",
         EmbeddedArch::CortexM0Plus => "rp2040",
         EmbeddedArch::Riscv32Imc => "esp32c3",
+        EmbeddedArch::Riscv64Gc => "qemu_rv64",
         EmbeddedArch::XtensaEsp32 => "esp32",
     }) {
         "rp2040" | "pico" => (EmbeddedMemoryMap::rp2040(), "rp2040"),
@@ -379,8 +383,8 @@ pub fn compile_embedded_target(
 
     // 2. Generate Startup & Vector Table
     let startup_content = match arch {
-        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus => generate_cortex_m_startup(&mmap),
-        EmbeddedArch::Riscv32Imc | EmbeddedArch::XtensaEsp32 => generate_riscv_startup(&mmap),
+        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus => generate_cortex_m_startup(&mmap),
+        EmbeddedArch::Riscv32Imc | EmbeddedArch::Riscv64Gc | EmbeddedArch::XtensaEsp32 => generate_riscv_startup(&mmap),
     };
     let startup_c = output_dir.join(format!("{}_startup.c", stem));
     fs::write(&startup_c, startup_content)?;
@@ -396,22 +400,37 @@ pub fn compile_embedded_target(
     let mut compiled_with_toolchain = false;
 
     let cross_cc = match arch {
-        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus => {
+        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus => {
             if which::which("arm-none-eabi-gcc").is_ok() && which::which("arm-none-eabi-objcopy").is_ok() {
-                Some(("arm-none-eabi-gcc", "arm-none-eabi-objcopy", "-mcpu=cortex-m3 -mthumb"))
+                let cpu_flags = if matches!(arch, EmbeddedArch::CortexM4F) {
+                    "-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard"
+                } else {
+                    "-mcpu=cortex-m3 -mthumb"
+                };
+                Some(("arm-none-eabi-gcc", "arm-none-eabi-objcopy", cpu_flags))
             } else if which::which("clang").is_ok() && which::which("llvm-objcopy").is_ok() {
                 Some(("clang", "llvm-objcopy", "--target=armv7m-none-eabi -mcpu=cortex-m3"))
             } else {
                 None
             }
         }
-        EmbeddedArch::Riscv32Imc => {
+        EmbeddedArch::Riscv32Imc | EmbeddedArch::Riscv64Gc => {
+            let rv_flags = if matches!(arch, EmbeddedArch::Riscv64Gc) {
+                "-march=rv64gc -mabi=lp64d"
+            } else {
+                "-march=rv32imc -mabi=ilp32"
+            };
             if which::which("riscv64-unknown-elf-gcc").is_ok() && which::which("riscv64-unknown-elf-objcopy").is_ok() {
-                Some(("riscv64-unknown-elf-gcc", "riscv64-unknown-elf-objcopy", "-march=rv32imc -mabi=ilp32"))
-            } else if which::which("riscv32-unknown-elf-gcc").is_ok() && which::which("riscv32-unknown-elf-objcopy").is_ok() {
-                Some(("riscv32-unknown-elf-gcc", "riscv32-unknown-elf-objcopy", "-march=rv32imc -mabi=ilp32"))
+                Some(("riscv64-unknown-elf-gcc", "riscv64-unknown-elf-objcopy", rv_flags))
+            } else if which::which("riscv32-unknown-elf-gcc").is_ok() && which::which("riscv32-unknown-elf-objcopy").is_ok() && matches!(arch, EmbeddedArch::Riscv32Imc) {
+                Some(("riscv32-unknown-elf-gcc", "riscv32-unknown-elf-objcopy", rv_flags))
             } else if which::which("clang").is_ok() && which::which("llvm-objcopy").is_ok() {
-                Some(("clang", "llvm-objcopy", "--target=riscv32 -march=rv32imc"))
+                let cl_flags = if matches!(arch, EmbeddedArch::Riscv64Gc) {
+                    "--target=riscv64 -march=rv64gc"
+                } else {
+                    "--target=riscv32 -march=rv32imc"
+                };
+                Some(("clang", "llvm-objcopy", cl_flags))
             } else {
                 None
             }
@@ -474,14 +493,14 @@ pub fn compile_embedded_target(
         // Word 0: Initial stack pointer
         flash_image.extend_from_slice(&((mmap.ram_origin + mmap.ram_length) as u32).to_le_bytes());
         // Word 1: Reset handler (Thumb-2 bit 0 set if ARM)
-        let reset_addr = (mmap.flash_origin + 0x40) as u32 | (if matches!(arch, EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus) { 1 } else { 0 });
+        let reset_addr = (mmap.flash_origin + 0x40) as u32 | (if matches!(arch, EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus) { 1 } else { 0 });
         flash_image.extend_from_slice(&reset_addr.to_le_bytes());
         // Remaining interrupt vectors (null or default handler)
         while flash_image.len() < 256 {
             flash_image.extend_from_slice(&reset_addr.to_le_bytes());
         }
         // Minimal code payload
-        if matches!(arch, EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus) {
+        if matches!(arch, EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus) {
             // Thumb-2 instructions: movs r0, #42; bx lr
             flash_image.extend_from_slice(&[0x2a, 0x20, 0x70, 0x47]);
         } else {
@@ -538,9 +557,9 @@ fn emit_standalone_embedded_elf(path: &Path, arch: EmbeddedArch, mmap: &Embedded
     elf.extend_from_slice(&2u16.to_le_bytes()); // ET_EXEC (2)
 
     let machine = match arch {
-        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus => 40u16, // EM_ARM (40)
-        EmbeddedArch::Riscv32Imc => 243u16,                             // EM_RISCV (243)
-        EmbeddedArch::XtensaEsp32 => 94u16,                             // EM_XTENSA (94)
+        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus => 40u16, // EM_ARM (40)
+        EmbeddedArch::Riscv32Imc | EmbeddedArch::Riscv64Gc => 243u16,                             // EM_RISCV (243)
+        EmbeddedArch::XtensaEsp32 => 94u16,                                                       // EM_XTENSA (94)
     };
     elf.extend_from_slice(&machine.to_le_bytes());
     elf.extend_from_slice(&1u32.to_le_bytes()); // e_version (1)
@@ -552,8 +571,8 @@ fn emit_standalone_embedded_elf(path: &Path, arch: EmbeddedArch, mmap: &Embedded
     elf.extend_from_slice(&0u32.to_le_bytes());  // e_shoff (0)
 
     let flags = match arch {
-        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM0Plus => 0x05000000u32, // EF_ARM_EABI_VER5
-        EmbeddedArch::Riscv32Imc => 0x00000001u32,                             // EF_RISCV_RVC
+        EmbeddedArch::CortexM3M4 | EmbeddedArch::CortexM4F | EmbeddedArch::CortexM0Plus => 0x05000000u32, // EF_ARM_EABI_VER5
+        EmbeddedArch::Riscv32Imc | EmbeddedArch::Riscv64Gc => 0x00000001u32,                             // EF_RISCV_RVC
         _ => 0,
     };
     elf.extend_from_slice(&flags.to_le_bytes());

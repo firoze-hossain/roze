@@ -535,7 +535,7 @@ s1_rows = [
     [
         ("SPR-23-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Device Drivers", "PCI Bus Scan & VirtIO Network and Block Drivers",
         "PCI Configuration Space scan, BAR address resolution, VirtIO Block device driver (virtio-blk) with request queues, and VirtIO Network card driver (virtio-net).",
-        "QEMU VirtIO Drivers & Linux PCI Subsystem", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "QEMU VirtIO Drivers & Linux PCI Subsystem", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-23-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Microcontroller Platform", "Microcontroller Cross-Compiler & PAC CMSIS-SVD Tool",

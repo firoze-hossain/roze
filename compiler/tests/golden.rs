@@ -3105,6 +3105,17 @@ fn spr22_smp_apic_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr23_pci_virtio_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr23_pci_virtio.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: PCI Config Space scan, BAR decoding & bus mastering verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: virtio-blk 3-descriptor request queue & sector I/O verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: virtio-net 2-descriptor TX/RX virtqueue verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-23-T01 PCI & VIRTIO DRIVERS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

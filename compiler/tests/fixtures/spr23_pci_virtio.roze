@@ -1,0 +1,81 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-23-T01: PCI Bus Scan & VirtIO Network/Block Drivers");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: PCI Config Space Scan (0xCF8/0xCFC) & BAR Address Resolution
+    // -------------------------------------------------------------------------
+    let cfg_addr = pci_config_address(0, 3, 0, 16); // Bus 0, Slot 3, Func 0, BAR0 (0x10)
+    assert_true(cfg_addr < 0 && ((cfg_addr % 256) == 16 || ((cfg_addr + 2147483648) % 256) == 16), "PCI 0xCF8 config address encoded");
+
+    let bar_io = pci_decode_bar(0, 49153, -64); // 0xC001 I/O port BAR, size 64
+    let bar_mmio64 = pci_decode_bar(1, 1080000004, -4096); // 64-bit MMIO BAR, size 4096
+    assert_true(bar_io.is_io && bar_io.address == 49152 && bar_io.size == 64, "PCI I/O BAR decoded (0xC000, size 64)");
+    assert_true(!bar_mmio64.is_io && bar_mmio64.is_64bit && bar_mmio64.address == 1080000000 && bar_mmio64.size == 4096, "PCI 64-bit MMIO BAR decoded");
+    assert_true(pci_enable_bus_mastering(0) == 7, "PCI bus mastering + Mem/IO space enabled");
+
+    let recs = list_new();
+    list_push(recs, new PciConfigRecord(0, 0, 0, 32902, 4663, 6, 0, 0, 2, 0, 0, 0, 0, 0, "Host Bridge"));
+    list_push(recs, new PciConfigRecord(0, 3, 0, 6900, 4096, 2, 0, 0, 1, 49153, -64, 1080000004, -4096, 10, "VirtIO-Net"));
+    list_push(recs, new PciConfigRecord(0, 4, 0, 6900, 4097, 1, 0, 0, 1, 49217, -64, 1080004096, -4096, 11, "VirtIO-Blk"));
+    list_push(recs, new PciConfigRecord(0, 5, 0, 65535, 65535, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Empty Slot"));
+
+    let pci = pci_scan_config_space(recs);
+    assert_true(list_length(pci.devices) == 3 && list_length(pci.virtio_devices) == 2, "PCI scan found 3 valid devices, 2 VirtIO");
+    let found_blk = pci_find_by_vendor_device(pci, 6900, 4097);
+    assert_true(found_blk.slot == 4 && found_blk.irq_line == 11, "VirtIO-Blk located at slot 4 IRQ 11");
+    println("SUITE 1 PASSED: PCI Config Space scan, BAR decoding & bus mastering verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: VirtIO Block Driver (virtio-blk) 3-Descriptor Request Queue
+    // -------------------------------------------------------------------------
+    let blk = virtio_blk_driver_new(2048);
+    let wr_data = list_new();
+    list_push(wr_data, 123456789);
+    list_push(wr_data, 987654321);
+    let wr_ok = virtio_blk_submit_write(blk, 4, wr_data, 65536, 69632, 73728);
+    assert_true(wr_ok && blk.request_queue.avail_idx == 1 && blk.request_queue.used_idx == 1, "virtio-blk write queued & completed");
+
+    let rd_data = virtio_blk_submit_read(blk, 4, 2, 65536, 69632, 73728);
+    let rd0: int = list_get(rd_data, 0);
+    let rd1: int = list_get(rd_data, 1);
+    assert_true(rd0 == 123456789 && rd1 == 987654321, "virtio-blk read back written sectors");
+    assert_true(blk.request_queue.avail_idx == 2 && blk.request_queue.used_idx == 2, "virtio-blk 3-desc chains completed in used_ring");
+
+    let d0: VirtqDesc = list_get(blk.request_queue.descriptors, 0);
+    let d1: VirtqDesc = list_get(blk.request_queue.descriptors, 1);
+    let d2: VirtqDesc = list_get(blk.request_queue.descriptors, 2);
+    assert_true(d0.next == 1 && d1.next == 2 && d2.flags == virtq_desc_f_write(), "3-descriptor chain links verified");
+    println("SUITE 2 PASSED: virtio-blk 3-descriptor request queue & sector I/O verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: VirtIO Network Driver (virtio-net) Split Virtqueue TX/RX
+    // -------------------------------------------------------------------------
+    let mac = list_new();
+    list_push(mac, 82); list_push(mac, 84); list_push(mac, 0);
+    list_push(mac, 18); list_push(mac, 52); list_push(mac, 86);
+    let net = virtio_net_driver_new(mac);
+
+    let frame = list_new();
+    let fi = 0;
+    while fi < 64 {
+        list_push(frame, (fi + 1) % 256);
+        fi = fi + 1;
+    }
+    assert_true(virtio_net_submit_tx(net, frame, 81920, 86016), "virtio-net TX 2-descriptor chain submitted");
+    assert_true(net.tx_packets == 1 && net.tx_bytes == 64 && net.tx_queue.used_idx == 1, "virtio-net TX stats & used_ring updated");
+
+    let rx_frame = virtio_net_recv(net);
+    assert_true(list_length(rx_frame) == 64 && net.rx_packets == 1 && net.rx_bytes == 64, "virtio-net RX received 64-byte frame");
+    println("SUITE 3 PASSED: virtio-net 2-descriptor TX/RX virtqueue verified.");
+    println("ALL 3 SUITES PASSED: SPR-23-T01 PCI & VIRTIO DRIVERS COMPLETE!");
+}

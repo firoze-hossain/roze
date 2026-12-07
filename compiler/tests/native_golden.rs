@@ -6140,6 +6140,22 @@ fn native_spr22_smp_apic_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr23_pci_virtio_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr23_pci_virtio.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr23_pci_virtio.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr23_pci_virtio_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: PCI Config Space scan, BAR decoding & bus mastering verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: virtio-blk 3-descriptor request queue & sector I/O verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: virtio-net 2-descriptor TX/RX virtqueue verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-23-T01 PCI & VIRTIO DRIVERS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

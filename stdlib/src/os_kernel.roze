@@ -2805,3 +2805,203 @@ func sched_smp_tick(sched: PreemptiveScheduler, core_id: int, lapic: LocalApicDr
     }
     return false;
 }
+
+// ==============================================================================
+// SECTION 17: SPR-23-T01 — PCI Config Space Scan, BAR Decode & VirtIO Queues
+// ==============================================================================
+
+func virtq_desc_f_next() -> int { return 1; }
+func virtq_desc_f_write() -> int { return 2; }
+func virtio_blk_t_in() -> int { return 0; }
+func virtio_blk_t_out() -> int { return 1; }
+func virtio_blk_s_ok() -> int { return 0; }
+
+func pci_config_address(bus: int, slot: int, func_num: int, offset: int) -> int {
+    let off_aligned = offset - (offset % 4);
+    // Signed 32-bit representation of 0x80000000 is -2147483648
+    let enable_bit = -2147483648;
+    return enable_bit + ((bus % 256) * 65536) + ((slot % 32) * 2048) + ((func_num % 8) * 256) + (off_aligned % 256);
+}
+
+func pci_decode_bar(bar_idx: int, raw_bar: int, size_mask: int) -> PciBar {
+    if raw_bar == 0 {
+        return new PciBar(bar_idx, 0, false, false, 0, 0);
+    }
+    let is_io = (raw_bar % 2) == 1;
+    if is_io {
+        let addr = raw_bar - (raw_bar % 4);
+        let m = size_mask - (size_mask % 4);
+        let sz = 0 - m;
+        if sz < 0 { sz = 64; }
+        return new PciBar(bar_idx, raw_bar, true, false, addr, sz);
+    }
+    let bar_type = (raw_bar / 2) % 4;
+    let is_64 = (bar_type == 2);
+    let addr = raw_bar - (raw_bar % 16);
+    let m = size_mask - (size_mask % 16);
+    let sz = 0 - m;
+    if sz < 0 { sz = 4096; }
+    return new PciBar(bar_idx, raw_bar, false, is_64, addr, sz);
+}
+
+func pci_enable_bus_mastering(cmd_reg: int) -> int {
+    // Set bits 0 (I/O), 1 (Mem), 2 (Bus Master) -> | 0x07
+    let res = cmd_reg;
+    if (res % 2) == 0 { res = res + 1; }
+    if ((res / 2) % 2) == 0 { res = res + 2; }
+    if ((res / 4) % 2) == 0 { res = res + 4; }
+    return res;
+}
+
+class PciConfigRecord {
+    bus: int,
+    slot: int,
+    func_num: int,
+    vendor_id: int,
+    device_id: int,
+    class_code: int,
+    subclass: int,
+    prog_if: int,
+    revision: int,
+    raw_bar0: int,
+    mask0: int,
+    raw_bar1: int,
+    mask1: int,
+    irq_line: int,
+    name: string
+}
+
+func pci_scan_config_space(records: list) -> PciBusManager {
+    let devs = list_new();
+    let virtio = list_new();
+    let n = list_length(records);
+    let i = 0;
+    while i < n {
+        let rec: PciConfigRecord = list_get(records, i);
+        if rec.vendor_id != 65535 && rec.vendor_id != 0 {
+            let bars = list_new();
+            if rec.raw_bar0 != 0 {
+                list_push(bars, pci_decode_bar(0, rec.raw_bar0, rec.mask0));
+            }
+            if rec.raw_bar1 != 0 {
+                list_push(bars, pci_decode_bar(1, rec.raw_bar1, rec.mask1));
+            }
+            let dev = new PciDevice(
+                rec.bus, rec.slot, rec.func_num,
+                rec.vendor_id, rec.device_id,
+                rec.class_code, rec.subclass, rec.prog_if, rec.revision,
+                bars, rec.irq_line, rec.name
+            );
+            list_push(devs, dev);
+            if rec.vendor_id == 6900 { // 0x1AF4 Red Hat / VirtIO
+                list_push(virtio, dev);
+            }
+        }
+        i = i + 1;
+    }
+    return new PciBusManager(devs, virtio);
+}
+
+func virtq_submit_2desc(
+    q: VirtQueue,
+    addr0: int, len0: int, fl0: int,
+    addr1: int, len1: int, fl1: int
+) -> int {
+    let head = (q.avail_idx * 2) % q.size;
+    let idx1 = (head + 1) % q.size;
+    let d0: VirtqDesc = list_get(q.descriptors, head);
+    d0.addr = addr0;
+    d0.len = len0;
+    d0.flags = fl0 + virtq_desc_f_next();
+    d0.next = idx1;
+
+    let d1: VirtqDesc = list_get(q.descriptors, idx1);
+    d1.addr = addr1;
+    d1.len = len1;
+    d1.flags = fl1;
+    d1.next = 0;
+
+    list_push(q.avail_ring, head);
+    q.avail_idx = q.avail_idx + 1;
+    return head;
+}
+
+func virtq_submit_3desc(
+    q: VirtQueue,
+    addr0: int, len0: int, fl0: int,
+    addr1: int, len1: int, fl1: int,
+    addr2: int, len2: int, fl2: int
+) -> int {
+    let head = (q.avail_idx * 3) % q.size;
+    let idx1 = (head + 1) % q.size;
+    let idx2 = (head + 2) % q.size;
+
+    let d0: VirtqDesc = list_get(q.descriptors, head);
+    d0.addr = addr0;
+    d0.len = len0;
+    d0.flags = fl0 + virtq_desc_f_next();
+    d0.next = idx1;
+
+    let d1: VirtqDesc = list_get(q.descriptors, idx1);
+    d1.addr = addr1;
+    d1.len = len1;
+    d1.flags = fl1 + virtq_desc_f_next();
+    d1.next = idx2;
+
+    let d2: VirtqDesc = list_get(q.descriptors, idx2);
+    d2.addr = addr2;
+    d2.len = len2;
+    d2.flags = fl2;
+    d2.next = 0;
+
+    list_push(q.avail_ring, head);
+    q.avail_idx = q.avail_idx + 1;
+    return head;
+}
+
+func virtq_complete_used(q: VirtQueue, head_idx: int) {
+    list_push(q.used_ring, head_idx);
+    q.used_idx = q.used_idx + 1;
+}
+
+func virtio_blk_submit_read(blk: VirtIoBlockDriver, sector: int, count: int, req_addr: int, buf_addr: int, status_addr: int) -> list {
+    let head = virtq_submit_3desc(
+        blk.request_queue,
+        req_addr, 16, 0,
+        buf_addr, count * 512, virtq_desc_f_write(),
+        status_addr, 1, virtq_desc_f_write()
+    );
+    let data = virtio_blk_read(blk, sector, count);
+    virtq_complete_used(blk.request_queue, head);
+    return data;
+}
+
+func virtio_blk_submit_write(blk: VirtIoBlockDriver, sector: int, data: list, req_addr: int, buf_addr: int, status_addr: int) -> bool {
+    let count = list_length(data);
+    let head = virtq_submit_3desc(
+        blk.request_queue,
+        req_addr, 16, 0,
+        buf_addr, count * 512, 0,
+        status_addr, 1, virtq_desc_f_write()
+    );
+    let ok = virtio_blk_write(blk, sector, data);
+    virtq_complete_used(blk.request_queue, head);
+    return ok;
+}
+
+func virtio_net_submit_tx(net: VirtIoNetDriver, packet: list, hdr_addr: int, frame_addr: int) -> bool {
+    let pkt_len = list_length(packet);
+    if pkt_len <= 0 || pkt_len > 1514 {
+        return false;
+    }
+    let head = virtq_submit_2desc(
+        net.tx_queue,
+        hdr_addr, 12, 0,
+        frame_addr, pkt_len, 0
+    );
+    let ok = virtio_net_send(net, packet);
+    if ok {
+        virtq_complete_used(net.tx_queue, head);
+    }
+    return ok;
+}

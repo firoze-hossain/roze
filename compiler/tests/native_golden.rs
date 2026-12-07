@@ -6156,6 +6156,20 @@ fn native_spr23_pci_virtio_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr24_gate_g6_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr24_gate_g6.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr24_gate_g6.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr24_gate_g6_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Online SMP Cores: 4"));
+    assert!(stdout.contains("GATE G6 PASSED: BARE-METAL OS KERNEL & EMBEDDED IOT GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

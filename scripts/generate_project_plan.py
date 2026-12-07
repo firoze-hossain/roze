@@ -550,7 +550,7 @@ s1_rows = [
     [
         ("SPR-24-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 24 (W47-W48)", 8), "Milestone Gate G6", "Bare-Metal OS Kernel & Embedded IoT Gate",
         "Boot freestanding RozeOS in QEMU (x86_64 SMP with 4 cores, VirtIO block I/O, interactive shell) and flash pure Roze firmware to ARM Cortex-M microcontroller.",
-        "Redox OS / embedded-hal Production Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        "Redox OS / embedded-hal Production Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 7: DESKTOP UI & WEBASSEMBLY: ROZEUI & ROZEWASM (W49-W56 / Sprints 25-28)

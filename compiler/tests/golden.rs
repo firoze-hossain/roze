@@ -3116,6 +3116,15 @@ fn spr23_pci_virtio_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr24_gate_g6_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr24_gate_g6.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("Online SMP Cores: 4"));
+    assert!(stdout.contains("GATE G6 PASSED: BARE-METAL OS KERNEL & EMBEDDED IOT GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

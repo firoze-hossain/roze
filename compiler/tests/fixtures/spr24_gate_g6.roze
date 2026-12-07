@@ -1,0 +1,28 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-24-T01: Milestone Gate G6 — Bare-Metal OS & Embedded IoT Gate");
+    println("=================================================================");
+
+    let g6 = milestone_gate_g6_run();
+    println("Online SMP Cores: " + to_string(g6.online_smp_cores));
+    println("COM1 Serial Bytes: " + to_string(g6.serial_com1_bytes));
+
+    assert_true(g6.online_smp_cores == 4, "4 SMP cores online");
+    assert_true(g6.pml4_vmm_ok, "4-level PML4 VMM + NX + huge pages verified");
+    assert_true(g6.buddy_slab_ok, "Buddy coalescing + 64B slab cache verified");
+    assert_true(g6.gdt_idt_ctx_ok, "64-bit GDT/TSS/IDT + pushaq/popaq verified");
+    assert_true(g6.virtio_blk_ok, "VirtIO-Blk 3-desc queue I/O verified");
+    assert_true(g6.virtio_net_ok, "VirtIO-Net 2-desc TX/RX verified");
+    assert_true(g6.serial_com1_bytes > 10, "COM1 serial output verified");
+    assert_true(g6.shell_commands_ok, "Interactive roze_sh shell verified");
+    assert_true(g6.all_gates_passed, "All Gate G6 subsystems passed");
+    println("GATE G6 PASSED: BARE-METAL OS KERNEL & EMBEDDED IOT GATE COMPLETE!");
+}

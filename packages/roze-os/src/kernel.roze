@@ -3005,3 +3005,93 @@ func virtio_net_submit_tx(net: VirtIoNetDriver, packet: list, hdr_addr: int, fra
     }
     return ok;
 }
+
+// ==============================================================================
+// SECTION 18: SPR-24-T01 — Milestone Gate G6: Bare-Metal OS & Embedded IoT Gate
+// ==============================================================================
+
+class GateG6Result {
+    online_smp_cores: int,
+    pml4_vmm_ok: bool,
+    buddy_slab_ok: bool,
+    gdt_idt_ctx_ok: bool,
+    virtio_blk_ok: bool,
+    virtio_net_ok: bool,
+    serial_com1_bytes: int,
+    shell_commands_ok: bool,
+    all_gates_passed: bool
+}
+
+func milestone_gate_g6_run() -> GateG6Result {
+    // 1. Boot Full RozeOS Kernel (4-Core SMP + Multiboot2 + Interactive Shell)
+    let kernel = roze_os_boot_kernel(mb2_magic_constant(), "rozeos=g6 smp=4 console=ttyS0");
+    let com1 = serial_com1_init(115200);
+    serial_writeln(com1, "[G6] RozeOS 4-Core SMP Booted");
+
+    let n_cores = list_length(kernel.smp.cores);
+    let online_cores = 0;
+    let ci = 0;
+    while ci < n_cores {
+        let c: CoreDescriptor = list_get(kernel.smp.cores, ci);
+        if c.state == 2 { online_cores = online_cores + 1; }
+        ci = ci + 1;
+    }
+
+    // 2. 4-Level PML4 VMM (4KB + 2MB huge + NX + CR2 + invlpg)
+    let vmm = pml4_vmm_new(1048576);
+    let fl_4k = vmm_flag_present() + vmm_flag_writable() + vmm_flag_user();
+    let fl_nx = fl_4k + vmm_flag_noexec();
+    pml4_map_4kb(vmm, 4194304, 16777216, fl_4k);
+    pml4_map_2mb(vmm, 8388608, 33554432, fl_4k + vmm_flag_global());
+    pml4_map_4kb(vmm, 12582912, 50331648, fl_nx);
+    let nx_err = pml4_access_check(vmm, 12582912, false, true, true);
+    let vmm_ok = (pml4_translate(vmm, 4194304) == 16777216) &&
+                 (pml4_translate(vmm, 8388608 + 4096) == (33554432 + 4096)) &&
+                 (nx_err > 0) && (vmm.nx_violations == 1);
+
+    // 3. Buddy Coalescing (Orders 0..10) + 64-Byte KmemCache Slab
+    let buddy = buddy_allocator_new(16777216, 1024);
+    let b0 = buddy_alloc(buddy, 0);
+    let b1 = buddy_alloc(buddy, 0);
+    let cache = kmem_cache_create("g6_inode", 96);
+    let obj = kmem_cache_alloc(cache, buddy);
+    let slab_ok = kheap_is_cache_aligned(obj) && kmem_cache_free(cache, obj) && (kmem_cache_reap(cache, buddy) == 1);
+    let coal_ok = buddy_free_coalesce(buddy, b0) && buddy_free_coalesce(buddy, b1) && (buddy.free_frames == 1024);
+    let buddy_slab_ok = slab_ok && coal_ok;
+
+    // 4. 64-Bit GDT/TSS + 256-Vector IDT + pushaq/popaq Context Switch
+    let gdt = gdt_init();
+    let idt = idt_init();
+    let gdtr_bytes = gdt_build_gdtr_table(gdt);
+    let idt_bytes = idt_build_table_bytes(idt);
+    let ctx_a = cpu_context_new(4194304, 1048576);
+    ctx_a.rax = 42;
+    let ctx_b = cpu_context_new(8388608, 2097152);
+    ctx_b.rax = 99;
+    let kstack = list_new();
+    let switched = context_switch(ctx_a, ctx_b, kstack, gdt, idt, 1073739000);
+    let gdt_idt_ctx_ok = (list_length(gdtr_bytes) == 56) && (list_length(idt_bytes) == 4096) && (switched.rax == 99);
+
+    // 5. VirtIO Block & Network Drivers + Interactive Shell (roze_sh v3)
+    let wr_data = list_new();
+    list_push(wr_data, 555666777);
+    let blk_w = virtio_blk_submit_write(kernel.blk_dev, 2, wr_data, 65536, 69632, 73728);
+    let blk_r = virtio_blk_submit_read(kernel.blk_dev, 2, 1, 65536, 69632, 73728);
+    let blk_val: int = list_get(blk_r, 0);
+    let virtio_blk_ok = blk_w && (blk_val == 555666777) && (kernel.blk_dev.request_queue.used_idx == 2);
+
+    let frame = list_new();
+    list_push(frame, 170); list_push(frame, 187); list_push(frame, 204); list_push(frame, 221);
+    let net_tx = virtio_net_submit_tx(kernel.net_dev, frame, 81920, 86016);
+    let net_rx = virtio_net_recv(kernel.net_dev);
+    let virtio_net_ok = net_tx && (list_length(net_rx) == 4);
+
+    let sh = kernel_shell_new(kernel);
+    let s1 = shell_execute(sh, "uname -a");
+    let s2 = shell_execute(sh, "smp");
+    let s3 = shell_execute(sh, "lsblk");
+    let shell_ok = (string_length(s1) > 0) && (string_length(s2) > 0) && (string_length(s3) > 0) && (sh.commands_executed == 3);
+
+    let all_ok = (online_cores == 4) && vmm_ok && buddy_slab_ok && gdt_idt_ctx_ok && virtio_blk_ok && virtio_net_ok && (com1.tx_count > 10) && shell_ok;
+    return new GateG6Result(online_cores, vmm_ok, buddy_slab_ok, gdt_idt_ctx_ok, virtio_blk_ok, virtio_net_ok, com1.tx_count, shell_ok, all_ok);
+}

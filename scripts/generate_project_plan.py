@@ -545,7 +545,7 @@ s1_rows = [
     [
         ("SPR-23-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 23 (W45-W46)", 8), "Embedded Hardware", "Pure Roze embedded-hal Drivers & Flasher CLI",
         "Hardware abstraction traits: GPIO, I2C, SPI, UART, PWM, ADC. Bare-metal linker scripts, interrupt vector tables, and direct chip flashing CLI (roze flash) for STM32, ESP32, RP2040.",
-        "Rust embedded-hal 1.0 & STM32 HAL Drivers", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Rust embedded-hal 1.0 & STM32 HAL Drivers", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-24-T01", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 24 (W47-W48)", 8), "Milestone Gate G6", "Bare-Metal OS Kernel & Embedded IoT Gate",

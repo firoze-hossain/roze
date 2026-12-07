@@ -3083,6 +3083,17 @@ fn spr22_buddy_slab_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr22_idt_gdt_ctx_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr22_idt_gdt_ctx.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: 64-bit Long Mode GDT & 16-byte TSS descriptor verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: 256-vector 16-byte IDT gate encoding & handler registration verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: pushaq/popaq register save/restore & context switch verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-22-T02 IDT/GDT & CONTEXT SWITCH COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

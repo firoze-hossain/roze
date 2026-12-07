@@ -6108,6 +6108,22 @@ fn native_spr22_buddy_slab_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr22_idt_gdt_ctx_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr22_idt_gdt_ctx.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr22_idt_gdt_ctx.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr22_idt_gdt_ctx_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: 64-bit Long Mode GDT & 16-byte TSS descriptor verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: 256-vector 16-byte IDT gate encoding & handler registration verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: pushaq/popaq register save/restore & context switch verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-22-T02 IDT/GDT & CONTEXT SWITCH COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

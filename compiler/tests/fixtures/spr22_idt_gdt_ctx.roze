@@ -1,0 +1,70 @@
+import "roze.os.kernel";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-22-T02: 64-bit GDT/TSS, 256-Vector IDT & pushaq/popaq Switch");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: 64-bit Long Mode GDT & 16-Byte TSS Descriptor Encoding
+    // -------------------------------------------------------------------------
+    let gdt = gdt_init();
+    assert_true(gdt.is_loaded && list_length(gdt.segments) == 6, "GDT has 6 segments (Null, KCS, KDS, UDS, UCS, TSS)");
+    assert_true(gdt.tss.ist1 == 1073738000 && gdt.tss.ist3 == 1073734000, "TSS IST1 (DoubleFault) & IST3 (PageFault)");
+
+    let gdtr_bytes = gdt_build_gdtr_table(gdt);
+    // 5 standard 8-byte descriptors (40 bytes) + 1 16-byte TSS descriptor = 56 bytes
+    assert_true(list_length(gdtr_bytes) == 56, "Serialized GDT+TSS table == 56 bytes");
+    let kcs_access: int = list_get(gdtr_bytes, 8 + 5);
+    assert_true(kcs_access == 154, "Kernel CS access byte == 0x9A (154)");
+    let tss_access: int = list_get(gdtr_bytes, 40 + 5);
+    assert_true(tss_access == 137, "TSS64 access byte == 0x89 (137)");
+    println("SUITE 1 PASSED: 64-bit Long Mode GDT & 16-byte TSS descriptor verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: 256-Vector IDT Table Serialization & Handler Registration
+    // -------------------------------------------------------------------------
+    let idt = idt_init();
+    assert_true(list_length(idt.gates) == 256, "IDT initialized with 256 interrupt vectors");
+    assert_true(idt_register_handler(idt, 14, 2097408, 3, 142, "#PF Custom"), "Register #PF handler on IST3");
+    let idt_bytes = idt_build_table_bytes(idt);
+    assert_true(list_length(idt_bytes) == 4096, "256 x 16-byte IDT table == 4096 bytes");
+
+    let pf_off_lo: int = list_get(idt_bytes, (14 * 16) + 0);
+    let pf_ist: int = list_get(idt_bytes, (14 * 16) + 4);
+    let pf_attr: int = list_get(idt_bytes, (14 * 16) + 5);
+    assert_true(pf_off_lo == 0 && pf_ist == 3 && pf_attr == 142, "IDT #PF gate bytes match handler_rip/IST/attr");
+    println("SUITE 2 PASSED: 256-vector 16-byte IDT gate encoding & handler registration verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: pushaq / popaq Register Save/Restore & Context Switch Engine
+    // -------------------------------------------------------------------------
+    let ctx_a = cpu_context_new(4194304, 1048576);
+    ctx_a.rax = 111;
+    ctx_a.rbx = 222;
+    ctx_a.r15 = 999;
+
+    let ctx_b = cpu_context_new(8388608, 2097152);
+    ctx_b.rax = 777;
+    ctx_b.rcx = 888;
+    ctx_b.r12 = 1212;
+
+    let kstack = list_new();
+    let restored_b = context_switch(ctx_a, ctx_b, kstack, gdt, idt, 1073739000);
+    assert_true(list_length(kstack) == 20, "pushaq pushed 5 IRETQ + 15 GPR = 20 slots");
+    assert_true(gdt.tss.rsp0 == 1073739000, "TSS RSP0 updated on context switch");
+    assert_true(idt.last_vector == 254, "IPI Reschedule Vector 254 dispatched");
+    assert_true(restored_b.rip == 8388608 && restored_b.rax == 777 && restored_b.rcx == 888 && restored_b.r12 == 1212, "Next context restored via popaq");
+
+    let restored_a = context_popaq(kstack);
+    assert_true(list_length(kstack) == 0, "popaq emptied kernel stack");
+    assert_true(restored_a.rip == 4194304 && restored_a.rax == 111 && restored_a.rbx == 222 && restored_a.r15 == 999, "Original context A round-tripped losslessly");
+    println("SUITE 3 PASSED: pushaq/popaq register save/restore & context switch verified.");
+    println("ALL 3 SUITES PASSED: SPR-22-T02 IDT/GDT & CONTEXT SWITCH COMPLETE!");
+}

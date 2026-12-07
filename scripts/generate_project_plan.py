@@ -525,7 +525,7 @@ s1_rows = [
     [
         ("SPR-22-T02", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Interrupt Architecture", "IDT/GDT Interrupt Tables & Context Switch Engine",
         "64-bit Long Mode Global Descriptor Table (GDT), Task State Segment (TSS), Interrupt Descriptor Table (IDT) with 256 vector handlers, and pushaq/popaq context switches.",
-        "Linux IDT/GDT / Redox Interrupts", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Linux IDT/GDT / Redox Interrupts", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-22-T03", 8), ("Phase 6: Bare-Metal OS & IoT", 8), ("Sprint 22 (W43-W44)", 8), "Multiprocessing", "SMP Multicore APIC/MADT & Preemptive Thread Scheduler",

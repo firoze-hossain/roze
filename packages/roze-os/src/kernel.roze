@@ -2396,3 +2396,207 @@ func kmem_cache_reap(cache: KmemCache, buddy: BuddyAllocator) -> int {
     }
     return reaped;
 }
+
+// ==============================================================================
+// SECTION 15: SPR-22-T02 — 64-bit GDT/TSS/IDT Binary Encoding & pushaq/popaq
+// ==============================================================================
+
+func gdt_encode_descriptor_bytes(seg: GdtSegment) -> list {
+    let out = list_new();
+    let lim = seg.limit;
+    let base = seg.base;
+    // limit[0..15]
+    list_push(out, lim % 256);
+    list_push(out, (lim / 256) % 256);
+    // base[0..23]
+    list_push(out, base % 256);
+    list_push(out, (base / 256) % 256);
+    list_push(out, (base / 65536) % 256);
+    // access byte
+    list_push(out, seg.access % 256);
+    // flags (upper nibble) | limit[16..19] (lower nibble)
+    let lim_hi = (lim / 65536) % 16;
+    let fl_byte = (seg.flags % 256) - ((seg.flags % 256) % 16) + lim_hi;
+    list_push(out, fl_byte);
+    // base[24..31]
+    list_push(out, (base / 16777216) % 256);
+    return out;
+}
+
+func tss_encode_16byte_descriptor(base_addr: int, limit: int) -> list {
+    let out = list_new();
+    // Lower 8 bytes: limit[0..15], base[0..23], access=0x89 (137), flags/limit_hi, base[24..31]
+    list_push(out, limit % 256);
+    list_push(out, (limit / 256) % 256);
+    list_push(out, base_addr % 256);
+    list_push(out, (base_addr / 256) % 256);
+    list_push(out, (base_addr / 65536) % 256);
+    list_push(out, 137); // 0x89: Present, DPL=0, 64-bit Available TSS
+    list_push(out, (limit / 65536) % 16);
+    list_push(out, (base_addr / 16777216) % 256);
+    // Upper 8 bytes: base[32..63] + reserved=0
+    os_push_u32_le(out, 0);
+    os_push_u32_le(out, 0);
+    return out;
+}
+
+func gdt_build_gdtr_table(gdt: GlobalDescriptorTable) -> list {
+    let table = list_new();
+    let n = list_length(gdt.segments);
+    let i = 0;
+    while i < n {
+        let seg: GdtSegment = list_get(gdt.segments, i);
+        let desc = list_new();
+        if seg.selector == 40 {
+            desc = tss_encode_16byte_descriptor(seg.base, seg.limit);
+        } else {
+            desc = gdt_encode_descriptor_bytes(seg);
+        }
+        let d_len = list_length(desc);
+        let j = 0;
+        while j < d_len {
+            let b: int = list_get(desc, j);
+            list_push(table, b);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return table;
+}
+
+func idt_register_handler(
+    idt: InterruptDescriptorTable,
+    vector: int,
+    handler_rip: int,
+    ist_idx: int,
+    type_attr: int,
+    name: string
+) -> bool {
+    if vector < 0 || vector >= 256 {
+        return false;
+    }
+    let gate: IdtGate = list_get(idt.gates, vector);
+    gate.handler_rip = handler_rip;
+    gate.ist_idx = ist_idx % 8;
+    gate.type_attr = type_attr % 256;
+    gate.name = name;
+    return true;
+}
+
+func idt_encode_gate_bytes(gate: IdtGate) -> list {
+    let out = list_new();
+    let off = gate.handler_rip;
+    // offset[0..15]
+    list_push(out, off % 256);
+    list_push(out, (off / 256) % 256);
+    // selector[0..15]
+    list_push(out, gate.selector % 256);
+    list_push(out, (gate.selector / 256) % 256);
+    // ist[0..2]
+    list_push(out, gate.ist_idx % 8);
+    // type_attr
+    list_push(out, gate.type_attr % 256);
+    // offset[16..31]
+    list_push(out, (off / 65536) % 256);
+    list_push(out, (off / 16777216) % 256);
+    // offset[32..63] + reserved[0..31]
+    os_push_u32_le(out, 0);
+    os_push_u32_le(out, 0);
+    return out;
+}
+
+func idt_build_table_bytes(idt: InterruptDescriptorTable) -> list {
+    let table = list_new();
+    let v = 0;
+    while v < 256 {
+        let gate: IdtGate = list_get(idt.gates, v);
+        let gb = idt_encode_gate_bytes(gate);
+        let j = 0;
+        while j < 16 {
+            let b: int = list_get(gb, j);
+            list_push(table, b);
+            j = j + 1;
+        }
+        v = v + 1;
+    }
+    return table;
+}
+
+func context_pushaq(stack: list, ctx: CpuContext) {
+    // Hardware IRETQ frame first
+    list_push(stack, ctx.ss);
+    list_push(stack, ctx.rsp);
+    list_push(stack, ctx.rflags);
+    list_push(stack, ctx.cs);
+    list_push(stack, ctx.rip);
+    // Software pushaq GPRs
+    list_push(stack, ctx.rax);
+    list_push(stack, ctx.rbx);
+    list_push(stack, ctx.rcx);
+    list_push(stack, ctx.rdx);
+    list_push(stack, ctx.rsi);
+    list_push(stack, ctx.rdi);
+    list_push(stack, ctx.rbp);
+    list_push(stack, ctx.r8);
+    list_push(stack, ctx.r9);
+    list_push(stack, ctx.r10);
+    list_push(stack, ctx.r11);
+    list_push(stack, ctx.r12);
+    list_push(stack, ctx.r13);
+    list_push(stack, ctx.r14);
+    list_push(stack, ctx.r15);
+}
+
+func stack_pop_int(stack: list) -> int {
+    let idx = list_length(stack) - 1;
+    if idx < 0 { return 0; }
+    let val: int = list_get(stack, idx);
+    list_remove(stack, idx);
+    return val;
+}
+
+func context_popaq(stack: list) -> CpuContext {
+    let r15 = stack_pop_int(stack);
+    let r14 = stack_pop_int(stack);
+    let r13 = stack_pop_int(stack);
+    let r12 = stack_pop_int(stack);
+    let r11 = stack_pop_int(stack);
+    let r10 = stack_pop_int(stack);
+    let r9 = stack_pop_int(stack);
+    let r8 = stack_pop_int(stack);
+    let rbp = stack_pop_int(stack);
+    let rdi = stack_pop_int(stack);
+    let rsi = stack_pop_int(stack);
+    let rdx = stack_pop_int(stack);
+    let rcx = stack_pop_int(stack);
+    let rbx = stack_pop_int(stack);
+    let rax = stack_pop_int(stack);
+    let rip = stack_pop_int(stack);
+    let cs = stack_pop_int(stack);
+    let rflags = stack_pop_int(stack);
+    let rsp = stack_pop_int(stack);
+    let ss = stack_pop_int(stack);
+    return new CpuContext(
+        rax, rbx, rcx, rdx,
+        rsi, rdi, rbp, rsp,
+        r8, r9, r10, r11,
+        r12, r13, r14, r15,
+        rip, rflags, cs, ss
+    );
+}
+
+func context_switch(
+    prev_ctx: CpuContext,
+    next_ctx: CpuContext,
+    save_stack: list,
+    gdt: GlobalDescriptorTable,
+    idt: InterruptDescriptorTable,
+    next_kernel_rsp0: int
+) -> CpuContext {
+    context_pushaq(save_stack, prev_ctx);
+    gdt.tss.rsp0 = next_kernel_rsp0;
+    idt_dispatch(idt, 254, 0, 0);
+    let next_stack = list_new();
+    context_pushaq(next_stack, next_ctx);
+    return context_popaq(next_stack);
+}

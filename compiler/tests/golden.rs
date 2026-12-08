@@ -3147,6 +3147,17 @@ fn spr25_flexbox_layout_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr25_reactivity_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr25_reactivity.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: State, lazy diamond Computed, Effect & dispose verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Dynamic deps, untrack & nested batch transactions verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Granular zero-virtual-DOM widget re-renders verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-25-T03 FINE-GRAINED REACTIVITY SYSTEM COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

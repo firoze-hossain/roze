@@ -1798,3 +1798,701 @@ func ui_flex_layout_children_w3c(root: Widget) {
         li = li + 1;
     }
 }
+
+// ==============================================================================
+// SECTION 11: SPR-25-T03 — Fine-Grained Reactive Signals (State, Computed, Effect, Batch)
+// ==============================================================================
+
+func rx_kind_state() -> int { return 1; }
+func rx_kind_computed() -> int { return 2; }
+func rx_kind_effect() -> int { return 3; }
+func rx_kind_widget_binding() -> int { return 4; }
+
+func rx_default_eval() -> bool { return false; }
+
+class RxNode {
+    id: int,
+    kind: int,
+    name: string,
+    version: int,
+    dirty: bool,
+    disposed: bool,
+    deps: list,               // list of int (upstream node ids)
+    last_seen_versions: list, // list of int (parallel to deps)
+    subs: list,               // list of int (downstream observer node ids)
+    eval_fn: func() -> bool
+}
+
+class RxWidgetStat {
+    widget_id: string,
+    render_count: int
+}
+
+class ReactiveRuntime {
+    nodes: list,              // list of RxNode indexed by id
+    observer_stack: list,     // list of int (-1 for untrack)
+    batch_depth: int,
+    pending_effect_ids: list, // list of int
+    widget_stats: list,       // list of RxWidgetStat
+    total_signal_writes: int,
+    total_computed_evals: int,
+    total_effect_runs: int,
+    total_widget_renders: int
+}
+
+func reactive_runtime_new() -> ReactiveRuntime {
+    return new ReactiveRuntime(list_new(), list_new(), 0, list_new(), list_new(), 0, 0, 0, 0);
+}
+
+func rx_list_contains_int(xs: list, target: int) -> bool {
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let v: int = list_get(xs, i);
+        if v == target {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func rx_list_remove_int(xs: list, target: int) -> list {
+    let out = list_new();
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let v: int = list_get(xs, i);
+        if v != target {
+            list_push(out, v);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+func rx_alloc_node(rt: ReactiveRuntime, kind: int, name: string, eval_fn: func() -> bool) -> int {
+    let id = list_length(rt.nodes);
+    let node = new RxNode(id, kind, name, 1, false, false, list_new(), list_new(), list_new(), eval_fn);
+    list_push(rt.nodes, node);
+    return id;
+}
+
+func rx_get_or_create_widget_stat(rt: ReactiveRuntime, widget_id: string) -> RxWidgetStat {
+    let i = 0;
+    let n = list_length(rt.widget_stats);
+    while i < n {
+        let st: RxWidgetStat = list_get(rt.widget_stats, i);
+        if st.widget_id == widget_id {
+            return st;
+        }
+        i = i + 1;
+    }
+    let created = new RxWidgetStat(widget_id, 0);
+    list_push(rt.widget_stats, created);
+    return created;
+}
+
+func rx_widget_render_count(rt: ReactiveRuntime, w: Widget) -> int {
+    let i = 0;
+    let n = list_length(rt.widget_stats);
+    while i < n {
+        let st: RxWidgetStat = list_get(rt.widget_stats, i);
+        if st.widget_id == w.id {
+            return st.render_count;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func rx_record_widget_render(rt: ReactiveRuntime, w: Widget) {
+    let st = rx_get_or_create_widget_stat(rt, w.id);
+    st.render_count = st.render_count + 1;
+    rt.total_widget_renders = rt.total_widget_renders + 1;
+}
+
+func rx_track_read(rt: ReactiveRuntime, src_id: int) {
+    let depth = list_length(rt.observer_stack);
+    if depth == 0 {
+        return;
+    }
+    let obs_id: int = list_get(rt.observer_stack, depth - 1);
+    if obs_id < 0 {
+        return;
+    }
+    let obs: RxNode = list_get(rt.nodes, obs_id);
+    let src: RxNode = list_get(rt.nodes, src_id);
+    if !rx_list_contains_int(obs.deps, src_id) {
+        list_push(obs.deps, src_id);
+        list_push(obs.last_seen_versions, src.version);
+    }
+    if !rx_list_contains_int(src.subs, obs_id) {
+        list_push(src.subs, obs_id);
+    }
+}
+
+func rx_clear_deps(rt: ReactiveRuntime, obs_id: int) {
+    let obs: RxNode = list_get(rt.nodes, obs_id);
+    let i = 0;
+    let n = list_length(obs.deps);
+    while i < n {
+        let dep_id: int = list_get(obs.deps, i);
+        let dep: RxNode = list_get(rt.nodes, dep_id);
+        dep.subs = rx_list_remove_int(dep.subs, obs_id);
+        i = i + 1;
+    }
+    obs.deps = list_new();
+    obs.last_seen_versions = list_new();
+}
+
+func rx_run_observer(rt: ReactiveRuntime, obs_id: int) {
+    let obs: RxNode = list_get(rt.nodes, obs_id);
+    if obs.disposed {
+        return;
+    }
+    rx_clear_deps(rt, obs_id);
+    list_push(rt.observer_stack, obs_id);
+    let fn_ref = obs.eval_fn;
+    let changed = fn_ref();
+    let stack_len = list_length(rt.observer_stack);
+    if stack_len > 0 {
+        list_remove(rt.observer_stack, list_length(rt.observer_stack) - 1);
+    }
+    obs.dirty = false;
+    if changed {
+        obs.version = obs.version + 1;
+    }
+}
+
+func rx_ensure_computed(rt: ReactiveRuntime, comp_id: int) {
+    let cnode: RxNode = list_get(rt.nodes, comp_id);
+    if cnode.disposed || !cnode.dirty {
+        return;
+    }
+    let any_dep_changed = false;
+    let dep_count = list_length(cnode.deps);
+    if dep_count == 0 {
+        any_dep_changed = true;
+    } else {
+        let i = 0;
+        while i < dep_count {
+            let dep_id: int = list_get(cnode.deps, i);
+            let dep: RxNode = list_get(rt.nodes, dep_id);
+            if dep.kind == rx_kind_computed() && dep.dirty {
+                rx_ensure_computed(rt, dep_id);
+            }
+            let seen_ver: int = list_get(cnode.last_seen_versions, i);
+            if dep.version != seen_ver {
+                any_dep_changed = true;
+            }
+            i = i + 1;
+        }
+    }
+    if any_dep_changed {
+        rx_run_observer(rt, comp_id);
+    } else {
+        cnode.dirty = false;
+    }
+}
+
+func rx_mark_dirty(rt: ReactiveRuntime, src_id: int) {
+    let worklist = list_new();
+    list_push(worklist, src_id);
+    while list_length(worklist) > 0 {
+        let cur_id: int = list_remove(worklist, list_length(worklist) - 1);
+        let cur: RxNode = list_get(rt.nodes, cur_id);
+        let i = 0;
+        let n = list_length(cur.subs);
+        while i < n {
+            let sub_id: int = list_get(cur.subs, i);
+            let sub: RxNode = list_get(rt.nodes, sub_id);
+            if !sub.disposed {
+                if sub.kind == rx_kind_computed() {
+                    if !sub.dirty {
+                        sub.dirty = true;
+                        list_push(worklist, sub_id);
+                    }
+                } else if sub.kind == rx_kind_effect() || sub.kind == rx_kind_widget_binding() {
+                    if !sub.dirty {
+                        sub.dirty = true;
+                        if !rx_list_contains_int(rt.pending_effect_ids, sub_id) {
+                            list_push(rt.pending_effect_ids, sub_id);
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+}
+
+func rx_flush(rt: ReactiveRuntime) {
+    if rt.batch_depth > 0 {
+        return;
+    }
+    while list_length(rt.pending_effect_ids) > 0 {
+        let batch_list = rt.pending_effect_ids;
+        rt.pending_effect_ids = list_new();
+        let i = 0;
+        let n = list_length(batch_list);
+        while i < n {
+            let eff_id: int = list_get(batch_list, i);
+            let eff: RxNode = list_get(rt.nodes, eff_id);
+            if !eff.disposed && eff.dirty {
+                let any_dep_changed = false;
+                let dep_count = list_length(eff.deps);
+                if dep_count == 0 {
+                    any_dep_changed = true;
+                } else {
+                    let j = 0;
+                    while j < dep_count {
+                        let dep_id: int = list_get(eff.deps, j);
+                        let dep: RxNode = list_get(rt.nodes, dep_id);
+                        if dep.kind == rx_kind_computed() && dep.dirty {
+                            rx_ensure_computed(rt, dep_id);
+                        }
+                        let seen_ver: int = list_get(eff.last_seen_versions, j);
+                        if dep.version != seen_ver {
+                            any_dep_changed = true;
+                        }
+                        j = j + 1;
+                    }
+                }
+                if any_dep_changed {
+                    rx_run_observer(rt, eff_id);
+                } else {
+                    eff.dirty = false;
+                }
+            }
+            i = i + 1;
+        }
+    }
+}
+
+func rx_batch_begin(rt: ReactiveRuntime) {
+    rt.batch_depth = rt.batch_depth + 1;
+}
+
+func rx_batch_end(rt: ReactiveRuntime) {
+    if rt.batch_depth > 0 {
+        rt.batch_depth = rt.batch_depth - 1;
+        if rt.batch_depth == 0 {
+            rx_flush(rt);
+        }
+    }
+}
+
+func rx_batch(rt: ReactiveRuntime, fn: func() -> void) {
+    rx_batch_begin(rt);
+    fn();
+    rx_batch_end(rt);
+}
+
+func rx_untrack(rt: ReactiveRuntime, fn: func() -> void) {
+    list_push(rt.observer_stack, -1);
+    fn();
+    if list_length(rt.observer_stack) > 0 {
+        list_remove(rt.observer_stack, list_length(rt.observer_stack) - 1);
+    }
+}
+
+// --- State Signals (int, string, float, bool) ---
+
+class RxStateInt {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: int
+}
+
+func rx_state_int(rt: ReactiveRuntime, name: string, initial: int) -> RxStateInt {
+    let nid = rx_alloc_node(rt, rx_kind_state(), name, rx_default_eval);
+    return new RxStateInt(rt, nid, name, initial);
+}
+
+func rx_get_int(s: RxStateInt) -> int {
+    rx_track_read(s.rt, s.node_id);
+    return s.val;
+}
+
+func rx_peek_int(s: RxStateInt) -> int {
+    return s.val;
+}
+
+func rx_set_int(s: RxStateInt, v: int) {
+    if s.val != v {
+        s.val = v;
+        s.rt.total_signal_writes = s.rt.total_signal_writes + 1;
+        let node: RxNode = list_get(s.rt.nodes, s.node_id);
+        node.version = node.version + 1;
+        rx_mark_dirty(s.rt, s.node_id);
+        rx_flush(s.rt);
+    }
+}
+
+class RxStateStr {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: string
+}
+
+func rx_state_str(rt: ReactiveRuntime, name: string, initial: string) -> RxStateStr {
+    let nid = rx_alloc_node(rt, rx_kind_state(), name, rx_default_eval);
+    return new RxStateStr(rt, nid, name, initial);
+}
+
+func rx_get_str(s: RxStateStr) -> string {
+    rx_track_read(s.rt, s.node_id);
+    return s.val;
+}
+
+func rx_peek_str(s: RxStateStr) -> string {
+    return s.val;
+}
+
+func rx_set_str(s: RxStateStr, v: string) {
+    if s.val != v {
+        s.val = v;
+        s.rt.total_signal_writes = s.rt.total_signal_writes + 1;
+        let node: RxNode = list_get(s.rt.nodes, s.node_id);
+        node.version = node.version + 1;
+        rx_mark_dirty(s.rt, s.node_id);
+        rx_flush(s.rt);
+    }
+}
+
+class RxStateFloat {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: float
+}
+
+func rx_state_float(rt: ReactiveRuntime, name: string, initial: float) -> RxStateFloat {
+    let nid = rx_alloc_node(rt, rx_kind_state(), name, rx_default_eval);
+    return new RxStateFloat(rt, nid, name, initial);
+}
+
+func rx_get_float(s: RxStateFloat) -> float {
+    rx_track_read(s.rt, s.node_id);
+    return s.val;
+}
+
+func rx_peek_float(s: RxStateFloat) -> float {
+    return s.val;
+}
+
+func rx_set_float(s: RxStateFloat, v: float) {
+    if s.val != v {
+        s.val = v;
+        s.rt.total_signal_writes = s.rt.total_signal_writes + 1;
+        let node: RxNode = list_get(s.rt.nodes, s.node_id);
+        node.version = node.version + 1;
+        rx_mark_dirty(s.rt, s.node_id);
+        rx_flush(s.rt);
+    }
+}
+
+class RxStateBool {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: bool
+}
+
+func rx_state_bool(rt: ReactiveRuntime, name: string, initial: bool) -> RxStateBool {
+    let nid = rx_alloc_node(rt, rx_kind_state(), name, rx_default_eval);
+    return new RxStateBool(rt, nid, name, initial);
+}
+
+func rx_get_bool(s: RxStateBool) -> bool {
+    rx_track_read(s.rt, s.node_id);
+    return s.val;
+}
+
+func rx_peek_bool(s: RxStateBool) -> bool {
+    return s.val;
+}
+
+func rx_set_bool(s: RxStateBool, v: bool) {
+    if s.val != v {
+        s.val = v;
+        s.rt.total_signal_writes = s.rt.total_signal_writes + 1;
+        let node: RxNode = list_get(s.rt.nodes, s.node_id);
+        node.version = node.version + 1;
+        rx_mark_dirty(s.rt, s.node_id);
+        rx_flush(s.rt);
+    }
+}
+
+// --- Computed Signals (Lazy Memoized Derived Expressions) ---
+
+class RxComputedInt {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: int,
+    has_val: bool,
+    recompute_count: int,
+    compute_fn: func() -> int
+}
+
+func rx_computed_int(rt: ReactiveRuntime, name: string, compute_fn: func() -> int) -> RxComputedInt {
+    let c = new RxComputedInt(rt, 0, name, 0, false, 0, compute_fn);
+    let nid = rx_alloc_node(rt, rx_kind_computed(), name, || -> bool {
+        let fn_ref = c.compute_fn;
+        let next_v = fn_ref();
+        c.rt.total_computed_evals = c.rt.total_computed_evals + 1;
+        c.recompute_count = c.recompute_count + 1;
+        if !c.has_val || next_v != c.val {
+            c.val = next_v;
+            c.has_val = true;
+            return true;
+        }
+        return false;
+    });
+    c.node_id = nid;
+    rx_run_observer(rt, nid);
+    return c;
+}
+
+func rx_cget_int(c: RxComputedInt) -> int {
+    rx_ensure_computed(c.rt, c.node_id);
+    rx_track_read(c.rt, c.node_id);
+    return c.val;
+}
+
+class RxComputedStr {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: string,
+    has_val: bool,
+    recompute_count: int,
+    compute_fn: func() -> string
+}
+
+func rx_computed_str(rt: ReactiveRuntime, name: string, compute_fn: func() -> string) -> RxComputedStr {
+    let c = new RxComputedStr(rt, 0, name, "", false, 0, compute_fn);
+    let nid = rx_alloc_node(rt, rx_kind_computed(), name, || -> bool {
+        let fn_ref = c.compute_fn;
+        let next_v = fn_ref();
+        c.rt.total_computed_evals = c.rt.total_computed_evals + 1;
+        c.recompute_count = c.recompute_count + 1;
+        if !c.has_val || next_v != c.val {
+            c.val = next_v;
+            c.has_val = true;
+            return true;
+        }
+        return false;
+    });
+    c.node_id = nid;
+    rx_run_observer(rt, nid);
+    return c;
+}
+
+func rx_cget_str(c: RxComputedStr) -> string {
+    rx_ensure_computed(c.rt, c.node_id);
+    rx_track_read(c.rt, c.node_id);
+    return c.val;
+}
+
+class RxComputedFloat {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: float,
+    has_val: bool,
+    recompute_count: int,
+    compute_fn: func() -> float
+}
+
+func rx_computed_float(rt: ReactiveRuntime, name: string, compute_fn: func() -> float) -> RxComputedFloat {
+    let c = new RxComputedFloat(rt, 0, name, 0.0, false, 0, compute_fn);
+    let nid = rx_alloc_node(rt, rx_kind_computed(), name, || -> bool {
+        let fn_ref = c.compute_fn;
+        let next_v = fn_ref();
+        c.rt.total_computed_evals = c.rt.total_computed_evals + 1;
+        c.recompute_count = c.recompute_count + 1;
+        if !c.has_val || next_v != c.val {
+            c.val = next_v;
+            c.has_val = true;
+            return true;
+        }
+        return false;
+    });
+    c.node_id = nid;
+    rx_run_observer(rt, nid);
+    return c;
+}
+
+func rx_cget_float(c: RxComputedFloat) -> float {
+    rx_ensure_computed(c.rt, c.node_id);
+    rx_track_read(c.rt, c.node_id);
+    return c.val;
+}
+
+class RxComputedBool {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    val: bool,
+    has_val: bool,
+    recompute_count: int,
+    compute_fn: func() -> bool
+}
+
+func rx_computed_bool(rt: ReactiveRuntime, name: string, compute_fn: func() -> bool) -> RxComputedBool {
+    let c = new RxComputedBool(rt, 0, name, false, false, 0, compute_fn);
+    let nid = rx_alloc_node(rt, rx_kind_computed(), name, || -> bool {
+        let fn_ref = c.compute_fn;
+        let next_v = fn_ref();
+        c.rt.total_computed_evals = c.rt.total_computed_evals + 1;
+        c.recompute_count = c.recompute_count + 1;
+        if !c.has_val || next_v != c.val {
+            c.val = next_v;
+            c.has_val = true;
+            return true;
+        }
+        return false;
+    });
+    c.node_id = nid;
+    rx_run_observer(rt, nid);
+    return c;
+}
+
+func rx_cget_bool(c: RxComputedBool) -> bool {
+    rx_ensure_computed(c.rt, c.node_id);
+    rx_track_read(c.rt, c.node_id);
+    return c.val;
+}
+
+// --- Effects & Granular Widget Bindings ---
+
+class RxEffect {
+    rt: ReactiveRuntime,
+    node_id: int,
+    name: string,
+    run_count: int,
+    effect_fn: func() -> void
+}
+
+func rx_effect(rt: ReactiveRuntime, name: string, effect_fn: func() -> void) -> RxEffect {
+    let e = new RxEffect(rt, 0, name, 0, effect_fn);
+    let nid = rx_alloc_node(rt, rx_kind_effect(), name, || -> bool {
+        let fn_ref = e.effect_fn;
+        fn_ref();
+        e.run_count = e.run_count + 1;
+        e.rt.total_effect_runs = e.rt.total_effect_runs + 1;
+        return true;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_effect_dispose(e: RxEffect) {
+    let node: RxNode = list_get(e.rt.nodes, e.node_id);
+    node.disposed = true;
+    rx_clear_deps(e.rt, e.node_id);
+}
+
+func rx_bind_text(rt: ReactiveRuntime, w: Widget, text_fn: func() -> string) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_text:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_text:" + w.id, || -> bool {
+        let next_text = text_fn();
+        if e.run_count == 0 || next_text != w.text {
+            w.text = next_text;
+            e.run_count = e.run_count + 1;
+            rx_record_widget_render(rt, w);
+            return true;
+        }
+        return false;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_bind_visible(rt: ReactiveRuntime, w: Widget, vis_fn: func() -> bool) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_visible:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_visible:" + w.id, || -> bool {
+        let next_vis = vis_fn();
+        if e.run_count == 0 || next_vis != w.visible {
+            w.visible = next_vis;
+            e.run_count = e.run_count + 1;
+            rx_record_widget_render(rt, w);
+            return true;
+        }
+        return false;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_bind_enabled(rt: ReactiveRuntime, w: Widget, en_fn: func() -> bool) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_enabled:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_enabled:" + w.id, || -> bool {
+        let next_en = en_fn();
+        if e.run_count == 0 || next_en != w.enabled {
+            w.enabled = next_en;
+            e.run_count = e.run_count + 1;
+            rx_record_widget_render(rt, w);
+            return true;
+        }
+        return false;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_bind_slider(rt: ReactiveRuntime, w: Widget, val_fn: func() -> float) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_slider:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_slider:" + w.id, || -> bool {
+        let next_val = val_fn();
+        if e.run_count == 0 || next_val != w.slider_val {
+            w.slider_val = next_val;
+            e.run_count = e.run_count + 1;
+            rx_record_widget_render(rt, w);
+            return true;
+        }
+        return false;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_bind_checked(rt: ReactiveRuntime, w: Widget, chk_fn: func() -> bool) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_checked:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_checked:" + w.id, || -> bool {
+        let next_chk = chk_fn();
+        if e.run_count == 0 || next_chk != w.is_checked {
+            w.is_checked = next_chk;
+            e.run_count = e.run_count + 1;
+            rx_record_widget_render(rt, w);
+            return true;
+        }
+        return false;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}
+
+func rx_bind_widget(rt: ReactiveRuntime, w: Widget, update_fn: func(Widget) -> void) -> RxEffect {
+    let e = new RxEffect(rt, 0, "bind_widget:" + w.id, 0, || {});
+    let nid = rx_alloc_node(rt, rx_kind_widget_binding(), "bind_widget:" + w.id, || -> bool {
+        update_fn(w);
+        e.run_count = e.run_count + 1;
+        rx_record_widget_render(rt, w);
+        return true;
+    });
+    e.node_id = nid;
+    rx_run_observer(rt, nid);
+    return e;
+}

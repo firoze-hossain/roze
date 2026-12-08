@@ -1,0 +1,227 @@
+import "roze-ui.widgets";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func assert_approx(a: float, b: float, msg: string) {
+    let diff = a - b;
+    if diff < 0.0 {
+        diff = 0.0 - diff;
+    }
+    if diff > 0.01 {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func test_suite_1_diamond_memo_and_dispose() {
+    println("--- Suite 1: State, Lazy Computed Diamond DAG, Effect & Dispose ---");
+    let rt = reactive_runtime_new();
+    let a = rx_state_int(rt, "a", 2);
+
+    // Diamond DAG: a -> {b, c} -> d
+    let b = rx_computed_int(rt, "b", || -> int {
+        return rx_get_int(a) * 2;
+    });
+    let c = rx_computed_int(rt, "c", || -> int {
+        return rx_get_int(a) + 10;
+    });
+    let d = rx_computed_int(rt, "d", || -> int {
+        return rx_cget_int(b) + rx_cget_int(c);
+    });
+
+    assert_eq_int(rx_cget_int(d), 16, "Initial diamond d = 2*2 + (2+10) = 16");
+    assert_eq_int(d.recompute_count, 1, "d computed once initially");
+
+    // Same-value write short-circuits
+    rx_set_int(a, 2);
+    assert_eq_int(rt.total_signal_writes, 0, "Setting same value does not count as write");
+
+    // Lazy computed: update a to 5 without any active effect reading d
+    rx_set_int(a, 5);
+    assert_eq_int(d.recompute_count, 1, "Lazy d does not recompute until read");
+    assert_eq_int(rx_cget_int(d), 25, "Diamond d = 5*2 + (5+10) = 25");
+    assert_eq_int(d.recompute_count, 2, "d recomputed once when read");
+
+    // Equality-preserving computed short-circuits downstream effect
+    let is_pos = rx_computed_bool(rt, "is_pos", || -> bool {
+        return rx_get_int(a) > 0;
+    });
+    let pos_runs = rx_state_int(rt, "pos_runs_obs", 0);
+    let pos_eff = rx_effect(rt, "pos_eff", || {
+        let cur = rx_cget_bool(is_pos);
+        if cur {
+            pos_runs.val = pos_runs.val + 1;
+        } else {
+            pos_runs.val = pos_runs.val + 100;
+        }
+    });
+    assert_eq_int(pos_eff.run_count, 1, "Effect runs once on creation");
+    assert_eq_int(pos_runs.val, 1, "Initial positive effect state");
+
+    // a: 5 -> 10 (still > 0, so is_pos stays true -> pos_eff must NOT re-run!)
+    rx_set_int(a, 10);
+    assert_eq_int(pos_eff.run_count, 1, "Effect skipped when upstream computed value unchanged");
+
+    // a: 10 -> -3 (is_pos flips true -> false -> pos_eff MUST re-run!)
+    rx_set_int(a, -3);
+    assert_eq_int(pos_eff.run_count, 2, "Effect re-ran when computed value flipped");
+    assert_eq_int(pos_runs.val, 101, "Effect observed false branch");
+
+    // Dispose effect
+    rx_effect_dispose(pos_eff);
+    rx_set_int(a, 7);
+    assert_eq_int(pos_eff.run_count, 2, "Disposed effect does not run on further mutations");
+
+    println("SUITE 1 PASSED: State, lazy diamond Computed, Effect & dispose verified.");
+}
+
+func test_suite_2_dynamic_deps_untrack_and_batch() {
+    println("--- Suite 2: Dynamic Dependency Tracking, Untrack & Nested Batch ---");
+    let rt = reactive_runtime_new();
+    let use_left = rx_state_bool(rt, "use_left", true);
+    let left = rx_state_int(rt, "left", 10);
+    let right = rx_state_int(rt, "right", 99);
+    let untracked = rx_state_int(rt, "untracked", 500);
+
+    let chosen = rx_computed_int(rt, "chosen", || -> int {
+        if rx_get_bool(use_left) {
+            return rx_get_int(left);
+        }
+        return rx_get_int(right);
+    });
+
+    let last_seen = rx_state_int(rt, "last_seen", 0);
+    let eff = rx_effect(rt, "branch_eff", || {
+        let v = rx_cget_int(chosen);
+        rx_untrack(rt, || {
+            let extra = rx_get_int(untracked);
+            last_seen.val = v + extra;
+        });
+    });
+
+    assert_eq_int(eff.run_count, 1, "Initial effect run");
+    assert_eq_int(last_seen.val, 510, "Initial value 10 + 500");
+
+    // Mutating inactive branch 'right' must NOT trigger eff
+    rx_set_int(right, 200);
+    assert_eq_int(eff.run_count, 1, "Inactive branch mutation ignored");
+
+    // Mutating 'untracked' read inside rx_untrack must NOT trigger eff
+    rx_set_int(untracked, 600);
+    assert_eq_int(eff.run_count, 1, "Untracked signal mutation ignored");
+
+    // Switch branch to right
+    rx_set_bool(use_left, false);
+    assert_eq_int(eff.run_count, 2, "Switching branch triggers effect");
+    assert_eq_int(last_seen.val, 800, "Switched branch reads right (200) + untracked (600)");
+
+    // Now mutating 'left' must NOT trigger eff, while 'right' DOES
+    rx_set_int(left, 777);
+    assert_eq_int(eff.run_count, 2, "Old left branch automatically unsubscribed");
+    rx_set_int(right, 250);
+    assert_eq_int(eff.run_count, 3, "New active right branch triggers effect");
+    assert_eq_int(last_seen.val, 850, "Updated value 250 + 600");
+
+    // Nested batch transaction: 3 writes -> 1 effect run
+    rx_batch(rt, || {
+        rx_set_int(right, 300);
+        rx_batch(rt, || {
+            rx_set_int(right, 350);
+            rx_set_bool(use_left, true);
+        });
+        assert_eq_int(eff.run_count, 3, "Effect deferred during nested batch");
+        rx_set_int(left, 40);
+    });
+    assert_eq_int(eff.run_count, 4, "Nested batch coalesced into exactly 1 effect run");
+    assert_eq_int(last_seen.val, 640, "Final batched value left (40) + untracked (600)");
+
+    println("SUITE 2 PASSED: Dynamic deps, untrack & nested batch transactions verified.");
+}
+
+func test_suite_3_granular_widget_rerenders() {
+    println("--- Suite 3: Zero-Virtual-DOM Granular Widget Re-Renders ---");
+    let rt = reactive_runtime_new();
+    let count = rx_state_int(rt, "count", 0);
+    let user = rx_state_str(rt, "user", "Alice");
+    let is_admin = rx_state_bool(rt, "is_admin", false);
+    let volume = rx_state_float(rt, "volume", 0.5);
+
+    let lbl_count = label_widget("lbl_count", "");
+    let lbl_user = label_widget("lbl_user", "");
+    let sld_vol = slider_widget("sld_vol", 0.0, 1.0, 0.5);
+    let btn_static = button_widget("btn_static", "Static", button_variant_primary());
+
+    let badge = rx_computed_str(rt, "badge", || -> string {
+        if rx_get_bool(is_admin) {
+            return rx_get_str(user) + " [Admin]";
+        }
+        return rx_get_str(user);
+    });
+
+    rx_bind_text(rt, lbl_count, || -> string {
+        return "Count: " + to_string(rx_get_int(count));
+    });
+    rx_bind_text(rt, lbl_user, || -> string {
+        return rx_cget_str(badge);
+    });
+    rx_bind_slider(rt, sld_vol, || -> float {
+        return rx_get_float(volume);
+    });
+
+    assert_eq_str(lbl_count.text, "Count: 0", "Initial bound count text");
+    assert_eq_str(lbl_user.text, "Alice", "Initial bound user text");
+    assert_approx(sld_vol.slider_val, 0.5, "Initial bound slider value");
+    assert_eq_int(rx_widget_render_count(rt, lbl_count), 1, "lbl_count initial mount render = 1");
+    assert_eq_int(rx_widget_render_count(rt, lbl_user), 1, "lbl_user initial mount render = 1");
+    assert_eq_int(rx_widget_render_count(rt, sld_vol), 1, "sld_vol initial mount render = 1");
+    assert_eq_int(rx_widget_render_count(rt, btn_static), 0, "Unbound static button render = 0");
+
+    // Mutate count 3 times -> ONLY lbl_count re-renders
+    rx_set_int(count, 1);
+    rx_set_int(count, 2);
+    rx_set_int(count, 3);
+    assert_eq_str(lbl_count.text, "Count: 3", "lbl_count updated to 3");
+    assert_eq_int(rx_widget_render_count(rt, lbl_count), 4, "lbl_count rendered 1 + 3 = 4 times");
+    assert_eq_int(rx_widget_render_count(rt, lbl_user), 1, "lbl_user untouched (still 1)");
+    assert_eq_int(rx_widget_render_count(rt, sld_vol), 1, "sld_vol untouched (still 1)");
+    assert_eq_int(rx_widget_render_count(rt, btn_static), 0, "btn_static untouched (still 0)");
+
+    // Batch update user + is_admin -> lbl_user re-renders ONLY ONCE
+    rx_batch(rt, || {
+        rx_set_str(user, "Bob");
+        rx_set_bool(is_admin, true);
+    });
+    assert_eq_str(lbl_user.text, "Bob [Admin]", "lbl_user updated via batch");
+    assert_eq_int(rx_widget_render_count(rt, lbl_user), 2, "lbl_user re-rendered once for batched changes");
+    assert_eq_int(rx_widget_render_count(rt, lbl_count), 4, "lbl_count unaffected by user batch");
+
+    // Update volume -> ONLY sld_vol re-renders
+    rx_set_float(volume, 0.85);
+    assert_approx(sld_vol.slider_val, 0.85, "sld_vol updated to 0.85");
+    assert_eq_int(rx_widget_render_count(rt, sld_vol), 2, "sld_vol re-rendered once");
+    assert_eq_int(rx_widget_render_count(rt, lbl_user), 2, "lbl_user unaffected by volume change");
+
+    println("SUITE 3 PASSED: Granular zero-virtual-DOM widget re-renders verified.");
+}
+
+func main() {
+    test_suite_1_diamond_memo_and_dispose();
+    test_suite_2_dynamic_deps_untrack_and_batch();
+    test_suite_3_granular_widget_rerenders();
+    println("ALL 3 SUITES PASSED: SPR-25-T03 FINE-GRAINED REACTIVITY SYSTEM COMPLETE!");
+}

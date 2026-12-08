@@ -567,7 +567,7 @@ s1_rows = [
     [
         ("SPR-25-T03", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 25 (W49-W50)", 20), "Reactivity System", "Fine-Grained Reactive Signals (State, Computed, Effect)",
         "Zero-virtual-DOM reactive state engine: State<T>, Computed<T>, Effect, and batch transaction updates. Granular widget re-renders triggered only when referenced signals change.",
-        "SolidJS Signals & SwiftUI State Engine", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "SolidJS Signals & SwiftUI State Engine", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-26-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 26 (W51-W52)", 20), "Desktop Widgets", "Complete Desktop Widget Hierarchy & Controls",

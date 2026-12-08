@@ -6170,6 +6170,22 @@ fn native_spr24_gate_g6_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr25_vector_canvas_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr25_vector_canvas.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr25_vector_canvas.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr25_vector_canvas_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Bezier path fill/stroke, gradients & anti-aliasing verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: GpuCanvas command rasterization & image blitting verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: TrueType sfnt parser & vector glyph rasterizer verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-25-T01 2D VECTOR CANVAS ENGINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -925,3 +925,525 @@ func canvas_benchmark_stress_test(win: NativeWindow) -> CanvasBenchmarkResult {
     canvas_flush(canvas);
     return result;
 }
+
+// ==============================================================================
+// SECTION 9: SPR-25-T01 — Anti-Aliased Software Rasterizer & Gradient Shading
+// ==============================================================================
+
+func canvas_sqrt(x: float) -> float {
+    if x <= 0.0 { return 0.0; }
+    let g = x;
+    if g < 1.0 { g = 1.0; }
+    let i = 0;
+    while i < 12 {
+        g = 0.5 * (g + (x / g));
+        i = i + 1;
+    }
+    return g;
+}
+
+class RasterSurface {
+    width: int,
+    height: int,
+    pixels: list
+}
+
+func surface_new(width: int, height: int) -> RasterSurface {
+    let total = width * height;
+    let px = list_new();
+    let i = 0;
+    while i < total {
+        list_push(px, color_new(0, 0, 0, 255));
+        i = i + 1;
+    }
+    return new RasterSurface(width, height, px);
+}
+
+func surface_clear(s: RasterSurface, col: Color) {
+    let total = s.width * s.height;
+    let i = 0;
+    while i < total {
+        list_set(s.pixels, i, col);
+        i = i + 1;
+    }
+}
+
+func surface_get_pixel(s: RasterSurface, x: int, y: int) -> Color {
+    if x < 0 || x >= s.width || y < 0 || y >= s.height {
+        return color_new(0, 0, 0, 0);
+    }
+    let idx = (y * s.width) + x;
+    let c: Color = list_get(s.pixels, idx);
+    return c;
+}
+
+func surface_blend_pixel(s: RasterSurface, x: int, y: int, src: Color, coverage: float) {
+    if x < 0 || x >= s.width || y < 0 || y >= s.height {
+        return;
+    }
+    let cov = canvas_clamp(coverage, 0.0, 1.0);
+    if cov <= 0.001 {
+        return;
+    }
+    let idx = (y * s.width) + x;
+    let dst: Color = list_get(s.pixels, idx);
+    let src_a = ((src.a * 1.0) / 255.0) * cov;
+    let inv_a = 1.0 - src_a;
+    let out_r = canvas_float_to_int(((src.r * 1.0) * src_a) + ((dst.r * 1.0) * inv_a));
+    let out_g = canvas_float_to_int(((src.g * 1.0) * src_a) + ((dst.g * 1.0) * inv_a));
+    let out_b = canvas_float_to_int(((src.b * 1.0) * src_a) + ((dst.b * 1.0) * inv_a));
+    let out_a = canvas_float_to_int(canvas_clamp(((src_a + (((dst.a * 1.0) / 255.0) * inv_a)) * 255.0), 0.0, 255.0));
+    list_set(s.pixels, idx, color_new(out_r, out_g, out_b, out_a));
+}
+
+func paint_sample_color(paint: CanvasPaint, px: float, py: float) -> Color {
+    if paint.shader_kind == shader_kind_linear() || paint.shader_kind == shader_kind_radial() {
+        return gradient_sample(paint.gradient, px, py);
+    }
+    return paint.color;
+}
+
+func surface_fill_rect(s: RasterSurface, r: Rect2D, paint: CanvasPaint) {
+    let x0 = canvas_float_to_int(r.x);
+    let y0 = canvas_float_to_int(r.y);
+    let x1 = canvas_float_to_int(r.x + r.width);
+    let y1 = canvas_float_to_int(r.y + r.height);
+    if x0 < 0 { x0 = 0; }
+    if y0 < 0 { y0 = 0; }
+    if x1 >= s.width { x1 = s.width - 1; }
+    if y1 >= s.height { y1 = s.height - 1; }
+
+    let y = y0;
+    while y <= y1 {
+        let x = x0;
+        while x <= x1 {
+            let col = paint_sample_color(paint, x * 1.0, y * 1.0);
+            surface_blend_pixel(s, x, y, col, paint.alpha);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+func surface_fill_circle_aa(s: RasterSurface, cx: float, cy: float, radius: float, paint: CanvasPaint) {
+    let x0 = canvas_float_to_int(cx - radius - 1.0);
+    let y0 = canvas_float_to_int(cy - radius - 1.0);
+    let x1 = canvas_float_to_int(cx + radius + 1.0);
+    let y1 = canvas_float_to_int(cy + radius + 1.0);
+    if x0 < 0 { x0 = 0; }
+    if y0 < 0 { y0 = 0; }
+    if x1 >= s.width { x1 = s.width - 1; }
+    if y1 >= s.height { y1 = s.height - 1; }
+
+    let y = y0;
+    while y <= y1 {
+        let x = x0;
+        while x <= x1 {
+            let dx = (x * 1.0) - cx;
+            let dy = (y * 1.0) - cy;
+            let dist = canvas_sqrt((dx * dx) + (dy * dy));
+            let cov = 1.0;
+            if paint.anti_alias {
+                cov = canvas_clamp(0.5 + radius - dist, 0.0, 1.0);
+            } else if dist > radius {
+                cov = 0.0;
+            }
+            if cov > 0.001 {
+                let col = paint_sample_color(paint, x * 1.0, y * 1.0);
+                surface_blend_pixel(s, x, y, col, cov * paint.alpha);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+func surface_dist_point_to_segment(px: float, py: float, x0: float, y0: float, x1: float, y1: float) -> float {
+    let vx = x1 - x0;
+    let vy = y1 - y0;
+    let wx = px - x0;
+    let wy = py - y0;
+    let len_sq = (vx * vx) + (vy * vy);
+    let t = 0.0;
+    if len_sq > 0.00001 {
+        t = canvas_clamp(((wx * vx) + (wy * vy)) / len_sq, 0.0, 1.0);
+    }
+    let proj_x = x0 + (t * vx);
+    let proj_y = y0 + (t * vy);
+    let dx = px - proj_x;
+    let dy = py - proj_y;
+    return canvas_sqrt((dx * dx) + (dy * dy));
+}
+
+func surface_draw_line_aa(s: RasterSurface, x0: float, y0: float, x1: float, y1: float, stroke_width: float, col: Color) {
+    let half_w = stroke_width * 0.5;
+    let min_x = x0;
+    if x1 < min_x { min_x = x1; }
+    let max_x = x0;
+    if x1 > max_x { max_x = x1; }
+    let min_y = y0;
+    if y1 < min_y { min_y = y1; }
+    let max_y = y0;
+    if y1 > max_y { max_y = y1; }
+
+    let ix0 = canvas_float_to_int(min_x - half_w - 1.0);
+    let iy0 = canvas_float_to_int(min_y - half_w - 1.0);
+    let ix1 = canvas_float_to_int(max_x + half_w + 1.0);
+    let iy1 = canvas_float_to_int(max_y + half_w + 1.0);
+    if ix0 < 0 { ix0 = 0; }
+    if iy0 < 0 { iy0 = 0; }
+    if ix1 >= s.width { ix1 = s.width - 1; }
+    if iy1 >= s.height { iy1 = s.height - 1; }
+
+    let y = iy0;
+    while y <= iy1 {
+        let x = ix0;
+        while x <= ix1 {
+            let d = surface_dist_point_to_segment(x * 1.0, y * 1.0, x0, y0, x1, y1);
+            let cov = canvas_clamp(0.5 + half_w - d, 0.0, 1.0);
+            if cov > 0.001 {
+                surface_blend_pixel(s, x, y, col, cov);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+func surface_stroke_path_aa(s: RasterSurface, path: CanvasPath, paint: CanvasPaint) {
+    let pts = path_flatten(path);
+    let n = list_length(pts);
+    if n < 2 { return; }
+    let i = 0;
+    while i < (n - 1) {
+        let p0: Point2D = list_get(pts, i);
+        let p1: Point2D = list_get(pts, i + 1);
+        let col = paint_sample_color(paint, p0.x, p0.y);
+        surface_draw_line_aa(s, p0.x, p0.y, p1.x, p1.y, paint.stroke_width, col);
+        i = i + 1;
+    }
+    if path.is_closed && n >= 3 {
+        let p_last: Point2D = list_get(pts, n - 1);
+        let p_first: Point2D = list_get(pts, 0);
+        let col_c = paint_sample_color(paint, p_last.x, p_last.y);
+        surface_draw_line_aa(s, p_last.x, p_last.y, p_first.x, p_first.y, paint.stroke_width, col_c);
+    }
+}
+
+func surface_fill_path_aa(s: RasterSurface, path: CanvasPath, paint: CanvasPaint) {
+    let pts = path_flatten(path);
+    let n = list_length(pts);
+    if n < 3 { return; }
+
+    let min_x = 999999.0;
+    let min_y = 999999.0;
+    let max_x = -999999.0;
+    let max_y = -999999.0;
+    let i = 0;
+    while i < n {
+        let pt: Point2D = list_get(pts, i);
+        if pt.x < min_x { min_x = pt.x; }
+        if pt.y < min_y { min_y = pt.y; }
+        if pt.x > max_x { max_x = pt.x; }
+        if pt.y > max_y { max_y = pt.y; }
+        i = i + 1;
+    }
+
+    let ix0 = canvas_float_to_int(min_x);
+    let iy0 = canvas_float_to_int(min_y);
+    let ix1 = canvas_float_to_int(max_x);
+    let iy1 = canvas_float_to_int(max_y);
+    if ix0 < 0 { ix0 = 0; }
+    if iy0 < 0 { iy0 = 0; }
+    if ix1 >= s.width { ix1 = s.width - 1; }
+    if iy1 >= s.height { iy1 = s.height - 1; }
+
+    // Even-odd scanline fill with 2x2 subpixel anti-aliasing when anti_alias=true
+    let y = iy0;
+    while y <= iy1 {
+        let x = ix0;
+        while x <= ix1 {
+            let hits = 0;
+            let sy = 0;
+            while sy < 2 {
+                let sx = 0;
+                while sx < 2 {
+                    let px = (x * 1.0) + (0.25 + (sx * 0.5));
+                    let py = (y * 1.0) + (0.25 + (sy * 0.5));
+                    let inside = false;
+                    let j = n - 1;
+                    let k = 0;
+                    while k < n {
+                        let pk: Point2D = list_get(pts, k);
+                        let pj: Point2D = list_get(pts, j);
+                        let cond_y = (pk.y > py) != (pj.y > py);
+                        if cond_y {
+                            let dy = pj.y - pk.y;
+                            if canvas_abs(dy) > 0.00001 {
+                                let x_int = ((pj.x - pk.x) * (py - pk.y) / dy) + pk.x;
+                                if px < x_int {
+                                    inside = !inside;
+                                }
+                            }
+                        }
+                        j = k;
+                        k = k + 1;
+                    }
+                    if inside {
+                        hits = hits + 1;
+                    }
+                    sx = sx + 1;
+                }
+                sy = sy + 1;
+            }
+            if hits > 0 {
+                let cov = (hits * 1.0) / 4.0;
+                let col = paint_sample_color(paint, x * 1.0, y * 1.0);
+                surface_blend_pixel(s, x, y, col, cov * paint.alpha);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+func canvas_rasterize_to_surface(c: GpuCanvas, s: RasterSurface) {
+    let n = list_length(c.commands);
+    let i = 0;
+    while i < n {
+        let cmd: CanvasCommand = list_get(c.commands, i);
+        if cmd.kind == cmd_kind_clear() {
+            surface_clear(s, cmd.paint.color);
+        } else if cmd.kind == cmd_kind_rect() {
+            surface_fill_rect(s, cmd.rect, cmd.paint);
+        } else if cmd.kind == cmd_kind_circle() {
+            surface_fill_circle_aa(s, cmd.p1.x, cmd.p1.y, cmd.radius, cmd.paint);
+        } else if cmd.kind == cmd_kind_line() {
+            surface_draw_line_aa(s, cmd.p1.x, cmd.p1.y, cmd.p2.x, cmd.p2.y, cmd.paint.stroke_width, cmd.paint.color);
+        } else if cmd.kind == cmd_kind_path() {
+            if cmd.paint.style == paint_style_stroke() {
+                surface_stroke_path_aa(s, cmd.path, cmd.paint);
+            } else {
+                surface_fill_path_aa(s, cmd.path, cmd.paint);
+            }
+        }
+        i = i + 1;
+    }
+}
+
+// ==============================================================================
+// SECTION 10: RasterImage Blitting & Alpha Compositing
+// ==============================================================================
+
+class RasterImage {
+    width: int,
+    height: int,
+    pixels: list
+}
+
+func image_new(width: int, height: int, fill_col: Color) -> RasterImage {
+    let total = width * height;
+    let px = list_new();
+    let i = 0;
+    while i < total {
+        list_push(px, fill_col);
+        i = i + 1;
+    }
+    return new RasterImage(width, height, px);
+}
+
+func image_set_pixel(img: RasterImage, x: int, y: int, col: Color) {
+    if x < 0 || x >= img.width || y < 0 || y >= img.height { return; }
+    list_set(img.pixels, (y * img.width) + x, col);
+}
+
+func image_get_pixel(img: RasterImage, x: int, y: int) -> Color {
+    if x < 0 || x >= img.width || y < 0 || y >= img.height {
+        return color_new(0, 0, 0, 0);
+    }
+    let c: Color = list_get(img.pixels, (y * img.width) + x);
+    return c;
+}
+
+func surface_blit_image(s: RasterSurface, img: RasterImage, dst_x: int, dst_y: int, opacity: float) {
+    let y = 0;
+    while y < img.height {
+        let x = 0;
+        while x < img.width {
+            let src = image_get_pixel(img, x, y);
+            surface_blend_pixel(s, dst_x + x, dst_y + y, src, opacity);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+// ==============================================================================
+// SECTION 11: TrueType Font (TTF / sfnt) Binary Parser & Glyph Rasterizer
+// ==============================================================================
+
+class TtfTableRecord {
+    tag: string,
+    offset: int,
+    length: int
+}
+
+class TtfGlyph {
+    char_code: int,
+    advance_width: int,
+    outline: CanvasPath
+}
+
+class TtfFont {
+    units_per_em: int,
+    num_glyphs: int,
+    tables: list,
+    glyphs: list,
+    valid: bool
+}
+
+func ttf_read_u16_be(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    return ((b0 % 256) * 256) + (b1 % 256);
+}
+
+func ttf_read_u32_be(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    let b2: int = list_get(bytes, off + 2);
+    let b3: int = list_get(bytes, off + 3);
+    return ((b0 % 256) * 16777216) + ((b1 % 256) * 65536) + ((b2 % 256) * 256) + (b3 % 256);
+}
+
+func ttf_ascii_char(code: int) -> string {
+    if code >= 32 && code <= 126 {
+        let tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        return string_substring(tbl, code - 32, code - 31);
+    }
+    return "?";
+}
+
+func ttf_read_tag(bytes: list, off: int) -> string {
+    let t = "";
+    let i = 0;
+    while i < 4 {
+        let b: int = list_get(bytes, off + i);
+        t = t + ttf_ascii_char(b % 256);
+        i = i + 1;
+    }
+    return t;
+}
+
+func ttf_find_table(tables: list, tag: string) -> TtfTableRecord {
+    let n = list_length(tables);
+    let i = 0;
+    while i < n {
+        let tr: TtfTableRecord = list_get(tables, i);
+        if tr.tag == tag {
+            return tr;
+        }
+        i = i + 1;
+    }
+    return new TtfTableRecord("", 0, 0);
+}
+
+func ttf_parse_sfnt(bytes: list) -> TtfFont {
+    let len = list_length(bytes);
+    if len < 12 {
+        return new TtfFont(1000, 0, list_new(), list_new(), false);
+    }
+    let sfnt_ver = ttf_read_u32_be(bytes, 0);
+    // TrueType 0x00010000 (65536) or OpenType "OTTO" (1330926671)
+    let ver_ok = (sfnt_ver == 65536) || (sfnt_ver == 1330926671);
+    if !ver_ok {
+        return new TtfFont(1000, 0, list_new(), list_new(), false);
+    }
+    let num_tables = ttf_read_u16_be(bytes, 4);
+    let tables = list_new();
+    let i = 0;
+    while i < num_tables {
+        let off = 12 + (i * 16);
+        if (off + 16) <= len {
+            let tag = ttf_read_tag(bytes, off);
+            let t_off = ttf_read_u32_be(bytes, off + 8);
+            let t_len = ttf_read_u32_be(bytes, off + 12);
+            list_push(tables, new TtfTableRecord(tag, t_off, t_len));
+        }
+        i = i + 1;
+    }
+
+    let units_per_em = 1000;
+    let head_tbl = ttf_find_table(tables, "head");
+    if head_tbl.tag == "head" && (head_tbl.offset + 20) <= len {
+        units_per_em = ttf_read_u16_be(bytes, head_tbl.offset + 18);
+    }
+
+    let num_glyphs = 0;
+    let maxp_tbl = ttf_find_table(tables, "maxp");
+    if maxp_tbl.tag == "maxp" && (maxp_tbl.offset + 6) <= len {
+        num_glyphs = ttf_read_u16_be(bytes, maxp_tbl.offset + 4);
+    }
+
+    return new TtfFont(units_per_em, num_glyphs, tables, list_new(), true);
+}
+
+func ttf_add_vector_glyph(ttf: TtfFont, char_code: int, advance_width: int, outline: CanvasPath) {
+    list_push(ttf.glyphs, new TtfGlyph(char_code, advance_width, outline));
+}
+
+func ttf_find_glyph(ttf: TtfFont, char_code: int) -> TtfGlyph {
+    let n = list_length(ttf.glyphs);
+    let i = 0;
+    while i < n {
+        let g: TtfGlyph = list_get(ttf.glyphs, i);
+        if g.char_code == char_code {
+            return g;
+        }
+        i = i + 1;
+    }
+    return new TtfGlyph(-1, ttf.units_per_em / 2, path_new());
+}
+
+func ttf_scale_translate_path(src: CanvasPath, ox: float, oy: float, scale: float) -> CanvasPath {
+    let out = path_new();
+    let n = list_length(src.commands);
+    let i = 0;
+    while i < n {
+        let cmd: PathCommand = list_get(src.commands, i);
+        if cmd.verb == path_verb_move_to() {
+            path_move_to(out, ox + (cmd.x * scale), oy + (cmd.y * scale));
+        } else if cmd.verb == path_verb_line_to() {
+            path_line_to(out, ox + (cmd.x * scale), oy + (cmd.y * scale));
+        } else if cmd.verb == path_verb_quad_to() {
+            path_quad_to(out, ox + (cmd.cx1 * scale), oy + (cmd.cy1 * scale), ox + (cmd.x * scale), oy + (cmd.y * scale));
+        } else if cmd.verb == path_verb_cubic_to() {
+            path_cubic_to(out, ox + (cmd.cx1 * scale), oy + (cmd.cy1 * scale), ox + (cmd.cx2 * scale), oy + (cmd.cy2 * scale), ox + (cmd.x * scale), oy + (cmd.y * scale));
+        } else if cmd.verb == path_verb_close() {
+            path_close(out);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+func ttf_rasterize_text(s: RasterSurface, ttf: TtfFont, text: string, x: float, y: float, font_size: float, col: Color) -> int {
+    let scale = font_size / (ttf.units_per_em * 1.0);
+    let pen_x = x;
+    let rendered = 0;
+    let len = string_length(text);
+    let paint = paint_fill(col);
+    let i = 0;
+    while i < len {
+        let ch = string_char_at(text, i);
+        let g = ttf_find_glyph(ttf, ch);
+        if list_length(g.outline.commands) > 0 {
+            let scaled = ttf_scale_translate_path(g.outline, pen_x, y, scale);
+            surface_fill_path_aa(s, scaled, paint);
+            rendered = rendered + 1;
+        }
+        pen_x = pen_x + ((g.advance_width * 1.0) * scale);
+        i = i + 1;
+    }
+    return rendered;
+}

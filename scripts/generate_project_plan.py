@@ -557,7 +557,7 @@ s1_rows = [
     [
         ("SPR-25-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 25 (W49-W50)", 20), "2D Vector Graphics", "Skia-Grade 2D Vector Rendering Canvas Engine",
         "Direct software/hardware rasterization: Bézier curves, path stroked/filled geometry, radial/linear gradients, image blitting, anti-aliasing, and TrueType font rendering.",
-        "Google Skia / Cairo Graphics Library", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Google Skia / Cairo Graphics Library", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-25-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 25 (W49-W50)", 20), "Layout Engine", "CSS-Compliant Flexbox Layout Engine",

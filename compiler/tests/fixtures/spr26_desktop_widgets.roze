@@ -1,0 +1,222 @@
+import "roze-ui.widgets";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func assert_approx(a: float, b: float, msg: string) {
+    let diff = a - b;
+    if diff < 0.0 {
+        diff = 0.0 - diff;
+    }
+    if diff > 0.01 {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func test_suite_1_basic_and_input_controls() {
+    println("--- Suite 1: Window, Label, Button, TextInput, Slider & CheckBox ---");
+    let win = window_widget("main_win", "Roze Studio", 800.0, 600.0);
+    window_set_title(win, "Roze Studio Pro");
+    window_resize(win, 1024.0, 768.0);
+    assert_eq_str(win.text, "Roze Studio Pro", "Window title updated");
+    assert_approx(win.bounds.width, 1024.0, "Window width resized");
+
+    let lbl = label_widget("lbl_status", "Ready");
+    let btn = button_widget("btn_save", "Save", button_variant_primary());
+    button_click(btn);
+    assert_eq_int(btn.click_count, 1, "Button click incremented");
+
+    let inp = text_input_widget("inp_user", "Enter username");
+    assert_eq_str(text_input_display_text(inp), "Enter username", "Placeholder shown when empty");
+    text_input_insert(inp, "alce");
+    text_input_move_cursor(inp, 2);
+    text_input_insert(inp, "i");
+    assert_eq_str(inp.text, "alice", "Mid-string cursor insert");
+    text_input_backspace(inp);
+    assert_eq_str(inp.text, "alce", "Backspace at cursor");
+    text_input_clear(inp);
+    assert_eq_str(inp.text, "", "TextInput cleared");
+
+    let pwd = text_input_password("inp_pwd", "Password");
+    text_input_insert(pwd, "secret");
+    assert_eq_str(text_input_display_text(pwd), "******", "Password masked display");
+
+    let sld = slider_widget("sld_zoom", 0.0, 100.0, 20.0);
+    slider_set_step(sld, 25.0);
+    slider_set_val_snapped(sld, 38.0);
+    assert_approx(sld.slider_val, 50.0, "Slider snapped to 50.0 step");
+
+    let chk = checkbox_widget("chk_agree", "Agree", false);
+    checkbox_set_indeterminate(chk, true);
+    assert_true(chk.is_indeterminate, "CheckBox indeterminate set");
+    checkbox_toggle_tri_state(chk);
+    assert_true(!chk.is_indeterminate && chk.is_checked, "Tri-state toggle clears indeterminate and checks");
+
+    window_add_child(win, lbl);
+    window_add_child(win, btn);
+    window_add_child(win, inp);
+    window_add_child(win, sld);
+    window_add_child(win, chk);
+    assert_eq_int(list_length(win.children), 5, "Window has 5 controls");
+
+    println("SUITE 1 PASSED: Window, Label, Button, TextInput, Slider & CheckBox verified.");
+}
+
+func test_suite_2_data_and_container_controls() {
+    println("--- Suite 2: DataGrid, TreeView, ScrollView, Dropdown & Webview ---");
+    // DataGrid (3 rows numeric + string sort)
+    let cols = list_new();
+    list_push(cols, datagrid_column("name", "Name", 120.0, true));
+    list_push(cols, datagrid_column("score", "Score", 80.0, true));
+
+    let r1_cells = list_new();
+    list_push(r1_cells, datagrid_cell_str("Charlie"));
+    list_push(r1_cells, datagrid_cell_num(30.0));
+    let r2_cells = list_new();
+    list_push(r2_cells, datagrid_cell_str("Alice"));
+    list_push(r2_cells, datagrid_cell_num(95.0));
+    let r3_cells = list_new();
+    list_push(r3_cells, datagrid_cell_str("Bob"));
+    list_push(r3_cells, datagrid_cell_num(60.0));
+
+    let rows = list_new();
+    list_push(rows, datagrid_row(1, r1_cells));
+    list_push(rows, datagrid_row(2, r2_cells));
+    list_push(rows, datagrid_row(3, r3_cells));
+
+    let dg = datagrid_widget("dg_users", cols, rows);
+    datagrid_sort_by_column(dg, 1, false); // descending by score: 95, 60, 30
+    assert_eq_str(datagrid_cell_text(dg, 0, 0), "Alice", "DataGrid desc row 0 = Alice");
+    assert_eq_str(datagrid_cell_text(dg, 1, 0), "Bob", "DataGrid desc row 1 = Bob");
+    assert_eq_str(datagrid_cell_text(dg, 2, 0), "Charlie", "DataGrid desc row 2 = Charlie");
+
+    datagrid_sort_by_column(dg, 0, true); // ascending by name: Alice, Bob, Charlie
+    assert_eq_str(datagrid_cell_text(dg, 0, 0), "Alice", "DataGrid str asc row 0 = Alice");
+    assert_eq_str(datagrid_cell_text(dg, 2, 0), "Charlie", "DataGrid str asc row 2 = Charlie");
+
+    // TreeView expand/collapse/visible count
+    let root_node = tree_node("root", "Workspace", "folder");
+    let src_node = tree_node("src", "src", "folder");
+    let main_node = tree_node("main", "main.roze", "file");
+    tree_node_add_child(src_node, main_node);
+    tree_node_add_child(root_node, src_node);
+    let tv = treeview_widget("tv_files", root_node);
+    assert_eq_int(treeview_visible_count(tv), 1, "Collapsed root shows 1 node");
+    treeview_expand(tv, "root");
+    assert_eq_int(treeview_visible_count(tv), 2, "Expanded root shows root + src");
+    treeview_expand(tv, "src");
+    assert_eq_int(treeview_visible_count(tv), 3, "Expanded src shows all 3 nodes");
+    treeview_collapse(tv, "src");
+    assert_eq_int(treeview_visible_count(tv), 2, "Collapsed src hides main.roze");
+
+    // ScrollView
+    let tall_child = container_widget("tall_box", flex_direction_column(), list_new());
+    tall_child.bounds.width = 500.0;
+    tall_child.bounds.height = 800.0;
+    let sv = scrollview_widget("sv_main", tall_child);
+    scrollview_scroll_to(sv, 120.0, 250.0);
+    assert_approx(sv.scroll_x, 120.0, "ScrollView X scrolled");
+    assert_approx(sv.scroll_y, 250.0, "ScrollView Y scrolled");
+    assert_true(sv.show_v_scrollbar && sv.show_h_scrollbar, "Scrollbars enabled for oversized content");
+
+    // Dropdown
+    let opts = list_new();
+    list_push(opts, dropdown_option("o1", "Light", "light"));
+    list_push(opts, dropdown_option("o2", "Dark", "dark"));
+    let dd = dropdown_widget("dd_theme", opts, 0);
+    assert_eq_str(dropdown_selected_value(dd), "light", "Initial dropdown value");
+    assert_true(dropdown_select_by_value(dd, "dark"), "Dropdown selected by value");
+    assert_eq_str(dd.text, "Dark", "Dropdown label updated");
+
+    // Webview
+    let wv = webview_widget("wv_docs", "https://roze-lang.org");
+    webview_set_title(wv, "Roze Docs");
+    webview_post_message(wv, "rpc", "ping");
+    assert_eq_int(list_length(wv.webview_messages), 1, "Webview queued message");
+    webview_navigate(wv, "https://roze-lang.org/guide");
+    assert_eq_str(wv.webview_url, "https://roze-lang.org/guide", "Webview navigated");
+    webview_clear_messages(wv);
+    assert_eq_int(list_length(wv.webview_messages), 0, "Webview messages cleared");
+
+    println("SUITE 2 PASSED: DataGrid, TreeView, ScrollView, Dropdown & Webview verified.");
+}
+
+func test_suite_3_modal_focus_and_paint_tree() {
+    println("--- Suite 3: Dialog, Modal Backdrop Isolation, Focus Cycling & Paint Tree ---");
+    let win = window_widget("win_app", "App", 800.0, 600.0);
+    win.bounds = ui_rect(0.0, 0.0, 800.0, 600.0);
+
+    let btn_ok = button_widget("btn_ok", "OK", button_variant_primary());
+    btn_ok.bounds = ui_rect(20.0, 50.0, 100.0, 36.0);
+    let inp_name = text_input_widget("inp_name", "Name");
+    inp_name.bounds = ui_rect(20.0, 100.0, 180.0, 36.0);
+    let chk_opt = checkbox_widget("chk_opt", "Option", false);
+    chk_opt.bounds = ui_rect(20.0, 150.0, 120.0, 24.0);
+
+    let modal_btn = button_widget("btn_modal_confirm", "Confirm", button_variant_danger());
+    modal_btn.bounds = ui_rect(260.0, 260.0, 100.0, 36.0);
+    let modal = modal_widget("mdl_delete", "Delete?", "Are you sure?", modal_btn);
+    modal.bounds = ui_rect(200.0, 200.0, 400.0, 220.0);
+
+    window_add_child(win, btn_ok);
+    window_add_child(win, inp_name);
+    window_add_child(win, chk_opt);
+    window_add_child(win, modal);
+
+    // Focus cycling (Tab / Shift-Tab) when modal is closed
+    let fm = focus_manager_new();
+    assert_eq_str(focus_manager_next(fm, win), "btn_ok", "Tab 1 -> btn_ok");
+    assert_eq_str(focus_manager_next(fm, win), "inp_name", "Tab 2 -> inp_name");
+    assert_eq_str(focus_manager_next(fm, win), "chk_opt", "Tab 3 -> chk_opt");
+    assert_eq_str(focus_manager_next(fm, win), "btn_ok", "Tab wraps -> btn_ok");
+    assert_eq_str(focus_manager_prev(fm, win), "chk_opt", "Shift-Tab wraps -> chk_opt");
+
+    // Modal closed: clicking btn_ok hits btn_ok
+    let click_bg = ui_event_new(ui_event_mouse_click(), 40.0, 60.0, 0);
+    ui_dispatch_event_desktop(win, fm, click_bg);
+    assert_eq_int(btn_ok.click_count, 1, "Background button clicked when modal closed");
+
+    // Open Modal: clicking btn_ok coordinates is intercepted by modal backdrop!
+    modal_open(modal);
+    assert_true(modal.visible, "Modal opened");
+    let click_blocked = ui_event_new(ui_event_mouse_click(), 40.0, 60.0, 0);
+    ui_dispatch_event_desktop(win, fm, click_blocked);
+    assert_eq_int(btn_ok.click_count, 1, "Background button blocked while modal open");
+    assert_eq_str(click_blocked.target_id, "mdl_delete", "Modal backdrop intercepted click");
+
+    // Clicking modal_btn inside modal works!
+    let click_modal_btn = ui_event_new(ui_event_mouse_click(), 280.0, 270.0, 0);
+    ui_dispatch_event_desktop(win, fm, click_modal_btn);
+    assert_eq_int(modal_btn.click_count, 1, "Modal child button clicked");
+
+    // Paint command list includes window, controls, and modal backdrop
+    let cmds = ui_paint_widget_tree(win);
+    assert_true(list_length(cmds) >= 10, "Paint tree emitted commands for window, controls & modal");
+
+    modal_close(modal);
+    assert_true(!modal.visible, "Modal closed");
+
+    println("SUITE 3 PASSED: Dialog, Modal backdrop isolation, Focus cycling & Paint tree verified.");
+}
+
+func main() {
+    test_suite_1_basic_and_input_controls();
+    test_suite_2_data_and_container_controls();
+    test_suite_3_modal_focus_and_paint_tree();
+    println("ALL 3 SUITES PASSED: SPR-26-T01 DESKTOP WIDGET HIERARCHY & CONTROLS COMPLETE!");
+}

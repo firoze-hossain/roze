@@ -572,7 +572,7 @@ s1_rows = [
     [
         ("SPR-26-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 26 (W51-W52)", 20), "Desktop Widgets", "Complete Desktop Widget Hierarchy & Controls",
         "Native controls: Window, Button, TextInput, Label, Slider, CheckBox, DataGrid, TreeView, ScrollView, Dropdown, Dialog, Modal, and embedded Webview container.",
-        "JavaFX 25 Controls & Qt 6.8 Widgets", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "JavaFX 25 Controls & Qt 6.8 Widgets", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-26-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 26 (W51-W52)", 20), "Windowing System", "Multi-Window Event Loop & Sub-16ms Event Dispatch",

@@ -852,6 +852,24 @@ func datagrid_select_row(w: Widget, row_idx: int) {
     }
 }
 
+func ui_str_cmp(a: string, b: string) -> int {
+    let la = string_length(a);
+    let lb = string_length(b);
+    let min_l = la;
+    if lb < min_l { min_l = lb; }
+    let i = 0;
+    while i < min_l {
+        let ca = string_char_at(a, i);
+        let cb = string_char_at(b, i);
+        if ca < cb { return -1; }
+        if ca > cb { return 1; }
+        i = i + 1;
+    }
+    if la < lb { return -1; }
+    if la > lb { return 1; }
+    return 0;
+}
+
 func datagrid_sort_by_column(w: Widget, col_idx: int, asc: bool) {
     if w.kind == widget_kind_datagrid() {
         w.grid_sort_col = col_idx;
@@ -868,16 +886,24 @@ func datagrid_sort_by_column(w: Widget, col_idx: int, asc: bool) {
                 let c2: DataGridCell = list_get(r2.cells, col_idx);
 
                 let swap = false;
-                if asc {
-                    if c1.num_val > c2.num_val { swap = true; }
+                if c1.num_val != c2.num_val {
+                    if asc {
+                        if c1.num_val > c2.num_val { swap = true; }
+                    } else {
+                        if c1.num_val < c2.num_val { swap = true; }
+                    }
                 } else {
-                    if c1.num_val < c2.num_val { swap = true; }
+                    let cmp = ui_str_cmp(c1.text_val, c2.text_val);
+                    if asc {
+                        if cmp > 0 { swap = true; }
+                    } else {
+                        if cmp < 0 { swap = true; }
+                    }
                 }
 
                 if swap {
-                    // swap j and j+1
-                    list_remove(w.grid_rows, j);
-                    list_push(w.grid_rows, r1);
+                    list_set(w.grid_rows, j, r2);
+                    list_set(w.grid_rows, j + 1, r1);
                 }
                 j = j + 1;
             }
@@ -2495,4 +2521,530 @@ func rx_bind_widget(rt: ReactiveRuntime, w: Widget, update_fn: func(Widget) -> v
     e.node_id = nid;
     rx_run_observer(rt, nid);
     return e;
+}
+
+// ==============================================================================
+// SECTION 12: SPR-26-T01 — Complete Desktop Widget Hierarchy & Controls
+// ==============================================================================
+
+// --- 1. Window Helpers ---
+func window_set_title(w: Widget, title: string) {
+    if w.kind == widget_kind_window() {
+        w.text = title;
+    }
+}
+
+func window_resize(w: Widget, width: float, height: float) {
+    if w.kind == widget_kind_window() {
+        w.bounds.width = width;
+        w.bounds.height = height;
+        w.flex_style.width = width;
+        w.flex_style.height = height;
+    }
+}
+
+func window_close(w: Widget) {
+    if w.kind == widget_kind_window() {
+        w.visible = false;
+    }
+}
+
+func window_add_child(win: Widget, child: Widget) {
+    widget_add_child(win, child);
+}
+
+// --- 2. TextInput Editing & Password Mode ---
+func text_input_password(id: string, placeholder: string) -> Widget {
+    let w = text_input_widget(id, placeholder);
+    w.is_password = true;
+    return w;
+}
+
+func text_input_move_cursor(w: Widget, pos: int) {
+    if w.kind == widget_kind_text_input() {
+        let len = string_length(w.text);
+        if pos < 0 {
+            w.cursor_pos = 0;
+        } else if pos > len {
+            w.cursor_pos = len;
+        } else {
+            w.cursor_pos = pos;
+        }
+    }
+}
+
+func text_input_insert(w: Widget, ins: string) {
+    if w.kind == widget_kind_text_input() && w.enabled {
+        let len = string_length(w.text);
+        let pos = w.cursor_pos;
+        if pos < 0 { pos = 0; }
+        if pos > len { pos = len; }
+        let left = string_substring(w.text, 0, pos);
+        let right = string_substring(w.text, pos, len);
+        w.text = left + ins + right;
+        w.cursor_pos = pos + string_length(ins);
+    }
+}
+
+func text_input_backspace(w: Widget) {
+    if w.kind == widget_kind_text_input() && w.enabled {
+        let len = string_length(w.text);
+        let pos = w.cursor_pos;
+        if pos > 0 && pos <= len {
+            let left = string_substring(w.text, 0, pos - 1);
+            let right = string_substring(w.text, pos, len);
+            w.text = left + right;
+            w.cursor_pos = pos - 1;
+        }
+    }
+}
+
+func text_input_clear(w: Widget) {
+    if w.kind == widget_kind_text_input() {
+        w.text = "";
+        w.cursor_pos = 0;
+    }
+}
+
+func text_input_display_text(w: Widget) -> string {
+    if w.kind != widget_kind_text_input() {
+        return w.text;
+    }
+    if string_length(w.text) == 0 {
+        return w.placeholder;
+    }
+    if w.is_password {
+        let masked = "";
+        let i = 0;
+        let n = string_length(w.text);
+        while i < n {
+            masked = masked + "*";
+            i = i + 1;
+        }
+        return masked;
+    }
+    return w.text;
+}
+
+// --- 3. Slider Step Snapping & Pointer Mapping ---
+func slider_set_step(w: Widget, step: float) {
+    if w.kind == widget_kind_slider() && step >= 0.0 {
+        w.slider_step = step;
+    }
+}
+
+func slider_set_val_snapped(w: Widget, v: float) {
+    if w.kind == widget_kind_slider() {
+        let clamped = ui_clamp(v, w.slider_min, w.slider_max);
+        if w.slider_step > 0.0 {
+            let steps_f = (clamped - w.slider_min) / w.slider_step;
+            let rounded_i = ui_float_to_int(steps_f + 0.5);
+            clamped = ui_clamp(w.slider_min + (rounded_i * 1.0) * w.slider_step, w.slider_min, w.slider_max);
+        }
+        w.slider_val = clamped;
+        w.text = to_string(w.slider_val);
+    }
+}
+
+func slider_set_from_pointer_x(w: Widget, px: float) {
+    if w.kind == widget_kind_slider() && w.enabled && w.bounds.width > 0.0 {
+        let ratio = ui_clamp((px - w.bounds.x) / w.bounds.width, 0.0, 1.0);
+        let raw_v = w.slider_min + ratio * (w.slider_max - w.slider_min);
+        slider_set_val_snapped(w, raw_v);
+    }
+}
+
+// --- 4. CheckBox Tri-State ---
+func checkbox_set_indeterminate(w: Widget, ind: bool) {
+    if w.kind == widget_kind_checkbox() {
+        w.is_indeterminate = ind;
+    }
+}
+
+func checkbox_toggle_tri_state(w: Widget) {
+    if w.kind == widget_kind_checkbox() && w.enabled {
+        w.is_indeterminate = false;
+        w.is_checked = !w.is_checked;
+    }
+}
+
+// --- 5. DataGrid Cell Helpers ---
+func datagrid_get_cell(w: Widget, row_idx: int, col_idx: int) -> DataGridCell {
+    let row: DataGridRow = list_get(w.grid_rows, row_idx);
+    let cell: DataGridCell = list_get(row.cells, col_idx);
+    return cell;
+}
+
+func datagrid_cell_text(w: Widget, row_idx: int, col_idx: int) -> string {
+    let cell = datagrid_get_cell(w, row_idx, col_idx);
+    return cell.text_val;
+}
+
+// --- 6. TreeView Expand / Collapse / Lookup / Visible Count ---
+func treeview_find_in_node(node: TreeNode, target_id: string) -> TreeNode {
+    if node.id == target_id {
+        return node;
+    }
+    let i = 0;
+    let n = list_length(node.children);
+    while i < n {
+        let ch: TreeNode = list_get(node.children, i);
+        let found = treeview_find_in_node(ch, target_id);
+        if found != null {
+            return found;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func treeview_find_node(w: Widget, node_id: string) -> TreeNode {
+    if w.kind == widget_kind_treeview() && w.tree_root != null {
+        return treeview_find_in_node(w.tree_root, node_id);
+    }
+    return null;
+}
+
+func treeview_expand(w: Widget, node_id: string) {
+    let n = treeview_find_node(w, node_id);
+    if n != null {
+        n.expanded = true;
+    }
+}
+
+func treeview_collapse(w: Widget, node_id: string) {
+    let n = treeview_find_node(w, node_id);
+    if n != null {
+        n.expanded = false;
+    }
+}
+
+func treeview_toggle(w: Widget, node_id: string) {
+    let n = treeview_find_node(w, node_id);
+    if n != null {
+        n.expanded = !n.expanded;
+    }
+}
+
+func treeview_count_visible_node(node: TreeNode) -> int {
+    let total = 1;
+    if node.expanded {
+        let i = 0;
+        let n = list_length(node.children);
+        while i < n {
+            let ch: TreeNode = list_get(node.children, i);
+            total = total + treeview_count_visible_node(ch);
+            i = i + 1;
+        }
+    }
+    return total;
+}
+
+func treeview_visible_count(w: Widget) -> int {
+    if w.kind == widget_kind_treeview() && w.tree_root != null {
+        return treeview_count_visible_node(w.tree_root);
+    }
+    return 0;
+}
+
+// --- 7. ScrollView Helpers ---
+func scrollview_update_scrollbars(w: Widget) {
+    if w.kind == widget_kind_scrollview() {
+        w.show_v_scrollbar = w.content_h > w.bounds.height;
+        w.show_h_scrollbar = w.content_w > w.bounds.width;
+    }
+}
+
+func scrollview_scroll_to(w: Widget, x: float, y: float) {
+    if w.kind == widget_kind_scrollview() {
+        let max_x = ui_max(0.0, w.content_w - w.bounds.width);
+        let max_y = ui_max(0.0, w.content_h - w.bounds.height);
+        w.scroll_x = ui_clamp(x, 0.0, max_x);
+        w.scroll_y = ui_clamp(y, 0.0, max_y);
+        scrollview_update_scrollbars(w);
+    }
+}
+
+// --- 8. Dropdown Helpers ---
+func dropdown_selected_value(w: Widget) -> string {
+    if w.kind == widget_kind_dropdown() && w.dropdown_selected_idx >= 0 && w.dropdown_selected_idx < list_length(w.dropdown_items) {
+        let opt: DropdownOption = list_get(w.dropdown_items, w.dropdown_selected_idx);
+        return opt.val;
+    }
+    return "";
+}
+
+func dropdown_select_by_value(w: Widget, val: string) -> bool {
+    if w.kind == widget_kind_dropdown() {
+        let i = 0;
+        let n = list_length(w.dropdown_items);
+        while i < n {
+            let opt: DropdownOption = list_get(w.dropdown_items, i);
+            if opt.val == val {
+                dropdown_select(w, i);
+                return true;
+            }
+            i = i + 1;
+        }
+    }
+    return false;
+}
+
+func dropdown_close(w: Widget) {
+    if w.kind == widget_kind_dropdown() {
+        w.dropdown_is_open = false;
+    }
+}
+
+// --- 9. Modal Control & Backdrop Isolation ---
+func modal_widget(id: string, title: string, message: string, content: Widget) -> Widget {
+    let w = dialog_widget(id, title, message);
+    w.dialog_is_modal = true;
+    w.dialog_backdrop_alpha = 0.55;
+    w.visible = false;
+    if content != null {
+        widget_add_child(w, content);
+    }
+    return w;
+}
+
+func modal_open(w: Widget) {
+    if w.kind == widget_kind_dialog() {
+        w.dialog_result = dialog_result_pending();
+        w.visible = true;
+    }
+}
+
+func modal_close(w: Widget) {
+    if w.kind == widget_kind_dialog() {
+        w.visible = false;
+    }
+}
+
+func ui_find_active_modal(root: Widget) -> Widget {
+    if !root.visible {
+        return null;
+    }
+    let count = list_length(root.children);
+    let i = count - 1;
+    while i >= 0 {
+        let ch: Widget = list_get(root.children, i);
+        let found = ui_find_active_modal(ch);
+        if found != null {
+            return found;
+        }
+        i = i - 1;
+    }
+    if root.kind == widget_kind_dialog() && root.dialog_is_modal && root.visible {
+        return root;
+    }
+    return null;
+}
+
+func ui_hit_test_modal_aware(root: Widget, px: float, py: float) -> Widget {
+    let active_modal = ui_find_active_modal(root);
+    if active_modal != null {
+        let hit_in_modal = ui_hit_test(active_modal, px, py);
+        if hit_in_modal != null {
+            return hit_in_modal;
+        }
+        return active_modal;
+    }
+    return ui_hit_test(root, px, py);
+}
+
+func ui_dispatch_event_desktop(root: Widget, fm: UiFocusManager, evt: UiEvent) -> bool {
+    let hit = ui_hit_test_modal_aware(root, evt.mouse_x, evt.mouse_y);
+    if hit == null {
+        return false;
+    }
+    evt.target_id = hit.id;
+    if evt.kind == ui_event_mouse_click() {
+        if widget_is_focusable(hit) {
+            focus_manager_set(fm, root, hit.id);
+        }
+        if hit.kind == widget_kind_button() {
+            button_click(hit);
+            evt.handled = true;
+            return true;
+        } else if hit.kind == widget_kind_checkbox() {
+            checkbox_toggle_tri_state(hit);
+            evt.handled = true;
+            return true;
+        } else if hit.kind == widget_kind_dropdown() {
+            dropdown_toggle(hit);
+            evt.handled = true;
+            return true;
+        } else if hit.kind == widget_kind_slider() {
+            slider_set_from_pointer_x(hit, evt.mouse_x);
+            evt.handled = true;
+            return true;
+        } else if hit.kind == widget_kind_dialog() && hit.dialog_is_modal {
+            evt.handled = true;
+            return true;
+        }
+    } else if evt.kind == ui_event_mouse_scroll() {
+        if hit.kind == widget_kind_scrollview() {
+            scrollview_scroll_by(hit, 0.0, evt.delta);
+            scrollview_update_scrollbars(hit);
+            evt.handled = true;
+            return true;
+        }
+    }
+    return true;
+}
+
+// --- 10. Webview Helpers ---
+func webview_navigate(w: Widget, url: string) {
+    if w.kind == widget_kind_webview() {
+        w.webview_url = url;
+    }
+}
+
+func webview_set_title(w: Widget, title: string) {
+    if w.kind == widget_kind_webview() {
+        w.webview_title = title;
+    }
+}
+
+func webview_clear_messages(w: Widget) {
+    if w.kind == widget_kind_webview() {
+        w.webview_messages = list_new();
+    }
+}
+
+// --- 11. Focus Manager Tab / Shift-Tab Cycling ---
+func focus_manager_collect_recursive(w: Widget, out: list) {
+    if !w.visible {
+        return;
+    }
+    if widget_is_focusable(w) {
+        list_push(out, w);
+    }
+    let i = 0;
+    let n = list_length(w.children);
+    while i < n {
+        let ch: Widget = list_get(w.children, i);
+        focus_manager_collect_recursive(ch, out);
+        i = i + 1;
+    }
+}
+
+func focus_manager_next(fm: UiFocusManager, root: Widget) -> string {
+    let widgets = list_new();
+    focus_manager_collect_recursive(root, widgets);
+    let n = list_length(widgets);
+    fm.focusable_count = n;
+    if n == 0 {
+        return "";
+    }
+    let cur_idx = -1;
+    let i = 0;
+    while i < n {
+        let item: Widget = list_get(widgets, i);
+        if item.id == fm.focused_id {
+            cur_idx = i;
+        }
+        i = i + 1;
+    }
+    let next_idx = cur_idx + 1;
+    if next_idx >= n {
+        next_idx = 0;
+    }
+    let target_w: Widget = list_get(widgets, next_idx);
+    focus_manager_set(fm, root, target_w.id);
+    return target_w.id;
+}
+
+func focus_manager_prev(fm: UiFocusManager, root: Widget) -> string {
+    let widgets = list_new();
+    focus_manager_collect_recursive(root, widgets);
+    let n = list_length(widgets);
+    fm.focusable_count = n;
+    if n == 0 {
+        return "";
+    }
+    let cur_idx = 0;
+    let i = 0;
+    while i < n {
+        let item: Widget = list_get(widgets, i);
+        if item.id == fm.focused_id {
+            cur_idx = i;
+        }
+        i = i + 1;
+    }
+    let prev_idx = cur_idx - 1;
+    if prev_idx < 0 {
+        prev_idx = n - 1;
+    }
+    let target_w: Widget = list_get(widgets, prev_idx);
+    focus_manager_set(fm, root, target_w.id);
+    return target_w.id;
+}
+
+// --- 12. Desktop Widget Paint List Emitter ---
+func paint_cmd_rect() -> int { return 1; }
+func paint_cmd_text() -> int { return 2; }
+func paint_cmd_clip_push() -> int { return 3; }
+func paint_cmd_clip_pop() -> int { return 4; }
+
+class UiPaintCommand {
+    cmd_kind: int,
+    widget_id: string,
+    rect: UiRect,
+    color: UiColor,
+    text: string
+}
+
+func ui_paint_collect(w: Widget, out: list) {
+    if !w.visible {
+        return;
+    }
+    list_push(out, new UiPaintCommand(paint_cmd_rect(), w.id, w.bounds, w.style.bg_color, ""));
+
+    let k = w.kind;
+    if k == widget_kind_window() {
+        let titlebar = ui_rect(w.bounds.x, w.bounds.y, w.bounds.width, 32.0);
+        list_push(out, new UiPaintCommand(paint_cmd_rect(), w.id + ":titlebar", titlebar, ui_color_rgb(30, 41, 59), ""));
+        list_push(out, new UiPaintCommand(paint_cmd_text(), w.id + ":title", titlebar, ui_color_rgb(255, 255, 255), w.text));
+    } else if k == widget_kind_button() || k == widget_kind_label() || k == widget_kind_checkbox() || k == widget_kind_dropdown() {
+        list_push(out, new UiPaintCommand(paint_cmd_text(), w.id + ":label", w.bounds, w.style.text_color, w.text));
+    } else if k == widget_kind_text_input() {
+        list_push(out, new UiPaintCommand(paint_cmd_text(), w.id + ":input", w.bounds, w.style.text_color, text_input_display_text(w)));
+    } else if k == widget_kind_slider() {
+        let span = ui_max(0.0001, w.slider_max - w.slider_min);
+        let pct = ui_clamp((w.slider_val - w.slider_min) / span, 0.0, 1.0);
+        let fill_rect = ui_rect(w.bounds.x, w.bounds.y + 8.0, w.bounds.width * pct, 8.0);
+        list_push(out, new UiPaintCommand(paint_cmd_rect(), w.id + ":fill", fill_rect, ui_color_rgb(59, 130, 246), ""));
+    } else if k == widget_kind_dialog() {
+        if w.dialog_is_modal {
+            let backdrop = ui_rect(0.0, 0.0, 1920.0, 1080.0);
+            list_push(out, new UiPaintCommand(paint_cmd_rect(), w.id + ":backdrop", backdrop, ui_color(0, 0, 0, 140), ""));
+        }
+        list_push(out, new UiPaintCommand(paint_cmd_text(), w.id + ":title", w.bounds, w.style.text_color, w.dialog_title));
+    } else if k == widget_kind_webview() {
+        list_push(out, new UiPaintCommand(paint_cmd_text(), w.id + ":url", w.bounds, w.style.text_color, w.webview_url));
+    }
+
+    if k == widget_kind_scrollview() {
+        list_push(out, new UiPaintCommand(paint_cmd_clip_push(), w.id + ":clip", w.bounds, w.style.bg_color, ""));
+    }
+
+    let i = 0;
+    let n = list_length(w.children);
+    while i < n {
+        let ch: Widget = list_get(w.children, i);
+        ui_paint_collect(ch, out);
+        i = i + 1;
+    }
+
+    if k == widget_kind_scrollview() {
+        list_push(out, new UiPaintCommand(paint_cmd_clip_pop(), w.id + ":clip_end", w.bounds, w.style.bg_color, ""));
+    }
+}
+
+func ui_paint_widget_tree(root: Widget) -> list {
+    let out = list_new();
+    ui_paint_collect(root, out);
+    return out;
 }

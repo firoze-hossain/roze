@@ -6218,6 +6218,22 @@ fn native_spr25_reactivity_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr26_desktop_widgets_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr26_desktop_widgets.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr26_desktop_widgets.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr26_desktop_widgets_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Window, Label, Button, TextInput, Slider & CheckBox verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: DataGrid, TreeView, ScrollView, Dropdown & Webview verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Dialog, Modal backdrop isolation, Focus cycling & Paint tree verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-26-T01 DESKTOP WIDGET HIERARCHY & CONTROLS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

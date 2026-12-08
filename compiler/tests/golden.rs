@@ -3158,6 +3158,17 @@ fn spr25_reactivity_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr26_desktop_widgets_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr26_desktop_widgets.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Window, Label, Button, TextInput, Slider & CheckBox verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: DataGrid, TreeView, ScrollView, Dropdown & Webview verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Dialog, Modal backdrop isolation, Focus cycling & Paint tree verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-26-T01 DESKTOP WIDGET HIERARCHY & CONTROLS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

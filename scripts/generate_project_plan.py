@@ -582,7 +582,7 @@ s1_rows = [
     [
         ("SPR-27-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "WASM Codegen", "Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter",
         "Pure Roze binary encoder emitting standard WASM bytecode: Type, Function, Table, Memory, Global, Export, and Code sections with custom linear memory allocator.",
-        "Rust wasm-pack & Go WebAssembly Target", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Rust wasm-pack & Go WebAssembly Target", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-27-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "Serverless Cloud", "WASI 0.2 Component Model & Edge Cloud Workers",

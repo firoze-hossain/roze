@@ -110,7 +110,7 @@ Phase 8: 100% Self-Hosted Compiler & Universal Production Release (Sprints 29-32
 | **SPR-25-T03** | Phase 7, Sprint 25 | Reactivity System | Fine-Grained Reactive Signals (State, Computed, Effect)| SolidJS Signals / SwiftUI State | P1 - High | **Completed** |
 | **SPR-26-T01** | Phase 7, Sprint 26 | Desktop Widgets | Complete Desktop Widget Hierarchy & Controls | JavaFX 25 Controls / Qt 6.8 | P0 - Critical | **Completed** |
 | **SPR-26-T02** | Phase 7, Sprint 26 | Windowing System | Multi-Window Event Loop & Sub-16ms Frame Dispatch | GLFW / SDL2 / Qt Abstraction | P0 - Critical | **Completed** |
-| **SPR-27-T01** | Phase 7, Sprint 27 | WASM Codegen | Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter | Rust wasm-pack / Go WASM | P0 - Critical | **Planned** |
+| **SPR-27-T01** | Phase 7, Sprint 27 | WASM Codegen | Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter | Rust wasm-pack / Go WASM | P0 - Critical | **Completed** |
 | **SPR-27-T02** | Phase 7, Sprint 27 | Serverless Cloud | WASI 0.2 Component Model & Edge Cloud Workers | Bytecode Alliance WASI 0.2 | P0 - Critical | **Planned** |
 | **SPR-27-T03** | Phase 7, Sprint 27 | Web Interop | roze-bindgen: TypeScript/ESM Bridge & WebGL Context | wasm-bindgen & Emscripten WebGL | P1 - High | **Planned** |
 | **SPR-28-T01** | Phase 7, Sprint 28 | Milestone Gate | **Gate G7: Desktop UI & WebAssembly Gate** | JavaFX / Tauri / WASI Gate | P0 - Critical | **Planned** |

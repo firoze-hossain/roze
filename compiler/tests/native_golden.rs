@@ -6250,6 +6250,22 @@ fn native_spr26_windowing_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr27_wasm_codegen_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr27_wasm_codegen.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr27_wasm_codegen.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr27_wasm_codegen_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: All WASM 1.0 MVP sections emitted & structurally validated."));
+    assert!(stdout.contains("SUITE 2 PASSED: Import, Start, Data sections & signed LEB128 verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Free-list, coalescing & realloc linear allocator verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-27-T01 WASM 1.0 MVP BYTECODE EMITTER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

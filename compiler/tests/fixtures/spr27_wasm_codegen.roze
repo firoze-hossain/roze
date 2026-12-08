@@ -1,0 +1,140 @@
+import "roze-wasm.core";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func list_has_int(xs: list, target: int) -> bool {
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let v: int = list_get(xs, i);
+        if v == target { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+func test_suite_1_all_mvp_sections_and_allocator_binary() {
+    println("--- Suite 1: WASM 1.0 MVP Sections (Type, Function, Table, Memory, Global, Export, Element, Code) ---");
+    let bytes = wasm_emit_allocator_mvp_module();
+    let summary = wasm_inspect_binary(bytes);
+
+    assert_true(summary.valid_magic, "Valid \\0asm magic & exact section framing");
+    assert_eq_int(summary.version, 1, "WASM 1.0 MVP version = 1");
+    assert_true(list_has_int(summary.section_ids, 1), "Type section (1) present");
+    assert_true(list_has_int(summary.section_ids, 3), "Function section (3) present");
+    assert_true(list_has_int(summary.section_ids, 4), "Table section (4) present");
+    assert_true(list_has_int(summary.section_ids, 5), "Memory section (5) present");
+    assert_true(list_has_int(summary.section_ids, 6), "Global section (6) present");
+    assert_true(list_has_int(summary.section_ids, 7), "Export section (7) present");
+    assert_true(list_has_int(summary.section_ids, 9), "Element section (9) present");
+    assert_true(list_has_int(summary.section_ids, 10), "Code section (10) present");
+    assert_true(summary.total_bytes >= 80, "Emitted complete WASM MVP module bytes");
+
+    println("SUITE 1 PASSED: All WASM 1.0 MVP sections emitted & structurally validated.");
+}
+
+func test_suite_2_imports_data_start_and_leb128() {
+    println("--- Suite 2: Import, Start, Data Sections, Control Flow & Signed LEB128 ---");
+    // Signed LEB128 checks
+    let s_pos = leb128_encode_s32(624485); // 0xE5 0x8E 0x26 -> 3 bytes
+    assert_eq_int(list_length(s_pos), 3, "Positive LEB128 624485 = 3 bytes");
+    let s_neg = leb128_encode_s32(0 - 8); // -8 -> 0x78 (120)
+    assert_eq_int(list_length(s_neg), 1, "Signed LEB128 -8 = 1 byte");
+    let s_neg_b: int = list_get(s_neg, 0);
+    assert_eq_int(s_neg_b, 120, "Signed LEB128 -8 = 0x78");
+
+    let m = wasm_mvp_module_new();
+    // Type 0: (i32) -> ()
+    let p_log = list_new();
+    list_push(p_log, wasm_valtype_i32());
+    let t_log = wasm_mvp_add_type(m, p_log, list_new());
+    // Type 1: () -> ()
+    let t_void = wasm_mvp_add_type(m, list_new(), list_new());
+
+    // Import env.log_i32 (func index 0)
+    wasm_mvp_add_import_func(m, "env", "log_i32", t_log);
+
+    // Defined func 1 (_start): loads i32 from addr 1024 and calls env.log_i32
+    let f_start = wasm_mvp_func_new(t_void);
+    wasm_mvp_func_emit_op(f_start, wasm_op_s32(op_i32_const(), 1024));
+    wasm_mvp_func_emit_op(f_start, wasm_op_mem(op_i32_load(), 2, 0));
+    wasm_mvp_func_emit_op(f_start, wasm_op_u32(op_call(), 0));
+    let idx_start = wasm_mvp_add_func(m, f_start);
+    assert_eq_int(idx_start, 1, "Defined func index accounts for 1 import");
+
+    m.start_func = idx_start;
+    wasm_mvp_add_export(m, "_start", 0, idx_start);
+
+    // Data segment at offset 1024: [42, 0, 0, 0]
+    let seg = list_new();
+    list_push(seg, 42);
+    list_push(seg, 0);
+    list_push(seg, 0);
+    list_push(seg, 0);
+    wasm_mvp_add_data(m, 1024, seg);
+
+    let bin = wasm_mvp_emit(m);
+    let summary = wasm_inspect_binary(bin);
+    assert_true(summary.valid_magic, "Module with Import, Start & Data has valid framing");
+    assert_true(list_has_int(summary.section_ids, 2), "Import section (2) present");
+    assert_true(list_has_int(summary.section_ids, 8), "Start section (8) present");
+    assert_true(list_has_int(summary.section_ids, 11), "Data section (11) present");
+
+    println("SUITE 2 PASSED: Import, Start, Data sections & signed LEB128 verified.");
+}
+
+func test_suite_3_free_list_coalescing_allocator() {
+    println("--- Suite 3: Custom Linear Memory Free-List & Coalescing Allocator ---");
+    let heap = wasm_heap_new(1, 1024);
+
+    let p1 = wasm_heap_alloc(heap, 20); // aligned to 24 @ 1024
+    let p2 = wasm_heap_alloc(heap, 32); // @ 1048
+    let p3 = wasm_heap_alloc(heap, 16); // @ 1080
+    assert_eq_int(p1, 1024, "First allocation at heap_base 1024");
+    assert_eq_int(p2, 1048, "8-byte aligned second allocation at 1048");
+    assert_eq_int(p3, 1080, "Third allocation at 1080");
+
+    // Write & read through linear memory
+    wasm_mem_write_u32(heap.mem, p1, 123456);
+    assert_eq_int(wasm_mem_read_u32(heap.mem, p1), 123456, "Linear memory u32 read/write");
+
+    // Free p1 and p2 -> adjacent blocks coalesce into 56-byte free block!
+    assert_true(wasm_heap_free(heap, p1), "Freed p1");
+    assert_true(wasm_heap_free(heap, p2), "Freed p2");
+    assert_true(heap.coalesce_count >= 1, "Adjacent free blocks coalesced");
+
+    // Allocate 48 bytes -> reuses coalesced block at 1024!
+    let p4 = wasm_heap_alloc(heap, 48);
+    assert_eq_int(p4, 1024, "Reused coalesced 56-byte free block at 1024");
+    assert_true(heap.reuse_count >= 1, "Free-list reuse tracked");
+
+    // Realloc p4 to 128 bytes preserving payload
+    wasm_mem_write_u32(heap.mem, p4, 98765);
+    let p5 = wasm_heap_realloc(heap, p4, 128);
+    assert_eq_int(wasm_mem_read_u32(heap.mem, p5), 98765, "Realloc preserved memory payload");
+
+    println("SUITE 3 PASSED: Free-list, coalescing & realloc linear allocator verified.");
+}
+
+func main() {
+    test_suite_1_all_mvp_sections_and_allocator_binary();
+    test_suite_2_imports_data_start_and_leb128();
+    test_suite_3_free_list_coalescing_allocator();
+    println("ALL 3 SUITES PASSED: SPR-27-T01 WASM 1.0 MVP BYTECODE EMITTER COMPLETE!");
+}

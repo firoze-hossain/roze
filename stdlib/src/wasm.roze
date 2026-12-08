@@ -833,3 +833,722 @@ func wasm_run_full_verification() -> WasmDiagnosticsResult {
 func wasasi_context_new() -> WasiContext {
     return wasi_context_new();
 }
+
+// ==============================================================================
+// SECTION 6: SPR-27-T01 — Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter
+// ==============================================================================
+
+func wasm_valtype_i32() -> int { return 127; }     // 0x7F
+func wasm_valtype_i64() -> int { return 126; }     // 0x7E
+func wasm_valtype_f32() -> int { return 125; }     // 0x7D
+func wasm_valtype_f64() -> int { return 124; }     // 0x7C
+func wasm_valtype_funcref() -> int { return 112; } // 0x70
+func wasm_blocktype_empty() -> int { return 64; }  // 0x40
+
+// WASM 1.0 MVP Opcodes
+func op_unreachable() -> int { return 0; }    // 0x00
+func op_nop() -> int { return 1; }            // 0x01
+func op_block() -> int { return 2; }          // 0x02
+func op_loop() -> int { return 3; }           // 0x03
+func op_if() -> int { return 4; }             // 0x04
+func op_else() -> int { return 5; }           // 0x05
+func op_end() -> int { return 11; }           // 0x0B
+func op_br() -> int { return 12; }            // 0x0C
+func op_br_if() -> int { return 13; }         // 0x0D
+func op_return() -> int { return 15; }        // 0x0F
+func op_call() -> int { return 16; }          // 0x10
+func op_call_indirect() -> int { return 17; } // 0x11
+func op_drop() -> int { return 26; }          // 0x1A
+func op_select() -> int { return 27; }        // 0x1B
+func op_local_get() -> int { return 32; }     // 0x20
+func op_local_set() -> int { return 33; }     // 0x21
+func op_local_tee() -> int { return 34; }     // 0x22
+func op_global_get() -> int { return 35; }    // 0x23
+func op_global_set() -> int { return 36; }    // 0x24
+func op_i32_load() -> int { return 40; }      // 0x28
+func op_i32_load8_u() -> int { return 45; }   // 0x2D
+func op_i32_store() -> int { return 54; }     // 0x36
+func op_i32_store8() -> int { return 58; }    // 0x3A
+func op_memory_size() -> int { return 63; }   // 0x3F
+func op_memory_grow() -> int { return 64; }   // 0x40
+func op_i32_const() -> int { return 65; }     // 0x41
+func op_i64_const() -> int { return 66; }     // 0x42
+func op_i32_eqz() -> int { return 69; }       // 0x45
+func op_i32_eq() -> int { return 70; }        // 0x46
+func op_i32_ne() -> int { return 71; }        // 0x47
+func op_i32_lt_s() -> int { return 72; }      // 0x48
+func op_i32_gt_s() -> int { return 74; }      // 0x4A
+func op_i32_le_s() -> int { return 76; }      // 0x4C
+func op_i32_ge_s() -> int { return 78; }      // 0x4E
+func op_i32_add() -> int { return 106; }      // 0x6A
+func op_i32_sub() -> int { return 107; }      // 0x6B
+func op_i32_mul() -> int { return 108; }      // 0x6C
+func op_i32_div_s() -> int { return 109; }    // 0x6D
+func op_i32_and() -> int { return 113; }      // 0x71
+func op_i32_or() -> int { return 114; }       // 0x72
+func op_i32_shl() -> int { return 116; }      // 0x74
+func op_i32_shr_u() -> int { return 118; }    // 0x76
+
+func leb128_encode_s32(val: int) -> list {
+    let out = list_new();
+    let v = val;
+    let more = true;
+    while more {
+        let byte = bit_and(v, 127);
+        v = (v - byte) / 128;
+        let sign_bit = bit_and(byte, 64);
+        if (v == 0 && sign_bit == 0) || (v == (0 - 1) && sign_bit != 0) {
+            list_push(out, byte);
+            more = false;
+        } else {
+            list_push(out, bit_or(byte, 128));
+        }
+    }
+    return out;
+}
+
+func wasm_push_bytes(dst: list, src: list) {
+    let i = 0;
+    let n = list_length(src);
+    while i < n {
+        let b: int = list_get(src, i);
+        list_push(dst, b);
+        i = i + 1;
+    }
+}
+
+func wasm_push_u32(dst: list, val: int) {
+    wasm_push_bytes(dst, leb128_encode_u32(val));
+}
+
+func wasm_push_s32(dst: list, val: int) {
+    wasm_push_bytes(dst, leb128_encode_s32(val));
+}
+
+func wasm_push_str_utf8(dst: list, s: string) {
+    let n = string_length(s);
+    wasm_push_u32(dst, n);
+    let i = 0;
+    while i < n {
+        list_push(dst, string_char_at(s, i));
+        i = i + 1;
+    }
+}
+
+func wasm_emit_section(out: list, section_id: int, payload: list) {
+    list_push(out, section_id);
+    wasm_push_u32(out, list_length(payload));
+    wasm_push_bytes(out, payload);
+}
+
+class WasmOp {
+    opcode: int,
+    imm_kind: int, // 0=none, 1=u32, 2=s32, 3=mem(align,offset), 4=call_indirect(type,table), 5=blocktype(u8)
+    imm1: int,
+    imm2: int
+}
+
+func wasm_op_0(opcode: int) -> WasmOp { return new WasmOp(opcode, 0, 0, 0); }
+func wasm_op_u32(opcode: int, v: int) -> WasmOp { return new WasmOp(opcode, 1, v, 0); }
+func wasm_op_s32(opcode: int, v: int) -> WasmOp { return new WasmOp(opcode, 2, v, 0); }
+func wasm_op_mem(opcode: int, align: int, offset: int) -> WasmOp { return new WasmOp(opcode, 3, align, offset); }
+func wasm_op_call_indirect(type_idx: int, table_idx: int) -> WasmOp { return new WasmOp(op_call_indirect(), 4, type_idx, table_idx); }
+func wasm_op_block(opcode: int, block_type: int) -> WasmOp { return new WasmOp(opcode, 5, block_type, 0); }
+
+class WasmMvpLocal {
+    count: int,
+    valtype: int
+}
+
+class WasmMvpFuncBody {
+    type_index: int,
+    locals: list, // list of WasmMvpLocal
+    ops: list     // list of WasmOp
+}
+
+func wasm_mvp_func_new(type_index: int) -> WasmMvpFuncBody {
+    return new WasmMvpFuncBody(type_index, list_new(), list_new());
+}
+
+func wasm_mvp_func_add_local(fn_body: WasmMvpFuncBody, count: int, valtype: int) {
+    list_push(fn_body.locals, new WasmMvpLocal(count, valtype));
+}
+
+func wasm_mvp_func_emit_op(fn_body: WasmMvpFuncBody, op: WasmOp) {
+    list_push(fn_body.ops, op);
+}
+
+class WasmTableDef {
+    elem_type: int,
+    initial: int,
+    has_max: bool,
+    max_size: int
+}
+
+class WasmGlobalDef {
+    valtype: int,
+    is_mutable: bool,
+    init_i32: int
+}
+
+class WasmElementSeg {
+    table_index: int,
+    offset_i32: int,
+    func_indices: list // list of int
+}
+
+class WasmDataSeg {
+    mem_index: int,
+    offset_i32: int,
+    data_bytes: list // list of int
+}
+
+class WasmMvpModule {
+    types: list,       // list of WasmFunctionSig
+    imports: list,     // list of WasmImport
+    funcs: list,       // list of WasmMvpFuncBody
+    tables: list,      // list of WasmTableDef
+    has_memory: bool,
+    mem_initial: int,
+    mem_has_max: bool,
+    mem_max: int,
+    globals: list,     // list of WasmGlobalDef
+    exports: list,     // list of WasmExport
+    start_func: int,   // -1 if none
+    elements: list,    // list of WasmElementSeg
+    data_segs: list    // list of WasmDataSeg
+}
+
+func wasm_mvp_module_new() -> WasmMvpModule {
+    return new WasmMvpModule(
+        list_new(), list_new(), list_new(), list_new(),
+        true, 1, true, 16,
+        list_new(), list_new(), 0 - 1, list_new(), list_new()
+    );
+}
+
+func wasm_mvp_add_type(m: WasmMvpModule, params: list, results: list) -> int {
+    let idx = list_length(m.types);
+    list_push(m.types, wasm_sig_new(params, results));
+    return idx;
+}
+
+func wasm_mvp_add_import_func(m: WasmMvpModule, mod_name: string, field_name: string, type_idx: int) {
+    list_push(m.imports, new WasmImport(mod_name, field_name, 0, type_idx));
+}
+
+func wasm_mvp_add_func(m: WasmMvpModule, fn_body: WasmMvpFuncBody) -> int {
+    let idx = list_length(m.imports) + list_length(m.funcs);
+    list_push(m.funcs, fn_body);
+    return idx;
+}
+
+func wasm_mvp_add_table(m: WasmMvpModule, initial: int, has_max: bool, max_size: int) -> int {
+    let idx = list_length(m.tables);
+    list_push(m.tables, new WasmTableDef(wasm_valtype_funcref(), initial, has_max, max_size));
+    return idx;
+}
+
+func wasm_mvp_add_global_i32(m: WasmMvpModule, is_mutable: bool, init_val: int) -> int {
+    let idx = list_length(m.globals);
+    list_push(m.globals, new WasmGlobalDef(wasm_valtype_i32(), is_mutable, init_val));
+    return idx;
+}
+
+func wasm_mvp_add_export(m: WasmMvpModule, name: string, kind: int, index: int) {
+    list_push(m.exports, new WasmExport(name, kind, index));
+}
+
+func wasm_mvp_add_element(m: WasmMvpModule, table_idx: int, offset_i32: int, func_indices: list) {
+    list_push(m.elements, new WasmElementSeg(table_idx, offset_i32, func_indices));
+}
+
+func wasm_mvp_add_data(m: WasmMvpModule, offset_i32: int, data_bytes: list) {
+    list_push(m.data_segs, new WasmDataSeg(0, offset_i32, data_bytes));
+}
+
+func wasm_encode_op(dst: list, op: WasmOp) {
+    list_push(dst, op.opcode);
+    if op.imm_kind == 1 {
+        wasm_push_u32(dst, op.imm1);
+    } else if op.imm_kind == 2 {
+        wasm_push_s32(dst, op.imm1);
+    } else if op.imm_kind == 3 {
+        wasm_push_u32(dst, op.imm1);
+        wasm_push_u32(dst, op.imm2);
+    } else if op.imm_kind == 4 {
+        wasm_push_u32(dst, op.imm1);
+        wasm_push_u32(dst, op.imm2);
+    } else if op.imm_kind == 5 {
+        list_push(dst, op.imm1);
+    }
+}
+
+func wasm_mvp_emit(m: WasmMvpModule) -> list {
+    let out = list_new();
+    // Magic \0asm + Version 1
+    list_push(out, 0);
+    list_push(out, 97);
+    list_push(out, 115);
+    list_push(out, 109);
+    list_push(out, 1);
+    list_push(out, 0);
+    list_push(out, 0);
+    list_push(out, 0);
+
+    // Section 1: Type
+    let n_types = list_length(m.types);
+    if n_types > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_types);
+        let i = 0;
+        while i < n_types {
+            let sig: WasmFunctionSig = list_get(m.types, i);
+            list_push(sec, 96); // 0x60
+            wasm_push_u32(sec, list_length(sig.params));
+            wasm_push_bytes(sec, sig.params);
+            wasm_push_u32(sec, list_length(sig.results));
+            wasm_push_bytes(sec, sig.results);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 1, sec);
+    }
+
+    // Section 2: Import
+    let n_imports = list_length(m.imports);
+    if n_imports > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_imports);
+        let i = 0;
+        while i < n_imports {
+            let imp: WasmImport = list_get(m.imports, i);
+            wasm_push_str_utf8(sec, imp.mod_name);
+            wasm_push_str_utf8(sec, imp.field_name);
+            list_push(sec, imp.kind);
+            wasm_push_u32(sec, imp.type_index);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 2, sec);
+    }
+
+    // Section 3: Function
+    let n_funcs = list_length(m.funcs);
+    if n_funcs > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_funcs);
+        let i = 0;
+        while i < n_funcs {
+            let fb: WasmMvpFuncBody = list_get(m.funcs, i);
+            wasm_push_u32(sec, fb.type_index);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 3, sec);
+    }
+
+    // Section 4: Table
+    let n_tables = list_length(m.tables);
+    if n_tables > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_tables);
+        let i = 0;
+        while i < n_tables {
+            let td: WasmTableDef = list_get(m.tables, i);
+            list_push(sec, td.elem_type);
+            if td.has_max {
+                list_push(sec, 1);
+                wasm_push_u32(sec, td.initial);
+                wasm_push_u32(sec, td.max_size);
+            } else {
+                list_push(sec, 0);
+                wasm_push_u32(sec, td.initial);
+            }
+            i = i + 1;
+        }
+        wasm_emit_section(out, 4, sec);
+    }
+
+    // Section 5: Memory
+    if m.has_memory {
+        let sec = list_new();
+        wasm_push_u32(sec, 1);
+        if m.mem_has_max {
+            list_push(sec, 1);
+            wasm_push_u32(sec, m.mem_initial);
+            wasm_push_u32(sec, m.mem_max);
+        } else {
+            list_push(sec, 0);
+            wasm_push_u32(sec, m.mem_initial);
+        }
+        wasm_emit_section(out, 5, sec);
+    }
+
+    // Section 6: Global
+    let n_globals = list_length(m.globals);
+    if n_globals > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_globals);
+        let i = 0;
+        while i < n_globals {
+            let g: WasmGlobalDef = list_get(m.globals, i);
+            list_push(sec, g.valtype);
+            if g.is_mutable { list_push(sec, 1); } else { list_push(sec, 0); }
+            list_push(sec, op_i32_const());
+            wasm_push_s32(sec, g.init_i32);
+            list_push(sec, op_end());
+            i = i + 1;
+        }
+        wasm_emit_section(out, 6, sec);
+    }
+
+    // Section 7: Export
+    let n_exports = list_length(m.exports);
+    if n_exports > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_exports);
+        let i = 0;
+        while i < n_exports {
+            let ex: WasmExport = list_get(m.exports, i);
+            wasm_push_str_utf8(sec, ex.name);
+            list_push(sec, ex.kind);
+            wasm_push_u32(sec, ex.index);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 7, sec);
+    }
+
+    // Section 8: Start
+    if m.start_func >= 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, m.start_func);
+        wasm_emit_section(out, 8, sec);
+    }
+
+    // Section 9: Element
+    let n_elems = list_length(m.elements);
+    if n_elems > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_elems);
+        let i = 0;
+        while i < n_elems {
+            let el: WasmElementSeg = list_get(m.elements, i);
+            wasm_push_u32(sec, el.table_index);
+            list_push(sec, op_i32_const());
+            wasm_push_s32(sec, el.offset_i32);
+            list_push(sec, op_end());
+            let nf = list_length(el.func_indices);
+            wasm_push_u32(sec, nf);
+            let j = 0;
+            while j < nf {
+                let fidx: int = list_get(el.func_indices, j);
+                wasm_push_u32(sec, fidx);
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        wasm_emit_section(out, 9, sec);
+    }
+
+    // Section 10: Code
+    if n_funcs > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_funcs);
+        let i = 0;
+        while i < n_funcs {
+            let fb: WasmMvpFuncBody = list_get(m.funcs, i);
+            let body_bytes = list_new();
+            let n_locals = list_length(fb.locals);
+            wasm_push_u32(body_bytes, n_locals);
+            let li = 0;
+            while li < n_locals {
+                let loc: WasmMvpLocal = list_get(fb.locals, li);
+                wasm_push_u32(body_bytes, loc.count);
+                list_push(body_bytes, loc.valtype);
+                li = li + 1;
+            }
+            let n_ops = list_length(fb.ops);
+            let oi = 0;
+            while oi < n_ops {
+                let op: WasmOp = list_get(fb.ops, oi);
+                wasm_encode_op(body_bytes, op);
+                oi = oi + 1;
+            }
+            list_push(body_bytes, op_end());
+            wasm_push_u32(sec, list_length(body_bytes));
+            wasm_push_bytes(sec, body_bytes);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 10, sec);
+    }
+
+    // Section 11: Data
+    let n_data = list_length(m.data_segs);
+    if n_data > 0 {
+        let sec = list_new();
+        wasm_push_u32(sec, n_data);
+        let i = 0;
+        while i < n_data {
+            let ds: WasmDataSeg = list_get(m.data_segs, i);
+            wasm_push_u32(sec, ds.mem_index);
+            list_push(sec, op_i32_const());
+            wasm_push_s32(sec, ds.offset_i32);
+            list_push(sec, op_end());
+            wasm_push_u32(sec, list_length(ds.data_bytes));
+            wasm_push_bytes(sec, ds.data_bytes);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 11, sec);
+    }
+
+    return out;
+}
+
+// --- WASM Binary Section Inspector ---
+class WasmSectionSummary {
+    valid_magic: bool,
+    version: int,
+    section_ids: list,   // list of int
+    section_sizes: list, // list of int
+    total_bytes: int
+}
+
+func wasm_inspect_binary(bytes: list) -> WasmSectionSummary {
+    let total = list_length(bytes);
+    if total < 8 {
+        return new WasmSectionSummary(false, 0, list_new(), list_new(), total);
+    }
+    let b0: int = list_get(bytes, 0);
+    let b1: int = list_get(bytes, 1);
+    let b2: int = list_get(bytes, 2);
+    let b3: int = list_get(bytes, 3);
+    let valid_magic = (b0 == 0 && b1 == 97 && b2 == 115 && b3 == 109);
+    let v0: int = list_get(bytes, 4);
+    let v1: int = list_get(bytes, 5);
+    let v2: int = list_get(bytes, 6);
+    let v3: int = list_get(bytes, 7);
+    let version = v0 + v1 * 256 + v2 * 65536 + v3 * 16777216;
+
+    let ids = list_new();
+    let sizes = list_new();
+    let pos = 8;
+    while pos < total {
+        let sec_id: int = list_get(bytes, pos);
+        pos = pos + 1;
+        let sec_len = 0;
+        let shift = 0;
+        let reading = true;
+        while reading && pos < total {
+            let lb: int = list_get(bytes, pos);
+            pos = pos + 1;
+            sec_len = bit_or(sec_len, bit_shl(bit_and(lb, 127), shift));
+            shift = shift + 7;
+            if bit_and(lb, 128) == 0 {
+                reading = false;
+            }
+        }
+        list_push(ids, sec_id);
+        list_push(sizes, sec_len);
+        pos = pos + sec_len;
+    }
+    return new WasmSectionSummary(valid_magic && pos == total, version, ids, sizes, total);
+}
+
+// --- Free-List & Coalescing Custom Linear Memory Allocator ---
+class WasmHeapBlock {
+    offset: int,
+    size: int,
+    is_free: bool
+}
+
+class WasmHeapAllocator {
+    mem: WasmMemoryBuffer,
+    heap_base: int,
+    heap_limit: int,
+    blocks: list, // list of WasmHeapBlock ordered by offset
+    alloc_count: int,
+    free_count: int,
+    reuse_count: int,
+    coalesce_count: int
+}
+
+func wasm_heap_new(pages: int, heap_base: int) -> WasmHeapAllocator {
+    let mem = wasm_memory_new(pages);
+    let limit = pages * 65536;
+    let blocks = list_new();
+    list_push(blocks, new WasmHeapBlock(heap_base, limit - heap_base, true));
+    return new WasmHeapAllocator(mem, heap_base, limit, blocks, 0, 0, 0, 0);
+}
+
+func wasm_heap_alloc(h: WasmHeapAllocator, size: int) -> int {
+    let aligned = ((size + 7) / 8) * 8;
+    if aligned < 8 { aligned = 8; }
+    let i = 0;
+    let n = list_length(h.blocks);
+    while i < n {
+        let blk: WasmHeapBlock = list_get(h.blocks, i);
+        if blk.is_free && blk.size >= aligned {
+            let ptr = blk.offset;
+            if h.alloc_count > 0 && blk.offset < h.heap_limit {
+                // Track if reusing a previously freed block
+                if i < n - 1 {
+                    h.reuse_count = h.reuse_count + 1;
+                }
+            }
+            let rem = blk.size - aligned;
+            blk.size = aligned;
+            blk.is_free = false;
+            if rem >= 16 {
+                let tail = new WasmHeapBlock(ptr + aligned, rem, true);
+                // Insert tail after i
+                let updated = list_new();
+                let j = 0;
+                while j < n {
+                    let cur: WasmHeapBlock = list_get(h.blocks, j);
+                    list_push(updated, cur);
+                    if j == i {
+                        list_push(updated, tail);
+                    }
+                    j = j + 1;
+                }
+                h.blocks = updated;
+            }
+            h.alloc_count = h.alloc_count + 1;
+            return ptr;
+        }
+        i = i + 1;
+    }
+    // Grow linear memory if out of free space
+    let grow_pages = (aligned + 65535) / 65536;
+    let old_limit = h.heap_limit;
+    wasm_memory_grow(h.mem, grow_pages);
+    h.heap_limit = h.heap_limit + grow_pages * 65536;
+    list_push(h.blocks, new WasmHeapBlock(old_limit, grow_pages * 65536, true));
+    return wasm_heap_alloc(h, aligned);
+}
+
+func wasm_heap_coalesce(h: WasmHeapAllocator) {
+    let merged = list_new();
+    let i = 0;
+    let n = list_length(h.blocks);
+    while i < n {
+        let cur: WasmHeapBlock = list_get(h.blocks, i);
+        let mlen = list_length(merged);
+        if mlen > 0 && cur.is_free {
+            let prev: WasmHeapBlock = list_get(merged, mlen - 1);
+            if prev.is_free && (prev.offset + prev.size == cur.offset) {
+                prev.size = prev.size + cur.size;
+                h.coalesce_count = h.coalesce_count + 1;
+            } else {
+                list_push(merged, cur);
+            }
+        } else {
+            list_push(merged, cur);
+        }
+        i = i + 1;
+    }
+    h.blocks = merged;
+}
+
+func wasm_heap_free(h: WasmHeapAllocator, ptr: int) -> bool {
+    let i = 0;
+    let n = list_length(h.blocks);
+    while i < n {
+        let blk: WasmHeapBlock = list_get(h.blocks, i);
+        if blk.offset == ptr && !blk.is_free {
+            blk.is_free = true;
+            h.free_count = h.free_count + 1;
+            wasm_heap_coalesce(h);
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func wasm_heap_realloc(h: WasmHeapAllocator, ptr: int, new_size: int) -> int {
+    let old_size = 0;
+    let i = 0;
+    let n = list_length(h.blocks);
+    while i < n {
+        let blk: WasmHeapBlock = list_get(h.blocks, i);
+        if blk.offset == ptr && !blk.is_free {
+            old_size = blk.size;
+        }
+        i = i + 1;
+    }
+    if old_size == 0 {
+        return wasm_heap_alloc(h, new_size);
+    }
+    let new_ptr = wasm_heap_alloc(h, new_size);
+    let copy_len = old_size;
+    if new_size < copy_len { copy_len = new_size; }
+    let b = 0;
+    while b < copy_len {
+        wasm_mem_write_u8(h.mem, new_ptr + b, wasm_mem_read_u8(h.mem, ptr + b));
+        b = b + 1;
+    }
+    wasm_heap_free(h, ptr);
+    return new_ptr;
+}
+
+// --- Emit Self-Contained WASM MVP Module with Custom Allocator ---
+func wasm_emit_allocator_mvp_module() -> list {
+    let m = wasm_mvp_module_new();
+    // Type 0: (i32) -> (i32)
+    let p1 = list_new();
+    list_push(p1, wasm_valtype_i32());
+    let r1 = list_new();
+    list_push(r1, wasm_valtype_i32());
+    let t_alloc = wasm_mvp_add_type(m, p1, r1);
+
+    // Type 1: (i32, i32) -> (i32)
+    let p2 = list_new();
+    list_push(p2, wasm_valtype_i32());
+    list_push(p2, wasm_valtype_i32());
+    let r2 = list_new();
+    list_push(r2, wasm_valtype_i32());
+    let t_add = wasm_mvp_add_type(m, p2, r2);
+
+    // Global 0: mut i32 $heap_ptr = 1024
+    let g_heap = wasm_mvp_add_global_i32(m, true, 1024);
+
+    // Table 0: funcref [2..4]
+    let tbl = wasm_mvp_add_table(m, 2, true, 4);
+
+    // Func 0: alloc(size: i32) -> i32
+    let f_alloc = wasm_mvp_func_new(t_alloc);
+    wasm_mvp_func_add_local(f_alloc, 2, wasm_valtype_i32()); // local 1 = aligned, local 2 = ptr
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_local_get(), 0));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_s32(op_i32_const(), 7));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_0(op_i32_add()));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_s32(op_i32_const(), 0 - 8));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_0(op_i32_and()));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_local_set(), 1));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_global_get(), g_heap));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_local_tee(), 2));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_local_get(), 1));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_0(op_i32_add()));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_global_set(), g_heap));
+    wasm_mvp_func_emit_op(f_alloc, wasm_op_u32(op_local_get(), 2));
+    let idx_alloc = wasm_mvp_add_func(m, f_alloc);
+
+    // Func 1: add(a: i32, b: i32) -> i32
+    let f_add = wasm_mvp_func_new(t_add);
+    wasm_mvp_func_emit_op(f_add, wasm_op_u32(op_local_get(), 0));
+    wasm_mvp_func_emit_op(f_add, wasm_op_u32(op_local_get(), 1));
+    wasm_mvp_func_emit_op(f_add, wasm_op_0(op_i32_add()));
+    let idx_add = wasm_mvp_add_func(m, f_add);
+
+    // Element segment populating table 0 with [idx_alloc, idx_add]
+    let elem_fns = list_new();
+    list_push(elem_fns, idx_alloc);
+    list_push(elem_fns, idx_add);
+    wasm_mvp_add_element(m, tbl, 0, elem_fns);
+
+    // Exports: memory (kind 2), alloc (kind 0), add (kind 0), __heap_ptr (kind 3)
+    wasm_mvp_add_export(m, "memory", 2, 0);
+    wasm_mvp_add_export(m, "alloc", 0, idx_alloc);
+    wasm_mvp_add_export(m, "add", 0, idx_add);
+    wasm_mvp_add_export(m, "__heap_ptr", 3, g_heap);
+
+    return wasm_mvp_emit(m);
+}

@@ -3180,6 +3180,17 @@ fn spr26_windowing_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr27_wasm_codegen_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr27_wasm_codegen.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: All WASM 1.0 MVP sections emitted & structurally validated."));
+    assert!(stdout.contains("SUITE 2 PASSED: Import, Start, Data sections & signed LEB128 verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Free-list, coalescing & realloc linear allocator verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-27-T01 WASM 1.0 MVP BYTECODE EMITTER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

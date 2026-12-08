@@ -1,0 +1,111 @@
+import "roze-ui.widgets";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func make_box(id: string) -> Widget {
+    return container_widget(id, flex_direction_column(), list_new());
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-25-T02: W3C CSS-Compliant Flexbox Layout Engine");
+    println("=================================================================");
+
+    // -------------------------------------------------------------------------
+    // SUITE 1: flex-wrap: wrap + padding + child margins + gap
+    // -------------------------------------------------------------------------
+    let container = container_widget("wrap_box", flex_direction_row(), list_new());
+    container.flex_style.width = 240.0;
+    container.flex_style.height = 200.0;
+    container.flex_style.wrap = flex_wrap_wrap();
+    container.flex_style.padding = ui_insets_all(10.0); // inner_w = 220
+    container.flex_style.gap = 10.0;
+
+    let c1 = make_box("c1");
+    c1.flex_style.flex_basis = 100.0;
+    c1.flex_style.height = 40.0;
+    let c2 = make_box("c2");
+    c2.flex_style.flex_basis = 100.0;
+    c2.flex_style.height = 40.0;
+    let c3 = make_box("c3");
+    c3.flex_style.flex_basis = 100.0;
+    c3.flex_style.height = 50.0;
+    c3.flex_style.margin = ui_insets(5.0, 0.0, 0.0, 10.0); // top=5, left=10
+
+    widget_add_child(container, c1);
+    widget_add_child(container, c2);
+    widget_add_child(container, c3);
+    ui_compute_flex_layout_w3c(container, 0.0, 0.0, 240.0, 200.0);
+
+    // Line 1: c1 (x=10, y=10) + gap(10) + c2 (x=120, y=10) = 210 <= 220
+    // Line 2: c3 wraps to y = 10 + 40 + margin.top(5) = 55, x = 10 + margin.left(10) = 20
+    assert_true(c1.bounds.x == 10.0 && c1.bounds.y == 10.0, "c1 positioned at (10, 10)");
+    assert_true(c2.bounds.x == 120.0 && c2.bounds.y == 10.0, "c2 positioned at (120, 10)");
+    assert_true(c3.bounds.x == 20.0 && c3.bounds.y == 55.0, "c3 wrapped to line 2 with margins at (20, 55)");
+    println("SUITE 1 PASSED: flex-wrap, flex-basis, padding, gap & child margins verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 2: flex-direction: row-reverse & justify-content: space-between
+    // -------------------------------------------------------------------------
+    let rev_row = container_widget("rev_row", flex_direction_row_reverse(), list_new());
+    rev_row.flex_style.width = 300.0;
+    rev_row.flex_style.height = 80.0;
+    rev_row.flex_style.justify = justify_space_between();
+    rev_row.flex_style.align_items = align_center();
+
+    let r1 = make_box("r1");
+    r1.flex_style.width = 50.0;
+    r1.flex_style.height = 20.0;
+    let r2 = make_box("r2");
+    r2.flex_style.width = 50.0;
+    r2.flex_style.height = 40.0;
+    r2.flex_style.align_self = align_self_flex_end();
+
+    widget_add_child(rev_row, r1);
+    widget_add_child(rev_row, r2);
+    ui_compute_flex_layout_w3c(rev_row, 0.0, 0.0, 300.0, 80.0);
+
+    // row-reverse places r2 first at x=0 (align_self=flex_end -> y=40), r1 at x=250 (align_center -> y=30)
+    assert_true(r2.bounds.x == 0.0 && r2.bounds.y == 40.0, "row-reverse places r2 at x=0, align-self flex-end y=40");
+    assert_true(r1.bounds.x == 250.0 && r1.bounds.y == 30.0, "row-reverse places r1 at x=250, align-center y=30");
+    println("SUITE 2 PASSED: row-reverse, space-between, align-center & align-self verified.");
+
+    // -------------------------------------------------------------------------
+    // SUITE 3: flex-grow & flex-shrink in Column Layout
+    // -------------------------------------------------------------------------
+    let col = container_widget("col", flex_direction_column(), list_new());
+    col.flex_style.width = 100.0;
+    col.flex_style.height = 300.0;
+    let g1 = make_box("g1");
+    g1.flex_style.height = 60.0;
+    g1.flex_style.flex_grow = 1.0;
+    let g2 = make_box("g2");
+    g2.flex_style.height = 60.0;
+    g2.flex_style.flex_grow = 2.0;
+    widget_add_child(col, g1);
+    widget_add_child(col, g2);
+    ui_compute_flex_layout_w3c(col, 0.0, 0.0, 100.0, 300.0);
+    // Free = 300 - 120 = 180 -> g1 gets +60 (120), g2 gets +120 (180)
+    assert_true(g1.bounds.height == 120.0 && g2.bounds.height == 180.0 && g2.bounds.y == 120.0, "Column flex-grow 1:2");
+
+    let shrink_row = container_widget("shrink", flex_direction_row(), list_new());
+    shrink_row.flex_style.width = 100.0;
+    shrink_row.flex_style.height = 50.0;
+    let s1 = make_box("s1");
+    s1.flex_style.width = 80.0;
+    s1.flex_style.flex_shrink = 1.0;
+    let s2 = make_box("s2");
+    s2.flex_style.width = 80.0;
+    s2.flex_style.flex_shrink = 1.0;
+    widget_add_child(shrink_row, s1);
+    widget_add_child(shrink_row, s2);
+    ui_compute_flex_layout_w3c(shrink_row, 0.0, 0.0, 100.0, 50.0);
+    // Overflow 60 -> each shrinks by 30 -> width 50 each
+    assert_true(s1.bounds.width == 50.0 && s2.bounds.width == 50.0 && s2.bounds.x == 50.0, "Row flex-shrink 1:1");
+    println("SUITE 3 PASSED: Column flex-grow & Row flex-shrink verified.");
+    println("ALL 3 SUITES PASSED: SPR-25-T02 CSS FLEXBOX LAYOUT ENGINE COMPLETE!");
+}

@@ -3136,6 +3136,17 @@ fn spr25_vector_canvas_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr25_flexbox_layout_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr25_flexbox_layout.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: flex-wrap, flex-basis, padding, gap & child margins verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: row-reverse, space-between, align-center & align-self verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Column flex-grow & Row flex-shrink verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-25-T02 CSS FLEXBOX LAYOUT ENGINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -6186,6 +6186,22 @@ fn native_spr25_vector_canvas_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr25_flexbox_layout_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr25_flexbox_layout.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr25_flexbox_layout.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr25_flexbox_layout_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: flex-wrap, flex-basis, padding, gap & child margins verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: row-reverse, space-between, align-center & align-self verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Column flex-grow & Row flex-shrink verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-25-T02 CSS FLEXBOX LAYOUT ENGINE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

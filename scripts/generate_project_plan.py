@@ -562,7 +562,7 @@ s1_rows = [
     [
         ("SPR-25-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 25 (W49-W50)", 20), "Layout Engine", "CSS-Compliant Flexbox Layout Engine",
         "W3C CSS Flexible Box Layout: flex-direction, justify-content, align-items, flex-grow, flex-shrink, flex-wrap, margins, padding, and automatic pixel bounding box calculation.",
-        "Facebook Yoga Layout & Qt Quick Flexbox", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Facebook Yoga Layout & Qt Quick Flexbox", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-25-T03", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 25 (W49-W50)", 20), "Reactivity System", "Fine-Grained Reactive Signals (State, Computed, Effect)",

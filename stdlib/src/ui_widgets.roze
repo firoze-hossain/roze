@@ -1555,3 +1555,246 @@ func ui_benchmark_stress_test() -> UiBenchmarkResult {
         widgets_all_ok
     );
 }
+
+// ==============================================================================
+// SECTION 10: SPR-25-T02 — W3C CSS Flexbox Multi-Line Wrap, Reverse, Margin & Basis
+// ==============================================================================
+
+class FlexLine {
+    start_idx: int,
+    end_idx: int,
+    used_main: float,
+    cross_size: float
+}
+
+func flex_effective_align(parent_align: int, self_align: int) -> int {
+    if self_align == align_self_flex_start() { return align_flex_start(); }
+    if self_align == align_self_flex_end() { return align_flex_end(); }
+    if self_align == align_self_center() { return align_center(); }
+    if self_align == align_self_stretch() { return align_stretch(); }
+    return parent_align;
+}
+
+func flex_child_base_main(child: Widget, is_row: bool) -> float {
+    if child.flex_style.flex_basis >= 0.0 {
+        return child.flex_style.flex_basis;
+    }
+    if is_row {
+        if child.flex_style.width >= 0.0 { return child.flex_style.width; }
+        return child.bounds.width;
+    }
+    if child.flex_style.height >= 0.0 { return child.flex_style.height; }
+    return child.bounds.height;
+}
+
+func flex_child_base_cross(child: Widget, is_row: bool) -> float {
+    if is_row {
+        if child.flex_style.height >= 0.0 { return child.flex_style.height; }
+        return child.bounds.height;
+    }
+    if child.flex_style.width >= 0.0 { return child.flex_style.width; }
+    return child.bounds.width;
+}
+
+func flex_child_margin_main(child: Widget, is_row: bool) -> float {
+    if is_row {
+        return child.flex_style.margin.left + child.flex_style.margin.right;
+    }
+    return child.flex_style.margin.top + child.flex_style.margin.bottom;
+}
+
+func flex_child_margin_cross(child: Widget, is_row: bool) -> float {
+    if is_row {
+        return child.flex_style.margin.top + child.flex_style.margin.bottom;
+    }
+    return child.flex_style.margin.left + child.flex_style.margin.right;
+}
+
+func ui_compute_flex_layout_w3c(root: Widget, x: float, y: float, available_w: float, available_h: float) {
+    root.bounds.x = x;
+    root.bounds.y = y;
+
+    if root.flex_style.width >= 0.0 {
+        root.bounds.width = root.flex_style.width;
+    } else {
+        root.bounds.width = available_w;
+    }
+    if root.flex_style.height >= 0.0 {
+        root.bounds.height = root.flex_style.height;
+    } else {
+        root.bounds.height = available_h;
+    }
+
+    ui_flex_layout_children_w3c(root);
+}
+
+func ui_flex_layout_children_w3c(root: Widget) {
+    let x = root.bounds.x;
+    let y = root.bounds.y;
+    let count = list_length(root.children);
+    if count == 0 { return; }
+
+    let dir = root.flex_style.direction;
+    let is_row = (dir == flex_direction_row() || dir == flex_direction_row_reverse());
+    let is_rev = (dir == flex_direction_row_reverse() || dir == flex_direction_column_reverse());
+    let is_wrap = (root.flex_style.wrap == flex_wrap_wrap());
+
+    let inner_x = x + root.flex_style.padding.left;
+    let inner_y = y + root.flex_style.padding.top;
+    let inner_w = root.bounds.width - root.flex_style.padding.left - root.flex_style.padding.right;
+    let inner_h = root.bounds.height - root.flex_style.padding.top - root.flex_style.padding.bottom;
+
+    let main_avail = inner_w;
+    let cross_avail = inner_h;
+    if !is_row {
+        main_avail = inner_h;
+        cross_avail = inner_w;
+    }
+
+    // 1. Collect FlexLines (single line if nowrap, or wrap onto new lines when exceeding main_avail)
+    let lines = list_new();
+    let line_start = 0;
+    let line_main = 0.0;
+    let line_cross = 0.0;
+
+    let i = 0;
+    while i < count {
+        let child: Widget = list_get(root.children, i);
+        let c_main = flex_child_base_main(child, is_row) + flex_child_margin_main(child, is_row);
+        let c_cross = flex_child_base_cross(child, is_row) + flex_child_margin_cross(child, is_row);
+        let gap_add = 0.0;
+        if i > line_start { gap_add = root.flex_style.gap; }
+
+        if is_wrap && (i > line_start) && ((line_main + gap_add + c_main) > main_avail) {
+            list_push(lines, new FlexLine(line_start, i, line_main, line_cross));
+            line_start = i;
+            line_main = c_main;
+            line_cross = c_cross;
+        } else {
+            line_main = line_main + gap_add + c_main;
+            if c_cross > line_cross { line_cross = c_cross; }
+        }
+        i = i + 1;
+    }
+    list_push(lines, new FlexLine(line_start, count, line_main, line_cross));
+
+    let n_lines = list_length(lines);
+    if n_lines == 1 {
+        let only_line: FlexLine = list_get(lines, 0);
+        only_line.cross_size = cross_avail;
+    }
+
+    // 2. Solve each FlexLine independently (grow/shrink, align, justify, reverse, margins)
+    let cross_cursor = 0.0;
+    let li = 0;
+    while li < n_lines {
+        let line: FlexLine = list_get(lines, li);
+        let line_count = line.end_idx - line.start_idx;
+
+        let total_grow = 0.0;
+        let total_shrink = 0.0;
+        let k = line.start_idx;
+        while k < line.end_idx {
+            let ch: Widget = list_get(root.children, k);
+            total_grow = total_grow + ch.flex_style.flex_grow;
+            total_shrink = total_shrink + ch.flex_style.flex_shrink;
+            k = k + 1;
+        }
+
+        let free_main = main_avail - line.used_main;
+        let actual_used = 0.0;
+        k = line.start_idx;
+        while k < line.end_idx {
+            let ch: Widget = list_get(root.children, k);
+            let m_size = flex_child_base_main(ch, is_row);
+            let c_size = flex_child_base_cross(ch, is_row);
+
+            if free_main > 0.0 && total_grow > 0.0 {
+                m_size = m_size + ((free_main * ch.flex_style.flex_grow) / total_grow);
+            } else if free_main < 0.0 && total_shrink > 0.0 {
+                m_size = ui_max(0.0, m_size - (((-free_main) * ch.flex_style.flex_shrink) / total_shrink));
+            }
+
+            let eff_align = flex_effective_align(root.flex_style.align_items, ch.flex_style.align_self);
+            if eff_align == align_stretch() {
+                c_size = ui_max(0.0, line.cross_size - flex_child_margin_cross(ch, is_row));
+            }
+
+            if is_row {
+                ch.bounds.width = m_size;
+                ch.bounds.height = c_size;
+            } else {
+                ch.bounds.width = c_size;
+                ch.bounds.height = m_size;
+            }
+            actual_used = actual_used + m_size + flex_child_margin_main(ch, is_row);
+            if k > line.start_idx {
+                actual_used = actual_used + root.flex_style.gap;
+            }
+            k = k + 1;
+        }
+
+        let rem = ui_max(0.0, main_avail - actual_used);
+        let start_off = 0.0;
+        let extra_gap = 0.0;
+        if root.flex_style.justify == justify_flex_end() {
+            start_off = rem;
+        } else if root.flex_style.justify == justify_center() {
+            start_off = rem / 2.0;
+        } else if root.flex_style.justify == justify_space_between() && line_count > 1 {
+            extra_gap = rem / (1.0 * (line_count - 1));
+        } else if root.flex_style.justify == justify_space_around() && line_count > 0 {
+            let slot = rem / (1.0 * line_count);
+            start_off = slot / 2.0;
+            extra_gap = slot;
+        } else if root.flex_style.justify == justify_space_evenly() && line_count > 0 {
+            let slot = rem / (1.0 * (line_count + 1));
+            start_off = slot;
+            extra_gap = slot;
+        }
+
+        let main_cursor = start_off;
+        let step_i = 0;
+        while step_i < line_count {
+            let idx = line.start_idx + step_i;
+            if is_rev {
+                idx = line.end_idx - 1 - step_i;
+            }
+            let ch: Widget = list_get(root.children, idx);
+            let eff_align = flex_effective_align(root.flex_style.align_items, ch.flex_style.align_self);
+
+            let cx = inner_x;
+            let cy = inner_y;
+            if is_row {
+                cx = inner_x + main_cursor + ch.flex_style.margin.left;
+                let cross_space = line.cross_size - ch.bounds.height - flex_child_margin_cross(ch, true);
+                let align_off = ch.flex_style.margin.top;
+                if eff_align == align_center() {
+                    align_off = ch.flex_style.margin.top + (cross_space * 0.5);
+                } else if eff_align == align_flex_end() {
+                    align_off = ch.flex_style.margin.top + cross_space;
+                }
+                cy = inner_y + cross_cursor + align_off;
+                main_cursor = main_cursor + ch.bounds.width + flex_child_margin_main(ch, true) + root.flex_style.gap + extra_gap;
+            } else {
+                cy = inner_y + main_cursor + ch.flex_style.margin.top;
+                let cross_space = line.cross_size - ch.bounds.width - flex_child_margin_cross(ch, false);
+                let align_off = ch.flex_style.margin.left;
+                if eff_align == align_center() {
+                    align_off = ch.flex_style.margin.left + (cross_space * 0.5);
+                } else if eff_align == align_flex_end() {
+                    align_off = ch.flex_style.margin.left + cross_space;
+                }
+                cx = inner_x + cross_cursor + align_off;
+                main_cursor = main_cursor + ch.bounds.height + flex_child_margin_main(ch, false) + root.flex_style.gap + extra_gap;
+            }
+
+            ch.bounds.x = cx;
+            ch.bounds.y = cy;
+            ui_flex_layout_children_w3c(ch);
+            step_i = step_i + 1;
+        }
+        cross_cursor = cross_cursor + line.cross_size;
+        li = li + 1;
+    }
+}

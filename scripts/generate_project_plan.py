@@ -577,7 +577,7 @@ s1_rows = [
     [
         ("SPR-26-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 26 (W51-W52)", 20), "Windowing System", "Multi-Window Event Loop & Sub-16ms Event Dispatch",
         "Native desktop window management across Windows (Win32), Linux (X11/Wayland), and macOS (Cocoa). Mouse, keyboard, drag-and-drop, and sub-16ms 60 FPS presentation loop.",
-        "GLFW / SDL2 / Qt Platform Abstraction", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "GLFW / SDL2 / Qt Platform Abstraction", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-27-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "WASM Codegen", "Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter",

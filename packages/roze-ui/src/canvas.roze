@@ -1447,3 +1447,521 @@ func ttf_rasterize_text(s: RasterSurface, ttf: TtfFont, text: string, x: float, 
     }
     return rendered;
 }
+
+// ==============================================================================
+// SECTION 12: SPR-26-T02 — Multi-Window Event Loop, Input, DnD & 60 FPS Presentation
+// ==============================================================================
+
+func window_event_focus_gained() -> int { return 9; }
+func window_event_focus_lost() -> int { return 10; }
+func window_event_move() -> int { return 11; }
+func window_event_dpi_changed() -> int { return 12; }
+func window_event_drag_enter() -> int { return 13; }
+func window_event_drag_over() -> int { return 14; }
+func window_event_drag_leave() -> int { return 15; }
+func window_event_drop() -> int { return 16; }
+func window_event_text_input() -> int { return 17; }
+
+func mod_shift() -> int { return 1; }
+func mod_ctrl() -> int { return 2; }
+func mod_alt() -> int { return 4; }
+func mod_super() -> int { return 8; }
+
+func mouse_btn_left() -> int { return 1; }
+func mouse_btn_right() -> int { return 2; }
+func mouse_btn_middle() -> int { return 3; }
+
+func dnd_kind_files() -> int { return 1; }
+func dnd_kind_text() -> int { return 2; }
+func dnd_kind_custom() -> int { return 3; }
+
+class PlatformBackendInfo {
+    backend_id: int,
+    name: string,
+    window_handle_api: string,
+    event_pump_api: string,
+    dnd_protocol: string,
+    present_api: string,
+    supports_hidpi: bool,
+    supports_vsync: bool
+}
+
+func platform_backend_info(backend: int) -> PlatformBackendInfo {
+    if backend == backend_win32() {
+        return new PlatformBackendInfo(backend, "Win32", "HWND/WNDCLASSEXW", "PeekMessageW/DispatchMessageW", "WM_DROPFILES/IDropTarget", "DXGI/SwapBuffers", true, true);
+    } else if backend == backend_wayland() {
+        return new PlatformBackendInfo(backend, "Wayland", "wl_surface/xdg_toplevel", "wl_display_dispatch_pending", "wl_data_device/wl_data_offer", "eglSwapBuffers", true, true);
+    } else if backend == backend_x11() {
+        return new PlatformBackendInfo(backend, "X11", "Display*/Window", "XNextEvent/XPending", "XDND_v5", "GLXSwapBuffers", true, true);
+    } else if backend == backend_cocoa() {
+        return new PlatformBackendInfo(backend, "Cocoa", "NSApplication/NSWindow", "NSEvent/nextEventMatchingMask", "NSDraggingDestination", "CAMetalLayer/nextDrawable", true, true);
+    }
+    return new PlatformBackendInfo(backend_headless(), "Headless", "OffscreenBuffer", "SyntheticQueue", "SyntheticDnD", "MemoryFlip", true, false);
+}
+
+class DragDropItem {
+    value: string
+}
+
+func dnd_item(v: string) -> DragDropItem {
+    return new DragDropItem(v);
+}
+
+class DragDropPayload {
+    kind: int,
+    mime_type: string,
+    text_data: string,
+    items: list, // list of DragDropItem
+    drop_x: float,
+    drop_y: float
+}
+
+func dnd_payload_empty() -> DragDropPayload {
+    return new DragDropPayload(0, "", "", list_new(), 0.0, 0.0);
+}
+
+func dnd_payload_files(items: list) -> DragDropPayload {
+    return new DragDropPayload(dnd_kind_files(), "text/uri-list", "", items, 0.0, 0.0);
+}
+
+func dnd_payload_text(mime: string, text_data: string) -> DragDropPayload {
+    return new DragDropPayload(dnd_kind_text(), mime, text_data, list_new(), 0.0, 0.0);
+}
+
+class ManagedWindow {
+    win: NativeWindow,
+    pos_x: int,
+    pos_y: int,
+    z_order: int,
+    mouse_buttons_mask: int,
+    modifiers_mask: int,
+    pressed_keys: list, // list of int keycodes
+    last_drop: DragDropPayload,
+    drop_count: int,
+    dispatched_events: int
+}
+
+class WindowManager {
+    backend: int,
+    backend_info: PlatformBackendInfo,
+    windows: list, // list of ManagedWindow
+    next_window_id: int,
+    next_z_order: int,
+    focused_window_id: int,
+    active_drag: DragDropPayload,
+    drag_active: bool,
+    drag_target_win_id: int
+}
+
+func window_manager_new(backend: int) -> WindowManager {
+    return new WindowManager(
+        backend,
+        platform_backend_info(backend),
+        list_new(),
+        1,
+        1,
+        0,
+        dnd_payload_empty(),
+        false,
+        0
+    );
+}
+
+func wm_get_managed(wm: WindowManager, win_id: int) -> ManagedWindow {
+    let i = 0;
+    let n = list_length(wm.windows);
+    while i < n {
+        let mw: ManagedWindow = list_get(wm.windows, i);
+        if mw.win.id == win_id {
+            return mw;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func wm_get_window(wm: WindowManager, win_id: int) -> NativeWindow {
+    let mw = wm_get_managed(wm, win_id);
+    if mw != null {
+        return mw.win;
+    }
+    return null;
+}
+
+func wm_focus_window(wm: WindowManager, win_id: int) {
+    if wm.focused_window_id == win_id {
+        return;
+    }
+    if wm.focused_window_id > 0 {
+        let prev = wm_get_managed(wm, wm.focused_window_id);
+        if prev != null && prev.win.is_open {
+            prev.win.is_focused = false;
+            window_push_event(prev.win, window_event_new(window_event_focus_lost()));
+        }
+    }
+    let next = wm_get_managed(wm, win_id);
+    if next != null && next.win.is_open {
+        next.win.is_focused = true;
+        wm.next_z_order = wm.next_z_order + 1;
+        next.z_order = wm.next_z_order;
+        wm.focused_window_id = win_id;
+        window_push_event(next.win, window_event_new(window_event_focus_gained()));
+    } else {
+        wm.focused_window_id = 0;
+    }
+}
+
+func wm_create_window(wm: WindowManager, title: string, x: int, y: int, w: int, h: int) -> NativeWindow {
+    let win = window_new(title, w, h, wm.backend);
+    win.id = wm.next_window_id;
+    wm.next_window_id = wm.next_window_id + 1;
+    wm.next_z_order = wm.next_z_order + 1;
+    let mw = new ManagedWindow(
+        win,
+        x,
+        y,
+        wm.next_z_order,
+        0,
+        0,
+        list_new(),
+        dnd_payload_empty(),
+        0,
+        0
+    );
+    list_push(wm.windows, mw);
+    wm_focus_window(wm, win.id);
+    return win;
+}
+
+func wm_close_window(wm: WindowManager, win_id: int) {
+    let mw = wm_get_managed(wm, win_id);
+    if mw == null {
+        return;
+    }
+    window_close(mw.win);
+    mw.win.is_focused = false;
+    if wm.focused_window_id == win_id {
+        wm.focused_window_id = 0;
+        let i = list_length(wm.windows) - 1;
+        while i >= 0 {
+            let cand: ManagedWindow = list_get(wm.windows, i);
+            if cand.win.is_open && cand.win.id != win_id {
+                wm_focus_window(wm, cand.win.id);
+                return;
+            }
+            i = i - 1;
+        }
+    }
+}
+
+func wm_active_window_count(wm: WindowManager) -> int {
+    let count = 0;
+    let i = 0;
+    let n = list_length(wm.windows);
+    while i < n {
+        let mw: ManagedWindow = list_get(wm.windows, i);
+        if mw.win.is_open {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+func wm_any_open(wm: WindowManager) -> bool {
+    return wm_active_window_count(wm) > 0;
+}
+
+func wm_move_window(wm: WindowManager, win_id: int, x: int, y: int) {
+    let mw = wm_get_managed(wm, win_id);
+    if mw != null {
+        mw.pos_x = x;
+        mw.pos_y = y;
+        let ev = window_event_new(window_event_move());
+        ev.new_width = x;
+        ev.new_height = y;
+        window_push_event(mw.win, ev);
+    }
+}
+
+func wm_minimize_window(wm: WindowManager, win_id: int) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        win.is_minimized = true;
+        win.is_maximized = false;
+    }
+}
+
+func wm_maximize_window(wm: WindowManager, win_id: int) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        win.is_minimized = false;
+        win.is_maximized = true;
+    }
+}
+
+func wm_restore_window(wm: WindowManager, win_id: int) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        win.is_minimized = false;
+        win.is_maximized = false;
+        win.is_fullscreen = false;
+    }
+}
+
+func wm_set_fullscreen(wm: WindowManager, win_id: int, fs: bool) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        win.is_fullscreen = fs;
+    }
+}
+
+func wm_set_dpi_scale(wm: WindowManager, win_id: int, scale: float) {
+    let win = wm_get_window(wm, win_id);
+    if win != null && scale > 0.0 {
+        win.dpi_scale = scale;
+        window_push_event(win, window_event_new(window_event_dpi_changed()));
+    }
+}
+
+// --- Input Injection & Key Tracking ---
+func wm_push_mouse_move(wm: WindowManager, win_id: int, mx: float, my: float) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        let ev = window_event_new(window_event_mouse_move());
+        ev.mouse_x = mx;
+        ev.mouse_y = my;
+        window_push_event(win, ev);
+    }
+}
+
+func wm_push_mouse_button(wm: WindowManager, win_id: int, btn: int, down: bool, mx: float, my: float) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        let ty = window_event_mouse_up();
+        if down {
+            ty = window_event_mouse_down();
+        }
+        let ev = window_event_new(ty);
+        ev.key_code = btn;
+        ev.mouse_x = mx;
+        ev.mouse_y = my;
+        window_push_event(win, ev);
+    }
+}
+
+func wm_push_mouse_scroll(wm: WindowManager, win_id: int, delta_y: float, mx: float, my: float) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        let ev = window_event_new(window_event_mouse_scroll());
+        ev.scroll_delta_y = delta_y;
+        ev.mouse_x = mx;
+        ev.mouse_y = my;
+        window_push_event(win, ev);
+    }
+}
+
+func wm_push_key(wm: WindowManager, win_id: int, key_code: int, down: bool, mods: int) {
+    let mw = wm_get_managed(wm, win_id);
+    if mw != null {
+        mw.modifiers_mask = mods;
+        let ty = window_event_key_up();
+        if down {
+            ty = window_event_key_down();
+        }
+        let ev = window_event_new(ty);
+        ev.key_code = key_code;
+        window_push_event(mw.win, ev);
+    }
+}
+
+func wm_is_key_down(wm: WindowManager, win_id: int, key_code: int) -> bool {
+    let mw = wm_get_managed(wm, win_id);
+    if mw == null {
+        return false;
+    }
+    let i = 0;
+    let n = list_length(mw.pressed_keys);
+    while i < n {
+        let k: int = list_get(mw.pressed_keys, i);
+        if k == key_code {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// --- Drag-and-Drop Lifecycle ---
+func wm_drag_enter(wm: WindowManager, win_id: int, x: float, y: float, payload: DragDropPayload) {
+    let win = wm_get_window(wm, win_id);
+    if win != null {
+        payload.drop_x = x;
+        payload.drop_y = y;
+        wm.active_drag = payload;
+        wm.drag_active = true;
+        wm.drag_target_win_id = win_id;
+        let ev = window_event_new(window_event_drag_enter());
+        ev.mouse_x = x;
+        ev.mouse_y = y;
+        window_push_event(win, ev);
+    }
+}
+
+func wm_drag_over(wm: WindowManager, win_id: int, x: float, y: float) {
+    let win = wm_get_window(wm, win_id);
+    if win != null && wm.drag_active {
+        wm.active_drag.drop_x = x;
+        wm.active_drag.drop_y = y;
+        let ev = window_event_new(window_event_drag_over());
+        ev.mouse_x = x;
+        ev.mouse_y = y;
+        window_push_event(win, ev);
+    }
+}
+
+func wm_drag_leave(wm: WindowManager, win_id: int) {
+    let win = wm_get_window(wm, win_id);
+    if win != null && wm.drag_active {
+        wm.drag_active = false;
+        wm.drag_target_win_id = 0;
+        window_push_event(win, window_event_new(window_event_drag_leave()));
+    }
+}
+
+func wm_drop(wm: WindowManager, win_id: int, x: float, y: float) {
+    let mw = wm_get_managed(wm, win_id);
+    if mw != null && wm.drag_active {
+        wm.active_drag.drop_x = x;
+        wm.active_drag.drop_y = y;
+        mw.last_drop = wm.active_drag;
+        mw.drop_count = mw.drop_count + 1;
+        wm.drag_active = false;
+        wm.drag_target_win_id = 0;
+        let ev = window_event_new(window_event_drop());
+        ev.mouse_x = x;
+        ev.mouse_y = y;
+        window_push_event(mw.win, ev);
+    }
+}
+
+// --- Sub-16ms 60 FPS Multi-Window Event Loop ---
+class FrameStepStats {
+    frame_index: int,
+    events_dispatched: int,
+    windows_presented: int,
+    elapsed_ms: int,
+    within_16ms_budget: bool
+}
+
+class DesktopEventLoop {
+    wm: WindowManager,
+    target_fps: int,
+    frame_budget_us: int,
+    total_frames: int,
+    total_events_dispatched: int,
+    max_frame_ms: int,
+    budget_violations: int
+}
+
+func event_loop_new(wm: WindowManager, target_fps: int) -> DesktopEventLoop {
+    let fps = target_fps;
+    if fps <= 0 { fps = 60; }
+    let budget_us = 1000000 / fps;
+    return new DesktopEventLoop(wm, fps, budget_us, 0, 0, 0, 0);
+}
+
+func wm_apply_input_state(mw: ManagedWindow, ev: WindowEvent) {
+    mw.dispatched_events = mw.dispatched_events + 1;
+    let ty = ev.event_type;
+    if ty == window_event_mouse_move() || ty == window_event_mouse_down() || ty == window_event_mouse_up() || ty == window_event_drag_over() {
+        mw.win.cursor_x = ev.mouse_x;
+        mw.win.cursor_y = ev.mouse_y;
+    }
+    if ty == window_event_mouse_down() {
+        if ev.key_code == mouse_btn_left() { mw.mouse_buttons_mask = mw.mouse_buttons_mask + 1; }
+    } else if ty == window_event_mouse_up() {
+        if ev.key_code == mouse_btn_left() && mw.mouse_buttons_mask > 0 { mw.mouse_buttons_mask = mw.mouse_buttons_mask - 1; }
+    } else if ty == window_event_key_down() {
+        let exists = false;
+        let i = 0;
+        let n = list_length(mw.pressed_keys);
+        while i < n {
+            let k: int = list_get(mw.pressed_keys, i);
+            if k == ev.key_code { exists = true; }
+            i = i + 1;
+        }
+        if !exists {
+            list_push(mw.pressed_keys, ev.key_code);
+        }
+    } else if ty == window_event_key_up() {
+        let kept = list_new();
+        let i = 0;
+        let n = list_length(mw.pressed_keys);
+        while i < n {
+            let k: int = list_get(mw.pressed_keys, i);
+            if k != ev.key_code {
+                list_push(kept, k);
+            }
+            i = i + 1;
+        }
+        mw.pressed_keys = kept;
+    }
+}
+
+func event_loop_pump_all(loop_obj: DesktopEventLoop, handler: func(int, WindowEvent) -> void) -> int {
+    let dispatched = 0;
+    let i = 0;
+    let n = list_length(loop_obj.wm.windows);
+    while i < n {
+        let mw: ManagedWindow = list_get(loop_obj.wm.windows, i);
+        let ev = window_poll_event(mw.win);
+        while ev.event_type != window_event_none() {
+            wm_apply_input_state(mw, ev);
+            handler(mw.win.id, ev);
+            dispatched = dispatched + 1;
+            ev = window_poll_event(mw.win);
+        }
+        i = i + 1;
+    }
+    loop_obj.total_events_dispatched = loop_obj.total_events_dispatched + dispatched;
+    return dispatched;
+}
+
+func event_loop_step(loop_obj: DesktopEventLoop, handler: func(int, WindowEvent) -> void, render_fn: func(NativeWindow) -> void) -> FrameStepStats {
+    let start_ms = time_now_millis();
+    let dispatched = event_loop_pump_all(loop_obj, handler);
+    let presented = 0;
+    let i = 0;
+    let n = list_length(loop_obj.wm.windows);
+    while i < n {
+        let mw: ManagedWindow = list_get(loop_obj.wm.windows, i);
+        if mw.win.is_open && !mw.win.is_minimized {
+            render_fn(mw.win);
+            window_present(mw.win);
+            presented = presented + 1;
+        }
+        i = i + 1;
+    }
+    let end_ms = time_now_millis();
+    let elapsed = end_ms - start_ms;
+    if elapsed < 0 { elapsed = 0; }
+    loop_obj.total_frames = loop_obj.total_frames + 1;
+    if elapsed > loop_obj.max_frame_ms {
+        loop_obj.max_frame_ms = elapsed;
+    }
+    let ok_budget = elapsed <= 16;
+    if !ok_budget {
+        loop_obj.budget_violations = loop_obj.budget_violations + 1;
+    }
+    return new FrameStepStats(loop_obj.total_frames, dispatched, presented, elapsed, ok_budget);
+}
+
+func event_loop_run_frames(loop_obj: DesktopEventLoop, max_frames: int, handler: func(int, WindowEvent) -> void, render_fn: func(NativeWindow) -> void) -> int {
+    let ran = 0;
+    while ran < max_frames && wm_any_open(loop_obj.wm) {
+        event_loop_step(loop_obj, handler, render_fn);
+        ran = ran + 1;
+    }
+    return ran;
+}

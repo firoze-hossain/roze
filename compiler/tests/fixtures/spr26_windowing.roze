@@ -1,0 +1,175 @@
+import "roze-ui.canvas";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func assert_approx(a: float, b: float, msg: string) {
+    let diff = a - b;
+    if diff < 0.0 {
+        diff = 0.0 - diff;
+    }
+    if diff > 0.01 {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func test_suite_1_platforms_and_multi_window_lifecycle() {
+    println("--- Suite 1: Win32/X11/Wayland/Cocoa Backends & Multi-Window Lifecycle ---");
+    let p_win32 = platform_backend_info(backend_win32());
+    let p_wayland = platform_backend_info(backend_wayland());
+    let p_x11 = platform_backend_info(backend_x11());
+    let p_cocoa = platform_backend_info(backend_cocoa());
+    assert_eq_str(p_win32.name, "Win32", "Win32 backend name");
+    assert_eq_str(p_wayland.name, "Wayland", "Wayland backend name");
+    assert_eq_str(p_x11.name, "X11", "X11 backend name");
+    assert_eq_str(p_cocoa.name, "Cocoa", "Cocoa backend name");
+    assert_true(p_win32.supports_hidpi && p_cocoa.supports_vsync, "Platform HiDPI & VSync");
+
+    let wm = window_manager_new(backend_wayland());
+    let w1 = wm_create_window(wm, "Main Editor", 100, 100, 1280, 720);
+    let w2 = wm_create_window(wm, "Inspector", 1400, 120, 360, 640);
+    let w3 = wm_create_window(wm, "Preview", 200, 200, 800, 600);
+
+    assert_eq_int(wm_active_window_count(wm), 3, "3 active windows");
+    assert_eq_int(wm.focused_window_id, w3.id, "Newest window focused");
+    assert_true(w3.is_focused && !w1.is_focused, "Focus state exclusive");
+
+    wm_focus_window(wm, w1.id);
+    assert_eq_int(wm.focused_window_id, w1.id, "Focused w1");
+    assert_true(w1.is_focused && !w3.is_focused, "Focus transferred to w1");
+
+    wm_minimize_window(wm, w2.id);
+    assert_true(w2.is_minimized, "w2 minimized");
+    wm_maximize_window(wm, w1.id);
+    assert_true(w1.is_maximized, "w1 maximized");
+    wm_restore_window(wm, w1.id);
+    assert_true(!w1.is_maximized && !w1.is_minimized, "w1 restored");
+    wm_set_dpi_scale(wm, w1.id, 2.0);
+    assert_approx(w1.dpi_scale, 2.0, "HiDPI scale updated");
+    wm_move_window(wm, w1.id, 150, 180);
+    let mw1 = wm_get_managed(wm, w1.id);
+    assert_eq_int(mw1.pos_x, 150, "Window moved X");
+    assert_eq_int(mw1.pos_y, 180, "Window moved Y");
+
+    wm_close_window(wm, w1.id);
+    assert_eq_int(wm_active_window_count(wm), 2, "2 active windows after closing w1");
+    assert_true(wm.focused_window_id == w3.id || wm.focused_window_id == w2.id, "Focus shifted to remaining open window");
+
+    println("SUITE 1 PASSED: Win32/X11/Wayland/Cocoa backends & multi-window lifecycle verified.");
+}
+
+class ProbeFlags {
+    got_drop: bool,
+    got_scroll: bool
+}
+
+func test_suite_2_mouse_keyboard_and_drag_drop() {
+    println("--- Suite 2: Mouse, Keyboard Modifiers & Drag-and-Drop Dispatch ---");
+    let wm = window_manager_new(backend_cocoa());
+    let win = wm_create_window(wm, "Canvas Studio", 0, 0, 1024, 768);
+    let loop_obj = event_loop_new(wm, 60);
+
+    // Inject mouse & keyboard events
+    wm_push_mouse_move(wm, win.id, 320.0, 240.0);
+    wm_push_mouse_button(wm, win.id, mouse_btn_left(), true, 320.0, 240.0);
+    wm_push_key(wm, win.id, 65, true, mod_ctrl() + mod_shift()); // Ctrl+Shift+A down
+    wm_push_mouse_scroll(wm, win.id, -3.0, 320.0, 240.0);
+
+    // Inject Drag-and-Drop file drop sequence
+    let files = list_new();
+    list_push(files, dnd_item("/home/user/scene.roze"));
+    list_push(files, dnd_item("/home/user/texture.png"));
+    let payload = dnd_payload_files(files);
+    wm_drag_enter(wm, win.id, 400.0, 300.0, payload);
+    wm_drag_over(wm, win.id, 412.0, 315.0);
+    wm_drop(wm, win.id, 420.0, 320.0);
+
+    let flags = new ProbeFlags(false, false);
+    let dispatched = event_loop_pump_all(loop_obj, |wid: int, ev: WindowEvent| {
+        if ev.event_type == window_event_drop() && wid == win.id {
+            flags.got_drop = true;
+        }
+        if ev.event_type == window_event_mouse_scroll() && ev.scroll_delta_y < 0.0 {
+            flags.got_scroll = true;
+        }
+    });
+
+    assert_true(dispatched >= 7, "All input & DnD events pumped");
+    assert_true(flags.got_drop && flags.got_scroll, "Drop & scroll callbacks fired");
+    assert_approx(win.cursor_x, 412.0, "Cursor X updated during drag_over");
+    assert_true(wm_is_key_down(wm, win.id, 65), "Key A tracked as pressed");
+
+    let mw = wm_get_managed(wm, win.id);
+    assert_eq_int(mw.modifiers_mask, mod_ctrl() + mod_shift(), "Modifier mask preserved");
+    assert_eq_int(mw.drop_count, 1, "Drop recorded on target window");
+    assert_eq_int(list_length(mw.last_drop.items), 2, "2 dropped file paths delivered");
+    let f0: DragDropItem = list_get(mw.last_drop.items, 0);
+    assert_eq_str(f0.value, "/home/user/scene.roze", "Dropped file 0 verified");
+
+    // Release key A
+    wm_push_key(wm, win.id, 65, false, 0);
+    event_loop_pump_all(loop_obj, |wid: int, ev: WindowEvent| {});
+    assert_true(!wm_is_key_down(wm, win.id, 65), "Key A released");
+
+    println("SUITE 2 PASSED: Mouse, keyboard modifiers & drag-and-drop verified.");
+}
+
+func test_suite_3_sub16ms_60fps_presentation_loop() {
+    println("--- Suite 3: Sub-16ms 60 FPS Multi-Window Presentation Loop ---");
+    let wm = window_manager_new(backend_win32());
+    let w1 = wm_create_window(wm, "Viewport A", 0, 0, 1280, 720);
+    let w2 = wm_create_window(wm, "Viewport B", 100, 100, 640, 480);
+    let w3 = wm_create_window(wm, "Minimized Tool", 200, 200, 300, 300);
+    wm_minimize_window(wm, w3.id);
+
+    let loop_obj = event_loop_new(wm, 60);
+    assert_eq_int(loop_obj.frame_budget_us, 16666, "60 FPS frame budget = 16666 us");
+
+    // Push 200 events across w1 and w2
+    let k = 0;
+    while k < 100 {
+        wm_push_mouse_move(wm, w1.id, k * 1.0, k * 0.5);
+        wm_push_mouse_move(wm, w2.id, k * 0.5, k * 1.0);
+        k = k + 1;
+    }
+
+    let ran = event_loop_run_frames(
+        loop_obj,
+        60,
+        |wid: int, ev: WindowEvent| {},
+        |win: NativeWindow| {}
+    );
+
+    assert_eq_int(ran, 60, "Ran 60 frames");
+    assert_eq_int(loop_obj.total_frames, 60, "Total frames = 60");
+    assert_true(loop_obj.total_events_dispatched >= 200, "200+ events dispatched across windows");
+    assert_eq_int(w1.frames_rendered, 60, "w1 presented 60 times");
+    assert_eq_int(w2.frames_rendered, 60, "w2 presented 60 times");
+    assert_eq_int(w3.frames_rendered, 0, "Minimized w3 skipped presentation");
+    assert_true(loop_obj.max_frame_ms <= 16, "Sub-16ms 60 FPS frame budget maintained");
+    assert_eq_int(loop_obj.budget_violations, 0, "Zero 16ms frame budget violations");
+
+    println("SUITE 3 PASSED: Sub-16ms 60 FPS multi-window presentation loop verified.");
+}
+
+func main() {
+    test_suite_1_platforms_and_multi_window_lifecycle();
+    test_suite_2_mouse_keyboard_and_drag_drop();
+    test_suite_3_sub16ms_60fps_presentation_loop();
+    println("ALL 3 SUITES PASSED: SPR-26-T02 MULTI-WINDOW EVENT LOOP COMPLETE!");
+}

@@ -3169,6 +3169,17 @@ fn spr26_desktop_widgets_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr26_windowing_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr26_windowing.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Win32/X11/Wayland/Cocoa backends & multi-window lifecycle verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Mouse, keyboard modifiers & drag-and-drop verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Sub-16ms 60 FPS multi-window presentation loop verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-26-T02 MULTI-WINDOW EVENT LOOP COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -6234,6 +6234,22 @@ fn native_spr26_desktop_widgets_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr26_windowing_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr26_windowing.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr26_windowing.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr26_windowing_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Win32/X11/Wayland/Cocoa backends & multi-window lifecycle verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Mouse, keyboard modifiers & drag-and-drop verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Sub-16ms 60 FPS multi-window presentation loop verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-26-T02 MULTI-WINDOW EVENT LOOP COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

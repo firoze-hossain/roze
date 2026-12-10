@@ -592,7 +592,7 @@ s1_rows = [
     [
         ("SPR-27-T03", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "Web Interop", "roze-bindgen: TypeScript/ESM Bridge & WebGL Context",
         "Automated TypeScript .d.ts declaration generator, ESM import/export wrapper, DOM event listener binding, and WebGL 2.0 3D canvas rendering context bridge.",
-        "wasm-bindgen & Emscripten WebGL Bindings", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "wasm-bindgen & Emscripten WebGL Bindings", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-28-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 28 (W55-W56)", 20), "Milestone Gate G7", "Desktop UI & WebAssembly Gate",

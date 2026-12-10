@@ -1,0 +1,164 @@
+import "roze-wasm.core";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func str_contains(hay: string, needle: string) -> bool {
+    let lh = string_length(hay);
+    let ln = string_length(needle);
+    if ln == 0 { return true; }
+    if ln > lh { return false; }
+    let i = 0;
+    while i <= lh - ln {
+        if string_substring(hay, i, i + ln) == needle {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+class DomProbe {
+    child_hits: int,
+    parent_hits: int,
+    prevented: bool
+}
+
+func test_suite_1_typed_ts_and_esm_bindgen() {
+    println("--- Suite 1: roze-bindgen Typed TypeScript (.d.ts) & ESM Bridge ---");
+    let spec = bindgen_spec_new("roze-3d-engine", "1.2.0", "web");
+
+    let fn_greet = bindgen_func_new("render_banner", bg_ty_i32(), "Renders a UTF-8 banner on the canvas.");
+    bindgen_func_add_param(fn_greet, "title", bg_ty_string());
+    bindgen_func_add_param(fn_greet, "scale", bg_ty_f32());
+    bindgen_spec_add_func(spec, fn_greet);
+
+    let fn_step = bindgen_func_new("step_frame", bg_ty_void(), "Advances simulation by dt seconds.");
+    bindgen_func_add_param(fn_step, "dt", bg_ty_f64());
+    bindgen_spec_add_func(spec, fn_step);
+
+    let res = roze_bindgen_generate_typed(spec);
+    assert_true(str_contains(res.ts_definitions, "export function render_banner(title: string, scale: number): number;"), "Typed .d.ts signature for render_banner");
+    assert_true(str_contains(res.ts_definitions, "export function step_frame(dt: number): void;"), "Typed .d.ts signature for step_frame");
+    assert_true(str_contains(res.esm_module_js, "passStringToWasm(title)"), "ESM wrapper marshals string via TextEncoder");
+    assert_true(str_contains(res.esm_module_js, "createWebGL2Imports"), "ESM wrapper includes WebGL 2.0 host bridge");
+    assert_true(str_contains(res.esm_module_js, "instantiateStreaming"), "Web target uses instantiateStreaming");
+    assert_true(str_contains(res.package_json, "\"type\": \"module\""), "package.json declares ESM");
+    assert_true(str_contains(res.test_html, "<canvas id=\"glcanvas\""), "HTML harness embeds WebGL canvas");
+
+    println("SUITE 1 PASSED: Typed TypeScript .d.ts & ESM wrapper bridge verified.");
+}
+
+func test_suite_2_dom_event_listeners_and_bubbling() {
+    println("--- Suite 2: DOM Event Listener Binding, Bubbling & stopPropagation ---");
+    let doc = dom_document_new();
+    let reg = dom_registry_new(doc);
+
+    let panel = dom_create_element(doc, "div", "panel_main");
+    let btn = dom_create_element(doc, "button", "btn_launch");
+    dom_append_child(reg, "body_root", panel);
+    dom_append_child(reg, "panel_main", btn);
+
+    let probe = new DomProbe(0, 0, false);
+
+    let l_btn = dom_add_event_listener(reg, "btn_launch", "click", |ev: DomEvent| {
+        probe.child_hits = probe.child_hits + 1;
+        dom_event_prevent_default(ev);
+        probe.prevented = ev.prevent_default;
+    });
+    let l_panel = dom_add_event_listener(reg, "panel_main", "click", |ev: DomEvent| {
+        probe.parent_hits = probe.parent_hits + 1;
+    });
+
+    // 1. Dispatch click on btn_launch -> bubbles to panel_main!
+    let ev1 = dom_event_new("click", "btn_launch");
+    let count1 = dom_dispatch_bubbling(reg, ev1);
+    assert_eq_int(count1, 2, "Click bubbled from button to parent panel (2 listeners)");
+    assert_eq_int(probe.child_hits, 1, "Button listener fired");
+    assert_eq_int(probe.parent_hits, 1, "Parent panel listener fired via bubbling");
+    assert_true(probe.prevented, "preventDefault propagated");
+
+    // 2. Remove button listener, add stopPropagation listener on btn
+    assert_true(dom_remove_event_listener(reg, l_btn), "Removed original button listener");
+    dom_add_event_listener(reg, "btn_launch", "click", |ev: DomEvent| {
+        probe.child_hits = probe.child_hits + 10;
+        dom_event_stop_propagation(reg);
+    });
+    let ev2 = dom_event_new("click", "btn_launch");
+    let count2 = dom_dispatch_bubbling(reg, ev2);
+    assert_eq_int(count2, 1, "stopPropagation halted bubbling before parent panel");
+    assert_eq_int(probe.child_hits, 11, "New button listener fired");
+    assert_eq_int(probe.parent_hits, 1, "Parent panel skipped after stopPropagation");
+    assert_true(l_panel > 0, "Parent listener handle valid");
+
+    println("SUITE 2 PASSED: DOM event listeners, bubbling & stopPropagation verified.");
+}
+
+func test_suite_3_webgl2_3d_canvas_bridge() {
+    println("--- Suite 3: WebGL 2.0 3D Canvas Rendering Context Bridge ---");
+    let gl2 = webgl2_context_new("glcanvas", 1280, 720);
+    webgl2_enable(gl2, gl_depth_test());
+    webgl2_enable(gl2, gl_blend());
+    webgl_clear_color(gl2.base, 15, 23, 42, 255);
+    webgl2_clear(gl2, gl_color_buffer_bit() + gl_depth_buffer_bit());
+    assert_true(gl2.depth_test_enabled && gl2.blend_enabled, "Depth test & alpha blend enabled");
+    assert_eq_int(gl2.clear_count, 1, "Framebuffer cleared");
+
+    // Shaders & Program
+    let vs = webgl_create_shader(gl2.base, 35633);
+    webgl_shader_source(vs, "#version 300 es\nlayout(location=0) in vec3 aPos;\nvoid main(){ gl_Position = vec4(aPos, 1.0); }");
+    webgl_compile_shader(vs);
+    let fs = webgl_create_shader(gl2.base, 35632);
+    webgl_shader_source(fs, "#version 300 es\nprecision highp float;\nout vec4 FragColor;\nvoid main(){ FragColor = vec4(1.0); }");
+    webgl_compile_shader(fs);
+    let prog = webgl_create_program(gl2.base, vs, fs);
+    webgl_use_program(gl2.base, prog);
+
+    // VAO + VBO + Uniform + Texture
+    let vao = webgl2_create_vao(gl2);
+    webgl2_bind_vao(gl2, vao);
+    webgl2_enable_vertex_attrib_array(gl2, 0);
+    webgl2_enable_vertex_attrib_array(gl2, 1);
+    assert_eq_int(gl2.active_vao_id, vao.vao_id, "VAO bound");
+    assert_eq_int(list_length(vao.enabled_attribs), 2, "2 vertex attrib arrays enabled");
+
+    let u_mvp = webgl2_get_uniform_location(gl2, prog, "u_MVP");
+    webgl2_uniform_mat4_identity(u_mvp, 1.5);
+    let u_tint = webgl2_get_uniform_location(gl2, prog, "u_Tint");
+    webgl2_uniform4f(u_tint, 0.2, 0.6, 1.0, 1.0);
+
+    let tex = webgl2_create_texture(gl2, gl_texture_2d());
+    webgl2_active_texture(gl2, 0);
+    webgl2_bind_texture(gl2, tex);
+    webgl2_tex_image_2d(gl2, 512, 512);
+    assert_eq_int(tex.width, 512, "WebGL2 texture 512x512 uploaded");
+
+    // Indexed draw call: 36 indices = 12 triangles (3D cube)
+    webgl2_draw_elements(gl2, gl_triangles(), 36, gl_unsigned_short(), 0);
+    assert_eq_int(gl2.base.draw_calls_count, 1, "1 indexed draw call");
+    assert_eq_int(gl2.base.triangles_rendered, 12, "12 triangles rendered (cube)");
+
+    println("SUITE 3 PASSED: WebGL 2.0 3D VAO, Uniforms, Textures & Indexed Draw verified.");
+}
+
+func main() {
+    test_suite_1_typed_ts_and_esm_bindgen();
+    test_suite_2_dom_event_listeners_and_bubbling();
+    test_suite_3_webgl2_3d_canvas_bridge();
+    println("ALL 3 SUITES PASSED: SPR-27-T03 ROZE-BINDGEN & WEBGL 2.0 COMPLETE!");
+}

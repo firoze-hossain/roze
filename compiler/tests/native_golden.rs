@@ -6282,6 +6282,22 @@ fn native_spr27_wasi_edge_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr27_web_interop_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr27_web_interop.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr27_web_interop.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr27_web_interop_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Typed TypeScript .d.ts & ESM wrapper bridge verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: DOM event listeners, bubbling & stopPropagation verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: WebGL 2.0 3D VAO, Uniforms, Textures & Indexed Draw verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-27-T03 ROZE-BINDGEN & WEBGL 2.0 COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

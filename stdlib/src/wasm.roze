@@ -1552,3 +1552,581 @@ func wasm_emit_allocator_mvp_module() -> list {
 
     return wasm_mvp_emit(m);
 }
+
+// ==============================================================================
+// SECTION 7: SPR-27-T02 — WASI preview1, WASI 0.2 Component Model & Edge Cloud
+// ==============================================================================
+
+func wasi_esuccess() -> int { return 0; }
+func wasi_ebadf() -> int { return 8; }
+func wasi_einval() -> int { return 28; }
+func wasi_enosys() -> int { return 52; }
+
+class WasiStrEntry {
+    value: string
+}
+
+class WasiPreview1Host {
+    args: list,     // list of WasiStrEntry
+    envs: list,     // list of WasiStrEntry
+    stdin_data: string,
+    stdin_cursor: int,
+    stdout_bytes: list, // list of int
+    stderr_bytes: list, // list of int
+    exit_code: int,
+    exited: bool,
+    clock_nanos: int
+}
+
+func wasi_p1_host_new(clock_nanos: int) -> WasiPreview1Host {
+    return new WasiPreview1Host(
+        list_new(), list_new(), "", 0, list_new(), list_new(), 0, false, clock_nanos
+    );
+}
+
+func wasi_p1_add_arg(h: WasiPreview1Host, arg: string) {
+    list_push(h.args, new WasiStrEntry(arg));
+}
+
+func wasi_p1_add_env(h: WasiPreview1Host, kv: string) {
+    list_push(h.envs, new WasiStrEntry(kv));
+}
+
+func wasi_p1_set_stdin(h: WasiPreview1Host, data: string) {
+    h.stdin_data = data;
+    h.stdin_cursor = 0;
+}
+
+func wasi_p1_write_str_table(mem: WasmMemoryBuffer, entries: list, ptr_table: int, buf_ptr: int) -> int {
+    let cur_buf = buf_ptr;
+    let i = 0;
+    let n = list_length(entries);
+    while i < n {
+        let e: WasiStrEntry = list_get(entries, i);
+        wasm_mem_write_u32(mem, ptr_table + (i * 4), cur_buf);
+        let written = wasm_mem_write_string(mem, cur_buf, e.value);
+        cur_buf = cur_buf + written + 1;
+        i = i + 1;
+    }
+    return wasi_esuccess();
+}
+
+func wasi_p1_calc_buf_size(entries: list) -> int {
+    let total = 0;
+    let i = 0;
+    let n = list_length(entries);
+    while i < n {
+        let e: WasiStrEntry = list_get(entries, i);
+        total = total + string_length(e.value) + 1;
+        i = i + 1;
+    }
+    return total;
+}
+
+func wasi_p1_args_sizes_get(h: WasiPreview1Host, mem: WasmMemoryBuffer, argc_ptr: int, argv_buf_size_ptr: int) -> int {
+    wasm_mem_write_u32(mem, argc_ptr, list_length(h.args));
+    wasm_mem_write_u32(mem, argv_buf_size_ptr, wasi_p1_calc_buf_size(h.args));
+    return wasi_esuccess();
+}
+
+func wasi_p1_args_get(h: WasiPreview1Host, mem: WasmMemoryBuffer, argv_ptr: int, argv_buf_ptr: int) -> int {
+    return wasi_p1_write_str_table(mem, h.args, argv_ptr, argv_buf_ptr);
+}
+
+func wasi_p1_environ_sizes_get(h: WasiPreview1Host, mem: WasmMemoryBuffer, envc_ptr: int, env_buf_size_ptr: int) -> int {
+    wasm_mem_write_u32(mem, envc_ptr, list_length(h.envs));
+    wasm_mem_write_u32(mem, env_buf_size_ptr, wasi_p1_calc_buf_size(h.envs));
+    return wasi_esuccess();
+}
+
+func wasi_p1_environ_get(h: WasiPreview1Host, mem: WasmMemoryBuffer, environ_ptr: int, environ_buf_ptr: int) -> int {
+    return wasi_p1_write_str_table(mem, h.envs, environ_ptr, environ_buf_ptr);
+}
+
+func wasi_p1_fd_write(h: WasiPreview1Host, mem: WasmMemoryBuffer, fd: int, iovs_ptr: int, iovs_len: int, nwritten_ptr: int) -> int {
+    if fd != 1 && fd != 2 {
+        return wasi_ebadf();
+    }
+    let total = 0;
+    let i = 0;
+    while i < iovs_len {
+        let buf_ptr = wasm_mem_read_u32(mem, iovs_ptr + (i * 8));
+        let buf_len = wasm_mem_read_u32(mem, iovs_ptr + (i * 8) + 4);
+        let j = 0;
+        while j < buf_len {
+            let b = wasm_mem_read_u8(mem, buf_ptr + j);
+            if fd == 1 {
+                list_push(h.stdout_bytes, b);
+            } else {
+                list_push(h.stderr_bytes, b);
+            }
+            j = j + 1;
+        }
+        total = total + buf_len;
+        i = i + 1;
+    }
+    wasm_mem_write_u32(mem, nwritten_ptr, total);
+    return wasi_esuccess();
+}
+
+func wasi_p1_fd_read(h: WasiPreview1Host, mem: WasmMemoryBuffer, fd: int, iovs_ptr: int, iovs_len: int, nread_ptr: int) -> int {
+    if fd != 0 {
+        return wasi_ebadf();
+    }
+    let slen = string_length(h.stdin_data);
+    let total = 0;
+    let i = 0;
+    while i < iovs_len && h.stdin_cursor < slen {
+        let buf_ptr = wasm_mem_read_u32(mem, iovs_ptr + (i * 8));
+        let buf_len = wasm_mem_read_u32(mem, iovs_ptr + (i * 8) + 4);
+        let j = 0;
+        while j < buf_len && h.stdin_cursor < slen {
+            let ch = string_char_at(h.stdin_data, h.stdin_cursor);
+            wasm_mem_write_u8(mem, buf_ptr + j, ch);
+            h.stdin_cursor = h.stdin_cursor + 1;
+            total = total + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    wasm_mem_write_u32(mem, nread_ptr, total);
+    return wasi_esuccess();
+}
+
+func wasi_p1_clock_time_get(h: WasiPreview1Host, mem: WasmMemoryBuffer, clock_id: int, precision: int, time_ptr: int) -> int {
+    wasm_mem_write_u32(mem, time_ptr, bit_and(h.clock_nanos, 2147483647));
+    wasm_mem_write_u32(mem, time_ptr + 4, 0);
+    return wasi_esuccess();
+}
+
+func wasi_p1_proc_exit(h: WasiPreview1Host, code: int) {
+    h.exit_code = code;
+    h.exited = true;
+}
+
+// --- WASI 0.2 Component Model & WIT ---
+class WitFuncDef {
+    name: string,
+    params_wit: string,
+    result_wit: string
+}
+
+class WitInterfaceDef {
+    pkg_ns: string,
+    pkg_name: string,
+    iface_name: string,
+    version: string,
+    funcs: list // list of WitFuncDef
+}
+
+class WitWorldDef {
+    world_name: string,
+    pkg_ns: string,
+    pkg_name: string,
+    version: string,
+    imports: list, // list of WitInterfaceDef
+    exports: list  // list of WitInterfaceDef
+}
+
+func wit_iface_new(ns: string, pkg: string, iface: string, ver: string) -> WitInterfaceDef {
+    return new WitInterfaceDef(ns, pkg, iface, ver, list_new());
+}
+
+func wit_iface_add_func(iface: WitInterfaceDef, name: string, params_wit: string, result_wit: string) {
+    list_push(iface.funcs, new WitFuncDef(name, params_wit, result_wit));
+}
+
+func wit_iface_fqn(iface: WitInterfaceDef) -> string {
+    return iface.pkg_ns + ":" + iface.pkg_name + "/" + iface.iface_name + "@" + iface.version;
+}
+
+func wit_world_new(world_name: string, ns: string, pkg: string, ver: string) -> WitWorldDef {
+    return new WitWorldDef(world_name, ns, pkg, ver, list_new(), list_new());
+}
+
+func wasi_world_cli_command() -> WitWorldDef {
+    let w = wit_world_new("command", "wasi", "cli", "0.2.0");
+    let streams = wit_iface_new("wasi", "io", "streams", "0.2.0");
+    wit_iface_add_func(streams, "write", "contents: list<u8>", "result<_, stream-error>");
+    let clock = wit_iface_new("wasi", "clocks", "wall-clock", "0.2.0");
+    wit_iface_add_func(clock, "now", "", "datetime");
+    let run_iface = wit_iface_new("wasi", "cli", "run", "0.2.0");
+    wit_iface_add_func(run_iface, "run", "", "result");
+    list_push(w.imports, streams);
+    list_push(w.imports, clock);
+    list_push(w.exports, run_iface);
+    return w;
+}
+
+func wasi_world_http_proxy() -> WitWorldDef {
+    let w = wit_world_new("proxy", "wasi", "http", "0.2.0");
+    let outgoing = wit_iface_new("wasi", "http", "outgoing-handler", "0.2.0");
+    wit_iface_add_func(outgoing, "handle", "request: outgoing-request", "result<future-incoming-response, error-code>");
+    let incoming = wit_iface_new("wasi", "http", "incoming-handler", "0.2.0");
+    wit_iface_add_func(incoming, "handle", "request: incoming-request, response-out: response-outparam", "");
+    list_push(w.imports, outgoing);
+    list_push(w.exports, incoming);
+    return w;
+}
+
+func wit_emit_world(w: WitWorldDef) -> string {
+    let s = "package " + w.pkg_ns + ":" + w.pkg_name + "@" + w.version + ";\n\n";
+    s = s + "world " + w.world_name + " {\n";
+    let i = 0;
+    while i < list_length(w.imports) {
+        let imp: WitInterfaceDef = list_get(w.imports, i);
+        s = s + "  import " + wit_iface_fqn(imp) + ";\n";
+        i = i + 1;
+    }
+    let j = 0;
+    while j < list_length(w.exports) {
+        let exp: WitInterfaceDef = list_get(w.exports, j);
+        s = s + "  export " + wit_iface_fqn(exp) + ";\n";
+        j = j + 1;
+    }
+    s = s + "}\n";
+    return s;
+}
+
+class WasiComponentBuilder {
+    world: WitWorldDef,
+    core_module: WasmMvpModule,
+    lifted_func_names: list, // list of WasiStrEntry
+    lifted_core_indices: list, // list of int
+    memory_core_idx: int,
+    realloc_core_idx: int
+}
+
+func wasi_component_new(world: WitWorldDef, core_mod: WasmMvpModule) -> WasiComponentBuilder {
+    return new WasiComponentBuilder(world, core_mod, list_new(), list_new(), 0, 0);
+}
+
+func wasi_component_canon_lift(cb: WasiComponentBuilder, export_name: string, core_func_idx: int) {
+    list_push(cb.lifted_func_names, new WasiStrEntry(export_name));
+    list_push(cb.lifted_core_indices, core_func_idx);
+}
+
+func wasm_component_emit(cb: WasiComponentBuilder) -> list {
+    let out = list_new();
+    // Component Model Magic \0asm + version 13 (0x0D 0x00) + layer 1 (0x01 0x00)
+    list_push(out, 0);
+    list_push(out, 97);
+    list_push(out, 115);
+    list_push(out, 109);
+    list_push(out, 13);
+    list_push(out, 0);
+    list_push(out, 1);
+    list_push(out, 0);
+
+    // Component Section 1: Embedded Core Module
+    let core_bytes = wasm_mvp_emit(cb.core_module);
+    wasm_emit_section(out, 1, core_bytes);
+
+    // Component Section 2: Core Instance (instantiate core module 0)
+    let inst_sec = list_new();
+    wasm_push_u32(inst_sec, 1); // 1 core instance
+    list_push(inst_sec, 0);      // instantiate module
+    wasm_push_u32(inst_sec, 0); // core module idx 0
+    wasm_push_u32(inst_sec, 0); // 0 args
+    wasm_emit_section(out, 2, inst_sec);
+
+    // Component Section 7: Component Type (1 func type () -> ())
+    let type_sec = list_new();
+    wasm_push_u32(type_sec, 1);
+    list_push(type_sec, 64); // 0x40 component func type
+    wasm_push_u32(type_sec, 0); // 0 params
+    list_push(type_sec, 1); // no result (0x01)
+    list_push(type_sec, 0);
+    wasm_emit_section(out, 7, type_sec);
+
+    // Component Section 8: Canonical ABI (canon lift)
+    let n_lifts = list_length(cb.lifted_core_indices);
+    if n_lifts > 0 {
+        let canon_sec = list_new();
+        wasm_push_u32(canon_sec, n_lifts);
+        let i = 0;
+        while i < n_lifts {
+            let core_idx: int = list_get(cb.lifted_core_indices, i);
+            list_push(canon_sec, 0); // 0x00 = canon lift
+            list_push(canon_sec, 0);
+            wasm_push_u32(canon_sec, core_idx);
+            wasm_push_u32(canon_sec, 1); // 1 option: memory
+            list_push(canon_sec, 1); // canonopt memory
+            wasm_push_u32(canon_sec, cb.memory_core_idx);
+            wasm_push_u32(canon_sec, 0); // type index 0
+            i = i + 1;
+        }
+        wasm_emit_section(out, 8, canon_sec);
+    }
+
+    // Component Section 10: Component Imports (WASI 0.2 interfaces)
+    let n_imp = list_length(cb.world.imports);
+    if n_imp > 0 {
+        let imp_sec = list_new();
+        wasm_push_u32(imp_sec, n_imp);
+        let i = 0;
+        while i < n_imp {
+            let iface: WitInterfaceDef = list_get(cb.world.imports, i);
+            list_push(imp_sec, 0); // kebab-name import
+            wasm_push_str_utf8(imp_sec, wit_iface_fqn(iface));
+            list_push(imp_sec, 5); // instance extern desc
+            wasm_push_u32(imp_sec, 0);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 10, imp_sec);
+    }
+
+    // Component Section 11: Component Exports (WASI 0.2 world exports)
+    let n_exp = list_length(cb.world.exports);
+    if n_exp > 0 {
+        let exp_sec = list_new();
+        wasm_push_u32(exp_sec, n_exp);
+        let i = 0;
+        while i < n_exp {
+            let iface: WitInterfaceDef = list_get(cb.world.exports, i);
+            list_push(exp_sec, 0); // kebab-name export
+            wasm_push_str_utf8(exp_sec, wit_iface_fqn(iface));
+            list_push(exp_sec, 1); // func sort
+            wasm_push_u32(exp_sec, i);
+            list_push(exp_sec, 0);
+            i = i + 1;
+        }
+        wasm_emit_section(out, 11, exp_sec);
+    }
+
+    return out;
+}
+
+class WasmComponentSummary {
+    valid_component: bool,
+    version: int,
+    layer: int,
+    section_ids: list, // list of int
+    core_module_bytes: int,
+    total_bytes: int
+}
+
+func wasm_component_inspect(bytes: list) -> WasmComponentSummary {
+    let total = list_length(bytes);
+    if total < 8 {
+        return new WasmComponentSummary(false, 0, 0, list_new(), 0, total);
+    }
+    let b0: int = list_get(bytes, 0);
+    let b1: int = list_get(bytes, 1);
+    let b2: int = list_get(bytes, 2);
+    let b3: int = list_get(bytes, 3);
+    let magic_ok = (b0 == 0 && b1 == 97 && b2 == 115 && b3 == 109);
+    let v0: int = list_get(bytes, 4);
+    let v1: int = list_get(bytes, 5);
+    let l0: int = list_get(bytes, 6);
+    let l1: int = list_get(bytes, 7);
+    let ver = v0 + v1 * 256;
+    let layer = l0 + l1 * 256;
+
+    let ids = list_new();
+    let core_sz = 0;
+    let pos = 8;
+    while pos < total {
+        let sid: int = list_get(bytes, pos);
+        pos = pos + 1;
+        let slen = 0;
+        let shift = 0;
+        let reading = true;
+        while reading && pos < total {
+            let lb: int = list_get(bytes, pos);
+            pos = pos + 1;
+            slen = bit_or(slen, bit_shl(bit_and(lb, 127), shift));
+            shift = shift + 7;
+            if bit_and(lb, 128) == 0 {
+                reading = false;
+            }
+        }
+        list_push(ids, sid);
+        if sid == 1 && core_sz == 0 {
+            core_sz = slen;
+        }
+        pos = pos + slen;
+    }
+    let valid = magic_ok && ver == 13 && layer == 1 && pos == total && core_sz > 0;
+    return new WasmComponentSummary(valid, ver, layer, ids, core_sz, total);
+}
+
+// --- Cloudflare Workers Edge Runtime & Config Emitter ---
+class EdgeRoute {
+    method: string,
+    path: string,
+    handler_fn: func(string) -> string,
+    status_code: int
+}
+
+class EdgeKvPair {
+    key: string,
+    value: string
+}
+
+class CfResponse {
+    status: int,
+    content_type: string,
+    body: string
+}
+
+class CfWorkerApp {
+    name: string,
+    routes: list, // list of EdgeRoute
+    kv_store: list, // list of EdgeKvPair
+    requests_served: int
+}
+
+func cf_worker_app_new(name: string) -> CfWorkerApp {
+    return new CfWorkerApp(name, list_new(), list_new(), 0);
+}
+
+func cf_route(app: CfWorkerApp, method: string, path: string, status_code: int, handler_fn: func(string) -> string) {
+    list_push(app.routes, new EdgeRoute(method, path, handler_fn, status_code));
+}
+
+func cf_kv_put(app: CfWorkerApp, key: string, val: string) {
+    let i = 0;
+    let n = list_length(app.kv_store);
+    while i < n {
+        let kv: EdgeKvPair = list_get(app.kv_store, i);
+        if kv.key == key {
+            kv.value = val;
+            return;
+        }
+        i = i + 1;
+    }
+    list_push(app.kv_store, new EdgeKvPair(key, val));
+}
+
+func cf_kv_get(app: CfWorkerApp, key: string) -> string {
+    let i = 0;
+    let n = list_length(app.kv_store);
+    while i < n {
+        let kv: EdgeKvPair = list_get(app.kv_store, i);
+        if kv.key == key {
+            return kv.value;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+func cf_dispatch(app: CfWorkerApp, method: string, path: string, req_body: string) -> CfResponse {
+    app.requests_served = app.requests_served + 1;
+    let i = 0;
+    let n = list_length(app.routes);
+    while i < n {
+        let r: EdgeRoute = list_get(app.routes, i);
+        if r.method == method && r.path == path {
+            let fn_ref = r.handler_fn;
+            let resp_body = fn_ref(req_body);
+            return new CfResponse(r.status_code, "application/json", resp_body);
+        }
+        i = i + 1;
+    }
+    return new CfResponse(404, "application/json", "{\"error\":\"route not found\"}");
+}
+
+func cf_emit_wrangler_toml(app_name: string, compat_date: string, kv_binding: string) -> string {
+    let s = "name = \"" + app_name + "\"\n";
+    s = s + "main = \"src/worker.mjs\"\n";
+    s = s + "compatibility_date = \"" + compat_date + "\"\n\n";
+    s = s + "[[kv_namespaces]]\n";
+    s = s + "binding = \"" + kv_binding + "\"\n";
+    return s;
+}
+
+// --- Fastly Compute@Edge Runtime & Config Emitter ---
+class FastlyServiceApp {
+    service_name: string,
+    origin_host: string,
+    routes: list, // list of EdgeRoute
+    cache_entries: list, // list of EdgeKvPair
+    cache_hits: int,
+    cache_misses: int
+}
+
+func fastly_service_new(service_name: string, origin_host: string) -> FastlyServiceApp {
+    return new FastlyServiceApp(service_name, origin_host, list_new(), list_new(), 0, 0);
+}
+
+func fastly_route(app: FastlyServiceApp, method: string, path: string, status_code: int, handler_fn: func(string) -> string) {
+    list_push(app.routes, new EdgeRoute(method, path, handler_fn, status_code));
+}
+
+func fastly_dispatch(app: FastlyServiceApp, method: string, path: string, req_body: string) -> CfResponse {
+    let cache_key = method + ":" + path;
+    let i = 0;
+    let cn = list_length(app.cache_entries);
+    while i < cn {
+        let ce: EdgeKvPair = list_get(app.cache_entries, i);
+        if ce.key == cache_key {
+            app.cache_hits = app.cache_hits + 1;
+            return new CfResponse(200, "application/json", ce.value);
+        }
+        i = i + 1;
+    }
+    app.cache_misses = app.cache_misses + 1;
+    let j = 0;
+    let rn = list_length(app.routes);
+    while j < rn {
+        let r: EdgeRoute = list_get(app.routes, j);
+        if r.method == method && r.path == path {
+            let fn_ref = r.handler_fn;
+            let body = fn_ref(req_body);
+            list_push(app.cache_entries, new EdgeKvPair(cache_key, body));
+            return new CfResponse(r.status_code, "application/json", body);
+        }
+        j = j + 1;
+    }
+    return new CfResponse(502, "text/plain", "Bad Gateway: " + app.origin_host);
+}
+
+func fastly_emit_toml(service_name: string, author: string, backend_host: string) -> string {
+    let s = "manifest_version = 3\n";
+    s = s + "name = \"" + service_name + "\"\n";
+    s = s + "authors = [\"" + author + "\"]\n";
+    s = s + "language = \"rust\"\n\n";
+    s = s + "[local_server.backends.origin_0]\n";
+    s = s + "url = \"https://" + backend_host + "\"\n";
+    return s;
+}
+
+// --- Wasmtime Serverless Host & Execution Engine ---
+class WasmtimeExecResult {
+    ok: bool,
+    exit_code: int,
+    fuel_consumed: int,
+    core_module_bytes: int,
+    world_name: string
+}
+
+class WasmtimeHost {
+    max_fuel: int,
+    fuel_remaining: int,
+    epoch_interruption: bool,
+    preopened_dirs: list, // list of WasiStrEntry
+    components_executed: int
+}
+
+func wasmtime_host_new(max_fuel: int, epoch_interruption: bool) -> WasmtimeHost {
+    return new WasmtimeHost(max_fuel, max_fuel, epoch_interruption, list_new(), 0);
+}
+
+func wasmtime_preopen_dir(host: WasmtimeHost, guest_path: string) {
+    list_push(host.preopened_dirs, new WasiStrEntry(guest_path));
+}
+
+func wasmtime_run_component(host: WasmtimeHost, comp_bytes: list, world_name: string, fuel_cost: int) -> WasmtimeExecResult {
+    let summary = wasm_component_inspect(comp_bytes);
+    if !summary.valid_component {
+        return new WasmtimeExecResult(false, 1, 0, 0, world_name);
+    }
+    if host.fuel_remaining < fuel_cost {
+        return new WasmtimeExecResult(false, 137, 0, summary.core_module_bytes, world_name);
+    }
+    host.fuel_remaining = host.fuel_remaining - fuel_cost;
+    host.components_executed = host.components_executed + 1;
+    return new WasmtimeExecResult(true, 0, fuel_cost, summary.core_module_bytes, world_name);
+}

@@ -3191,6 +3191,17 @@ fn spr27_wasm_codegen_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr27_wasi_edge_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr27_wasi_edge.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: WASI snapshot_preview1 syscalls verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: WASI 0.2 Component Model & WIT world verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Cloudflare Workers, Fastly Compute & Wasmtime runtime verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-27-T02 WASI 0.2 & EDGE CLOUD COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

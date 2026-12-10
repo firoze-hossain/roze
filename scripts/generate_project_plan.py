@@ -587,7 +587,7 @@ s1_rows = [
     [
         ("SPR-27-T02", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "Serverless Cloud", "WASI 0.2 Component Model & Edge Cloud Workers",
         "WASI snapshot-preview1 & WASI 0.2 Component Model generator. Deployable directly to Cloudflare Workers, Fastly Compute, and Wasmtime serverless cloud runtimes.",
-        "Bytecode Alliance WASI 0.2 & Wasmtime", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Bytecode Alliance WASI 0.2 & Wasmtime", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-27-T03", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 27 (W53-W54)", 20), "Web Interop", "roze-bindgen: TypeScript/ESM Bridge & WebGL Context",

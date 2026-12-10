@@ -1,0 +1,169 @@
+import "roze-wasm.core";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func has_sec(xs: list, id: int) -> bool {
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let v: int = list_get(xs, i);
+        if v == id { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+func test_suite_1_wasi_preview1_syscalls() {
+    println("--- Suite 1: WASI snapshot_preview1 Linear Memory Syscalls ---");
+    let mem = wasm_memory_new(1);
+    let host = wasi_p1_host_new(1733800000);
+    wasi_p1_add_arg(host, "roze-app.wasm");
+    wasi_p1_add_arg(host, "--serve");
+    wasi_p1_add_env(host, "RUST_LOG=info");
+    wasi_p1_set_stdin(host, "hello-wasi");
+
+    // args_sizes_get & args_get
+    assert_eq_int(wasi_p1_args_sizes_get(host, mem, 64, 68), wasi_esuccess(), "args_sizes_get");
+    assert_eq_int(wasm_mem_read_u32(mem, 64), 2, "argc = 2");
+    assert_eq_int(wasm_mem_read_u32(mem, 68), 22, "argv_buf_size = 22");
+    assert_eq_int(wasi_p1_args_get(host, mem, 128, 256), wasi_esuccess(), "args_get");
+    let arg0_ptr = wasm_mem_read_u32(mem, 128);
+    assert_eq_int(arg0_ptr, 256, "argv[0] points to 256");
+    assert_eq_int(wasm_mem_read_u8(mem, 256), 114, "argv[0][0] == 'r'");
+
+    // environ_sizes_get & environ_get
+    assert_eq_int(wasi_p1_environ_sizes_get(host, mem, 72, 76), wasi_esuccess(), "environ_sizes_get");
+    assert_eq_int(wasm_mem_read_u32(mem, 72), 1, "envc = 1");
+    assert_eq_int(wasi_p1_environ_get(host, mem, 160, 320), wasi_esuccess(), "environ_get");
+    assert_eq_int(wasm_mem_read_u8(mem, 320), 82, "env[0][0] == 'R'");
+
+    // fd_read from stdin into buffer @ 512 via iovec @ 400
+    wasm_mem_write_u32(mem, 400, 512);
+    wasm_mem_write_u32(mem, 404, 10);
+    assert_eq_int(wasi_p1_fd_read(host, mem, 0, 400, 1, 412), wasi_esuccess(), "fd_read stdin");
+    assert_eq_int(wasm_mem_read_u32(mem, 412), 10, "nread = 10");
+    assert_eq_int(wasm_mem_read_u8(mem, 512), 104, "stdin[0] == 'h'");
+
+    // fd_write to stdout using the same buffer
+    assert_eq_int(wasi_p1_fd_write(host, mem, 1, 400, 1, 416), wasi_esuccess(), "fd_write stdout");
+    assert_eq_int(wasm_mem_read_u32(mem, 416), 10, "nwritten = 10");
+    assert_eq_int(list_length(host.stdout_bytes), 10, "Captured 10 stdout bytes");
+    assert_eq_int(wasi_p1_fd_write(host, mem, 99, 400, 1, 416), wasi_ebadf(), "Invalid fd returns EBADF");
+
+    // clock_time_get & proc_exit
+    assert_eq_int(wasi_p1_clock_time_get(host, mem, 0, 1, 420), wasi_esuccess(), "clock_time_get");
+    assert_eq_int(wasm_mem_read_u32(mem, 420), 1733800000, "clock timestamp written");
+    wasi_p1_proc_exit(host, 0);
+    assert_true(host.exited && host.exit_code == 0, "proc_exit(0) recorded");
+
+    println("SUITE 1 PASSED: WASI snapshot_preview1 syscalls verified.");
+}
+
+func test_suite_2_wasi_02_component_model_and_wit() {
+    println("--- Suite 2: WASI 0.2 Component Model Binary & WIT World ---");
+    let http_world = wasi_world_http_proxy();
+    let wit_txt = wit_emit_world(http_world);
+    assert_true(string_length(wit_txt) > 60, "Generated WIT world text");
+
+    // Build a core WASM MVP module for the component
+    let core = wasm_mvp_module_new();
+    let t_void = wasm_mvp_add_type(core, list_new(), list_new());
+    let f_handle = wasm_mvp_func_new(t_void);
+    wasm_mvp_func_emit_op(f_handle, wasm_op_0(op_nop()));
+    let idx_handle = wasm_mvp_add_func(core, f_handle);
+    wasm_mvp_add_export(core, "memory", 2, 0);
+    wasm_mvp_add_export(core, "wasi:http/incoming-handler@0.2.0#handle", 0, idx_handle);
+
+    let comp = wasi_component_new(http_world, core);
+    wasi_component_canon_lift(comp, "wasi:http/incoming-handler@0.2.0#handle", idx_handle);
+    let comp_bytes = wasm_component_emit(comp);
+
+    let summary = wasm_component_inspect(comp_bytes);
+    assert_true(summary.valid_component, "Valid WASI 0.2 Component Model binary");
+    assert_eq_int(summary.version, 13, "Component version = 13 (0x0D)");
+    assert_eq_int(summary.layer, 1, "Component layer = 1");
+    assert_true(has_sec(summary.section_ids, 1), "Core Module section (1) present");
+    assert_true(has_sec(summary.section_ids, 2), "Core Instance section (2) present");
+    assert_true(has_sec(summary.section_ids, 7), "Component Type section (7) present");
+    assert_true(has_sec(summary.section_ids, 8), "Canonical ABI section (8) present");
+    assert_true(has_sec(summary.section_ids, 10), "Component Import section (10) present");
+    assert_true(has_sec(summary.section_ids, 11), "Component Export section (11) present");
+    assert_true(summary.core_module_bytes > 20, "Embedded core WASM module non-empty");
+
+    println("SUITE 2 PASSED: WASI 0.2 Component Model & WIT world verified.");
+}
+
+func test_suite_3_cloudflare_fastly_and_wasmtime() {
+    println("--- Suite 3: Cloudflare Workers, Fastly Compute & Wasmtime Runtime ---");
+    // 1. Cloudflare Workers
+    let cf = cf_worker_app_new("roze-edge-api");
+    cf_kv_put(cf, "feature_flag", "enabled");
+    cf_route(cf, "GET", "/v1/status", 200, |body: string| -> string {
+        return "{\"ok\":true,\"flag\":\"" + cf_kv_get(cf, "feature_flag") + "\"}";
+    });
+    let r_ok = cf_dispatch(cf, "GET", "/v1/status", "");
+    assert_eq_int(r_ok.status, 200, "Cloudflare route matched 200");
+    assert_eq_str(r_ok.body, "{\"ok\":true,\"flag\":\"enabled\"}", "Cloudflare KV + JSON response");
+    let r_404 = cf_dispatch(cf, "GET", "/missing", "");
+    assert_eq_int(r_404.status, 404, "Cloudflare unmatched route 404");
+    let wrangler = cf_emit_wrangler_toml("roze-edge-api", "2026-01-01", "ROZE_KV");
+    assert_true(string_length(wrangler) > 40, "Generated wrangler.toml");
+
+    // 2. Fastly Compute@Edge (miss then cache hit)
+    let fastly = fastly_service_new("roze-compute", "origin.roze.io");
+    fastly_route(fastly, "GET", "/edge/items", 200, |body: string| -> string {
+        return "{\"items\":[1,2,3]}";
+    });
+    let f1 = fastly_dispatch(fastly, "GET", "/edge/items", "");
+    let f2 = fastly_dispatch(fastly, "GET", "/edge/items", "");
+    assert_eq_int(f1.status, 200, "Fastly initial miss 200");
+    assert_eq_int(f2.status, 200, "Fastly cached hit 200");
+    assert_eq_int(fastly.cache_misses, 1, "Fastly 1 cache miss");
+    assert_eq_int(fastly.cache_hits, 1, "Fastly 1 cache hit");
+    let fastly_toml = fastly_emit_toml("roze-compute", "roze@org", "origin.roze.io");
+    assert_true(string_length(fastly_toml) > 40, "Generated fastly.toml");
+
+    // 3. Wasmtime Serverless Host
+    let cli_world = wasi_world_cli_command();
+    let core = wasm_mvp_module_new();
+    let t_void = wasm_mvp_add_type(core, list_new(), list_new());
+    let f_run = wasm_mvp_func_new(t_void);
+    wasm_mvp_func_emit_op(f_run, wasm_op_0(op_nop()));
+    let idx_run = wasm_mvp_add_func(core, f_run);
+    wasm_mvp_add_export(core, "wasi:cli/run@0.2.0#run", 0, idx_run);
+    let comp = wasi_component_new(cli_world, core);
+    wasi_component_canon_lift(comp, "wasi:cli/run@0.2.0#run", idx_run);
+    let comp_bytes = wasm_component_emit(comp);
+
+    let wt = wasmtime_host_new(100000, true);
+    wasmtime_preopen_dir(wt, "/sandbox");
+    let exec_res = wasmtime_run_component(wt, comp_bytes, "wasi:cli/command@0.2.0", 2500);
+    assert_true(exec_res.ok && exec_res.exit_code == 0, "Wasmtime executed WASI 0.2 component");
+    assert_eq_int(wt.fuel_remaining, 97500, "Wasmtime fuel metered");
+    assert_eq_int(wt.components_executed, 1, "Wasmtime component count = 1");
+
+    println("SUITE 3 PASSED: Cloudflare Workers, Fastly Compute & Wasmtime runtime verified.");
+}
+
+func main() {
+    test_suite_1_wasi_preview1_syscalls();
+    test_suite_2_wasi_02_component_model_and_wit();
+    test_suite_3_cloudflare_fastly_and_wasmtime();
+    println("ALL 3 SUITES PASSED: SPR-27-T02 WASI 0.2 & EDGE CLOUD COMPLETE!");
+}

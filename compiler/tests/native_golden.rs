@@ -6298,6 +6298,19 @@ fn native_spr27_web_interop_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr28_gate_g7_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr28_gate_g7.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr28_gate_g7.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr28_gate_g7_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE G7 PASSED: DESKTOP UI & WEBASSEMBLY PRODUCTION GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

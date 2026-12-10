@@ -3213,6 +3213,14 @@ fn spr27_web_interop_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr28_gate_g7_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr28_gate_g7.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE G7 PASSED: DESKTOP UI & WEBASSEMBLY PRODUCTION GATE COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

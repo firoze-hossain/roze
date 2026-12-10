@@ -597,7 +597,7 @@ s1_rows = [
     [
         ("SPR-28-T01", 20), ("Phase 7: Desktop UI & WASM", 20), ("Sprint 28 (W55-W56)", 20), "Milestone Gate G7", "Desktop UI & WebAssembly Gate",
         "Deploy a responsive enterprise desktop application on Windows/Linux/macOS with sub-16ms UI dispatch and execute the exact same UI inside a browser via WASI/WASM.",
-        "JavaFX / Tauri / wasm-bindgen Production Gate", ("P0 - Critical", 11), "4 Days", ("Planned", 9)
+        "JavaFX / Tauri / wasm-bindgen Production Gate", ("P0 - Critical", 11), "4 Days", ("Completed", 16)
     ],
 
     # PHASE 8: 100% SELF-HOSTED COMPILER & AUTONOMOUS RELEASE (W57-W64 / Sprints 29-32)

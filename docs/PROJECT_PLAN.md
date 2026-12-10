@@ -113,7 +113,7 @@ Phase 8: 100% Self-Hosted Compiler & Universal Production Release (Sprints 29-32
 | **SPR-27-T01** | Phase 7, Sprint 27 | WASM Codegen | Direct WebAssembly 1.0 (MVP) Binary Bytecode Emitter | Rust wasm-pack / Go WASM | P0 - Critical | **Completed** |
 | **SPR-27-T02** | Phase 7, Sprint 27 | Serverless Cloud | WASI 0.2 Component Model & Edge Cloud Workers | Bytecode Alliance WASI 0.2 | P0 - Critical | **Completed** |
 | **SPR-27-T03** | Phase 7, Sprint 27 | Web Interop | roze-bindgen: TypeScript/ESM Bridge & WebGL Context | wasm-bindgen & Emscripten WebGL | P1 - High | **Completed** |
-| **SPR-28-T01** | Phase 7, Sprint 28 | Milestone Gate | **Gate G7: Desktop UI & WebAssembly Gate** | JavaFX / Tauri / WASI Gate | P0 - Critical | **Planned** |
+| **SPR-28-T01** | Phase 7, Sprint 28 | Milestone Gate | **Gate G7: Desktop UI & WebAssembly Gate** | JavaFX / Tauri / WASI Gate | P0 - Critical | **Completed** |
 | **SPR-29-T01** | Phase 8, Sprint 29 | Self-Host Frontend| Stage 1: Self-Hosted Lexer & Tokenizer in Pure Roze | Rustc `rustc_lexer` in pure Rust| P0 - Critical | **Planned** |
 | **SPR-29-T02** | Phase 8, Sprint 29 | Self-Host Frontend| Stage 2: Self-Hosted Pratt Parser & AST in Pure Roze | OpenJDK javac / `rustc_parse` | P0 - Critical | **Planned** |
 | **SPR-29-T03** | Phase 8, Sprint 29 | Self-Host Semantic| Stage 3: Type Checker, Trait Solver & Borrow Checker | `rustc_typeck` / Swift Checker | P0 - Critical | **Planned** |

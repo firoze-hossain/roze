@@ -2528,7 +2528,7 @@ func rx_bind_widget(rt: ReactiveRuntime, w: Widget, update_fn: func(Widget) -> v
 // ==============================================================================
 
 // --- 1. Window Helpers ---
-func window_set_title(w: Widget, title: string) {
+func widget_window_set_title(w: Widget, title: string) {
     if w.kind == widget_kind_window() {
         w.text = title;
     }
@@ -2543,7 +2543,7 @@ func window_resize(w: Widget, width: float, height: float) {
     }
 }
 
-func window_close(w: Widget) {
+func widget_window_close(w: Widget) {
     if w.kind == widget_kind_window() {
         w.visible = false;
     }

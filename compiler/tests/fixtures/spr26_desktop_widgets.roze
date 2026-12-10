@@ -31,7 +31,7 @@ func assert_approx(a: float, b: float, msg: string) {
 func test_suite_1_basic_and_input_controls() {
     println("--- Suite 1: Window, Label, Button, TextInput, Slider & CheckBox ---");
     let win = window_widget("main_win", "Roze Studio", 800.0, 600.0);
-    window_set_title(win, "Roze Studio Pro");
+    widget_window_set_title(win, "Roze Studio Pro");
     window_resize(win, 1024.0, 768.0);
     assert_eq_str(win.text, "Roze Studio Pro", "Window title updated");
     assert_approx(win.bounds.width, 1024.0, "Window width resized");

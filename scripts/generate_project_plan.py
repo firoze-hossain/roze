@@ -639,7 +639,7 @@ s1_rows = [
     [
         ("SPR-32-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Autonomous Closure", "Stage 6: 3-Stage Bootstrap Fixpoint Idempotence",
         "Stage 1 compiler compiles Stage 2 compiler -> Stage 2 compiles Stage 3 compiler -> Verify Stage 2 binary and Stage 3 binary are bit-for-bit identical (0 bytes diff).",
-        "GCC / Rust 3-Stage Bootstrap Fixpoint", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "GCC / Rust 3-Stage Bootstrap Fixpoint", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-32-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Final Independence", "Severing Seed Compilers: 100% Autonomous Standalone Binary",

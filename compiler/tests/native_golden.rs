@@ -6406,6 +6406,19 @@ fn native_spr31_bsr_proxy_cli_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr32_bootstrap_fixpoint_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr32_bootstrap_fixpoint.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr32_bootstrap_fixpoint.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr32_bootstrap_fixpoint_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SPR-32-T01 PASSED: 3-STAGE BOOTSTRAP FIXPOINT IDEMPOTENCE (0 BYTES DIFF) VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

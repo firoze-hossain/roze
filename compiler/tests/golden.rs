@@ -3286,6 +3286,14 @@ fn spr31_bsr_proxy_cli_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr32_bootstrap_fixpoint_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr32_bootstrap_fixpoint.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SPR-32-T01 PASSED: 3-STAGE BOOTSTRAP FIXPOINT IDEMPOTENCE (0 BYTES DIFF) VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

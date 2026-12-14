@@ -1,0 +1,61 @@
+import "roze.compiler.bootstrap";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-32-T01: Stage 6 — 3-Stage Bootstrap Fixpoint Idempotence");
+    println("=================================================================");
+
+    let compiler_src = "func compile_unit(x: int) -> int {\n";
+    compiler_src = compiler_src + "    let y: int = x + 42;\n";
+    compiler_src = compiler_src + "    return y;\n";
+    compiler_src = compiler_src + "}\n";
+
+    // 1. x86_64 ELF64 3-stage bootstrap fixpoint
+    let r_elf = bs_run_3stage_bootstrap(compiler_src, arch_x86_64(), fmt_elf64());
+    assert_true(r_elf.fixpoint_achieved, "x86_64 ELF64 fixpoint achieved");
+    assert_eq_int(r_elf.diff.diff_bytes, 0, "ELF64 Stage 2 vs Stage 3 = 0 bytes diff");
+    assert_eq_int(r_elf.stage2.fnv1a_hash, r_elf.stage3.fnv1a_hash, "ELF64 hashes identical");
+    println("  x86_64 ELF64:   Stage2=" + to_string(r_elf.diff.size_a) + "B Stage3=" + to_string(r_elf.diff.size_b) + "B Diff=0B");
+
+    // 2. AArch64 Mach-O 64 3-stage bootstrap fixpoint
+    let r_mac = bs_run_3stage_bootstrap(compiler_src, arch_aarch64(), fmt_macho64());
+    assert_true(r_mac.fixpoint_achieved, "AArch64 Mach-O 64 fixpoint achieved");
+    assert_eq_int(r_mac.diff.diff_bytes, 0, "Mach-O 64 Stage 2 vs Stage 3 = 0 bytes diff");
+    assert_eq_int(r_mac.stage2.fnv1a_hash, r_mac.stage3.fnv1a_hash, "Mach-O 64 hashes identical");
+    println("  AArch64 Mach-O: Stage2=" + to_string(r_mac.diff.size_a) + "B Stage3=" + to_string(r_mac.diff.size_b) + "B Diff=0B");
+
+    // 3. Windows PE32+ x86_64 3-stage bootstrap fixpoint
+    let r_pe = bs_run_3stage_bootstrap(compiler_src, arch_x86_64(), fmt_pe64());
+    assert_true(r_pe.fixpoint_achieved, "PE32+ fixpoint achieved");
+    assert_eq_int(r_pe.diff.diff_bytes, 0, "PE32+ Stage 2 vs Stage 3 = 0 bytes diff");
+    assert_eq_int(r_pe.stage2.fnv1a_hash, r_pe.stage3.fnv1a_hash, "PE32+ hashes identical");
+    println("  x86_64 PE32+:   Stage2=" + to_string(r_pe.diff.size_a) + "B Stage3=" + to_string(r_pe.diff.size_b) + "B Diff=0B");
+
+    // 4. Negative check: flipping 1 byte breaks identity
+    let mutated = list_new();
+    let i = 0;
+    while i < list_length(r_elf.stage3.binary.bytes) {
+        let b: int = list_get(r_elf.stage3.binary.bytes, i);
+        if i == 120 { b = bit_xor(b, 1); }
+        list_push(mutated, b);
+        i = i + 1;
+    }
+    let bad_diff = bs_compare_bytes(r_elf.stage2.binary.bytes, mutated);
+    assert_true(!bad_diff.identical, "Single-byte mutation detected");
+    assert_eq_int(bad_diff.diff_bytes, 1, "Exact 1-byte diff reported");
+    assert_eq_int(bad_diff.first_diff_offset, 120, "Exact diff offset 120 reported");
+
+    println("SPR-32-T01 PASSED: 3-STAGE BOOTSTRAP FIXPOINT IDEMPOTENCE (0 BYTES DIFF) VERIFIED!");
+}

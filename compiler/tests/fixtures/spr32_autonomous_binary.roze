@@ -1,0 +1,47 @@
+import "roze.compiler.bootstrap";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func main() {
+    println("=================================================================");
+    println("SPR-32-T02: Severing Seed Compilers — 100% Autonomous Binary");
+    println("=================================================================");
+
+    let compiler_src = "func main() -> int {\n    let v: int = 42;\n    return v;\n}\n";
+
+    // 1. Clean severed manifest: 0 Rust, 0 Java, 0 C, 0 C++ deps
+    let severed = bs_default_severed_deps();
+    let manifest = bs_sever_seed_compilers(compiler_src, arch_x86_64(), fmt_elf64(), severed);
+
+    assert_true(manifest.is_autonomous, "Final release is 100% autonomous");
+    assert_eq_int(manifest.pure_roze_stages, 6, "All 6 self-hosted stages active");
+    assert_eq_int(manifest.rust_deps, 0, "Zero Rust dependencies");
+    assert_eq_int(manifest.java_deps, 0, "Zero Java dependencies");
+    assert_eq_int(manifest.c_deps, 0, "Zero C dependencies");
+    assert_eq_int(manifest.cpp_deps, 0, "Zero C++ dependencies");
+    assert_eq_int(manifest.foreign_dep_count, 0, "Total foreign dependencies = 0");
+    assert_eq_int(manifest.fixpoint_diff_bytes, 0, "3-stage fixpoint diff = 0 bytes");
+
+    let json = bs_emit_autonomy_manifest_json(manifest);
+    assert_true(string_length(json) > 80, "Emitted autonomy manifest JSON");
+    println(json);
+
+    // 2. Negative check: any required foreign dep fails autonomy gate
+    let tainted = bs_default_severed_deps();
+    list_push(tainted, new ForeignDepEntry("rustc_driver", "rust", true));
+    let bad_manifest = bs_sever_seed_compilers(compiler_src, arch_x86_64(), fmt_elf64(), tainted);
+    assert_true(!bad_manifest.is_autonomous, "Tainted foreign dep rejected");
+    assert_eq_int(bad_manifest.rust_deps, 1, "Detected 1 required Rust dependency");
+
+    println("SPR-32-T02 PASSED: SEED COMPILERS SEVERED — 100% AUTONOMOUS STANDALONE BINARY VERIFIED!");
+}

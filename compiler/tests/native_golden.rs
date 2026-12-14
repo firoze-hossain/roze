@@ -6419,6 +6419,19 @@ fn native_spr32_bootstrap_fixpoint_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr32_autonomous_binary_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr32_autonomous_binary.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr32_autonomous_binary.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr32_autonomous_binary_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SPR-32-T02 PASSED: SEED COMPILERS SEVERED — 100% AUTONOMOUS STANDALONE BINARY VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

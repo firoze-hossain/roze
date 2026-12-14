@@ -3294,6 +3294,14 @@ fn spr32_bootstrap_fixpoint_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr32_autonomous_binary_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr32_autonomous_binary.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SPR-32-T02 PASSED: SEED COMPILERS SEVERED — 100% AUTONOMOUS STANDALONE BINARY VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

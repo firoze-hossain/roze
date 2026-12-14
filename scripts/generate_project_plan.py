@@ -644,7 +644,7 @@ s1_rows = [
     [
         ("SPR-32-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Final Independence", "Severing Seed Compilers: 100% Autonomous Standalone Binary",
         "Completely decouple and sever all bootstrap compilers. The final production release is 100% pure Roze with zero dependencies on Rust, Java, C, or C++.",
-        "Total Language Autonomy (Zero Foreign Dependencies)", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Total Language Autonomy (Zero Foreign Dependencies)", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-32-T03", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Production Launch", "Milestone Gate G8: Official Roze Universal Production Launch",

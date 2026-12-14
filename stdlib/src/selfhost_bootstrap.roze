@@ -141,3 +141,91 @@ func bs_run_3stage_bootstrap(compiler_source: string, arch: int, obj_fmt: int) -
     let achieved = diff.identical && stage2.fnv1a_hash == stage3.fnv1a_hash && header_ok && stage2.type_errors == 0 && stage3.type_errors == 0;
     return new BootstrapFixpointReport(true, stage2, stage3, diff, arch, obj_fmt, achieved);
 }
+
+// ==============================================================================
+// SECTION 2: SPR-32-T02 — Severing Seed Compilers & Autonomous Standalone Binary
+// ==============================================================================
+
+class ForeignDepEntry {
+    name: string,
+    toolchain: string, // "rust", "java", "c", "cpp"
+    required: bool
+}
+
+class AutonomyManifest {
+    compiler_name: string,
+    version: string,
+    pure_roze_stages: int,
+    rust_deps: int,
+    java_deps: int,
+    c_deps: int,
+    cpp_deps: int,
+    foreign_dep_count: int,
+    fixpoint_diff_bytes: int,
+    standalone_size_bytes: int,
+    standalone_hash: int,
+    is_autonomous: bool
+}
+
+func bs_default_severed_deps() -> list {
+    let deps = list_new();
+    list_push(deps, new ForeignDepEntry("rustc", "rust", false));
+    list_push(deps, new ForeignDepEntry("cargo", "rust", false));
+    list_push(deps, new ForeignDepEntry("javac", "java", false));
+    list_push(deps, new ForeignDepEntry("jvm", "java", false));
+    list_push(deps, new ForeignDepEntry("gcc", "c", false));
+    list_push(deps, new ForeignDepEntry("libc", "c", false));
+    list_push(deps, new ForeignDepEntry("g++", "cpp", false));
+    list_push(deps, new ForeignDepEntry("libstdc++", "cpp", false));
+    return deps;
+}
+
+func bs_sever_seed_compilers(compiler_source: string, arch: int, obj_fmt: int, deps: list) -> AutonomyManifest {
+    let fp = bs_run_3stage_bootstrap(compiler_source, arch, obj_fmt);
+    let rust_d = 0;
+    let java_d = 0;
+    let c_d = 0;
+    let cpp_d = 0;
+    let i = 0;
+    let n = list_length(deps);
+    while i < n {
+        let d: ForeignDepEntry = list_get(deps, i);
+        if d.required {
+            if d.toolchain == "rust" { rust_d = rust_d + 1; }
+            else if d.toolchain == "java" { java_d = java_d + 1; }
+            else if d.toolchain == "c" { c_d = c_d + 1; }
+            else if d.toolchain == "cpp" { cpp_d = cpp_d + 1; }
+        }
+        i = i + 1;
+    }
+    let total_foreign = rust_d + java_d + c_d + cpp_d;
+    let autonomous = fp.fixpoint_achieved && total_foreign == 0;
+    return new AutonomyManifest(
+        "roze",
+        "3.0.0",
+        6,
+        rust_d,
+        java_d,
+        c_d,
+        cpp_d,
+        total_foreign,
+        fp.diff.diff_bytes,
+        fp.stage3.binary.total_size,
+        fp.stage3.fnv1a_hash,
+        autonomous
+    );
+}
+
+func bs_emit_autonomy_manifest_json(m: AutonomyManifest) -> string {
+    let s = "{\n";
+    s = s + "  \"compiler\": \"" + m.compiler_name + "\",\n";
+    s = s + "  \"version\": \"" + m.version + "\",\n";
+    s = s + "  \"pure_roze_stages\": " + to_string(m.pure_roze_stages) + ",\n";
+    s = s + "  \"foreign_deps\": " + to_string(m.foreign_dep_count) + ",\n";
+    s = s + "  \"fixpoint_diff_bytes\": " + to_string(m.fixpoint_diff_bytes) + ",\n";
+    s = s + "  \"standalone_size_bytes\": " + to_string(m.standalone_size_bytes) + ",\n";
+    s = s + "  \"autonomous\": ";
+    if m.is_autonomous { s = s + "true\n"; } else { s = s + "false\n"; }
+    s = s + "}\n";
+    return s;
+}

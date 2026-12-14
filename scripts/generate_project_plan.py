@@ -614,7 +614,7 @@ s1_rows = [
     [
         ("SPR-29-T03", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 29 (W57-W58)", 21), "Self-Hosting Semantic", "Stage 3: Type Checker, Trait Solver & Borrow Checker",
         "Pure Roze semantic analysis: Bidirectional type inference, trait constraint solver, nominal class hierarchy, and deterministic ownership/borrow lifetime checker.",
-        "rustc_typeck & Swift Type Checker", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "rustc_typeck & Swift Type Checker", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-30-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 30 (W59-W60)", 21), "Self-Hosting Middle", "Stage 4: SSA Intermediate Representation & Optimizers",

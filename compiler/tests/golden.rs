@@ -3243,6 +3243,17 @@ fn spr29_selfhost_parser_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr29_selfhost_typeck_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr29_selfhost_typeck.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Bidirectional type inference & checking verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Nominal class hierarchy & trait solver verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Ownership, borrow & lifetime checker verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-29-T03 SELF-HOSTED TYPE, TRAIT & BORROW CHECKER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -6343,6 +6343,22 @@ fn native_spr29_selfhost_parser_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr29_selfhost_typeck_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr29_selfhost_typeck.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr29_selfhost_typeck.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr29_selfhost_typeck_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Bidirectional type inference & checking verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Nominal class hierarchy & trait solver verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Ownership, borrow & lifetime checker verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-29-T03 SELF-HOSTED TYPE, TRAIT & BORROW CHECKER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

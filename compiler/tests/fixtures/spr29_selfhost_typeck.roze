@@ -1,0 +1,119 @@
+import "roze.compiler.typeck";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func test_suite_1_bidirectional_type_checking() {
+    println("--- Suite 1: Bidirectional Type Inference & Error Diagnostics ---");
+    let valid_src = "class Point { x: int, y: int }\n";
+    valid_src = valid_src + "func compute(p: Point) -> int {\n";
+    valid_src = valid_src + "    let sum: int = add(p.x, p.y);\n";
+    valid_src = valid_src + "    return sum;\n";
+    valid_src = valid_src + "}\n";
+    valid_src = valid_src + "func add(a: int, b: int) -> int { return a + b; }\n";
+
+    let ok_res = tc_check_source(valid_src);
+    assert_true(ok_res.ok, "Valid program with forward call passed typeck");
+    assert_eq_int(ok_res.error_count, 0, "Zero type errors on valid program");
+    assert_true(ok_res.symbols_checked >= 4, "Symbols checked across scopes");
+
+    let bad_src = "func broken() -> int {\n";
+    bad_src = bad_src + "    let x: int = \"oops\";\n";
+    bad_src = bad_src + "    let y: int = 1;\n";
+    bad_src = bad_src + "    y = 2;\n";
+    bad_src = bad_src + "    return \"bad\";\n";
+    bad_src = bad_src + "}\n";
+
+    let bad_res = tc_check_source(bad_src);
+    assert_true(!bad_res.ok, "Invalid program rejected");
+    assert_eq_int(bad_res.error_count, 3, "Reported 3 errors: let mismatch, immut assign, return mismatch");
+
+    println("SUITE 1 PASSED: Bidirectional type inference & checking verified.");
+}
+
+func test_suite_2_class_hierarchy_and_trait_solver() {
+    println("--- Suite 2: Nominal Class Hierarchy & Trait Constraint Solver ---");
+    let tc = typeck_new();
+    let animal = tc_register_class(tc, "Animal", "");
+    tc_class_add_field(animal, "age", "int");
+    tc_register_class(tc, "Dog", "Animal");
+    tc_register_class(tc, "Puppy", "Dog");
+
+    assert_true(tc_is_subtype(tc, "Puppy", "Animal"), "Puppy <: Animal (transitive)");
+    assert_true(tc_is_subtype(tc, "Dog", "Animal"), "Dog <: Animal");
+    assert_true(!tc_is_subtype(tc, "Animal", "Dog"), "Animal is NOT subtype of Dog");
+    assert_eq_str(tc_find_field_type(tc, "Puppy", "age"), "int", "Inherited field lookup on Puppy");
+
+    // Traits
+    let req = list_new();
+    list_push(req, new TypeStrItem("format"));
+    list_push(req, new TypeStrItem("print"));
+    tc_register_trait(tc, "Printable", req);
+
+    let partial = list_new();
+    list_push(partial, new TypeStrItem("format"));
+    assert_true(!tc_register_impl(tc, "Printable", "Dog", partial, 10, 1), "Incomplete impl rejected");
+
+    let full = list_new();
+    list_push(full, new TypeStrItem("format"));
+    list_push(full, new TypeStrItem("print"));
+    assert_true(tc_register_impl(tc, "Printable", "Dog", full, 12, 1), "Complete impl accepted");
+    assert_true(tc_solve_trait_bound(tc, "Dog", "Printable", 15, 1), "Dog satisfies Printable bound");
+    assert_true(!tc_solve_trait_bound(tc, "Cat", "Printable", 16, 1), "Cat fails Printable bound");
+
+    println("SUITE 2 PASSED: Nominal class hierarchy & trait solver verified.");
+}
+
+func test_suite_3_ownership_borrow_and_lifetimes() {
+    println("--- Suite 3: Deterministic Ownership, Borrow & Lifetime Checker ---");
+    let tc = typeck_new();
+    tc_push_scope(tc);
+    tc_define_symbol(tc, "buf", "Buffer", true);
+
+    // Inner scope: two shared borrows allowed, mutable borrow blocked
+    tc_push_scope(tc);
+    assert_true(tc_borrow_shared(tc, "buf", 2, 1), "First shared borrow OK");
+    assert_true(tc_borrow_shared(tc, "buf", 3, 1), "Second shared borrow OK");
+    assert_true(!tc_borrow_mut(tc, "buf", 4, 1), "Mut borrow rejected while shared-borrowed");
+    assert_true(!tc_move_value(tc, "buf", 5, 1), "Move rejected while borrowed");
+    tc_pop_scope(tc); // releases both shared borrows!
+
+    // Back in outer scope: exclusive mut borrow now succeeds!
+    tc_push_scope(tc);
+    assert_true(tc_borrow_mut(tc, "buf", 7, 1), "Exclusive mut borrow OK after shared release");
+    assert_true(!tc_borrow_shared(tc, "buf", 8, 1), "Shared borrow rejected while mut-borrowed");
+    assert_true(!tc_borrow_mut(tc, "buf", 9, 1), "Second mut borrow rejected");
+    tc_pop_scope(tc); // releases mut borrow!
+
+    // Dangling reference check on local variable
+    assert_true(!tc_check_return_borrow(tc, "buf", 11, 1), "Returning borrow of local rejected");
+
+    // Move semantics: move succeeds, subsequent use rejected
+    assert_true(tc_move_value(tc, "buf", 12, 1), "Move succeeds when unborrowed");
+    assert_true(!tc_use_value(tc, "buf", 13, 1), "Use after move rejected");
+    tc_pop_scope(tc);
+
+    println("SUITE 3 PASSED: Ownership, borrow & lifetime checker verified.");
+}
+
+func main() {
+    test_suite_1_bidirectional_type_checking();
+    test_suite_2_class_hierarchy_and_trait_solver();
+    test_suite_3_ownership_borrow_and_lifetimes();
+    println("ALL 3 SUITES PASSED: SPR-29-T03 SELF-HOSTED TYPE, TRAIT & BORROW CHECKER COMPLETE!");
+}

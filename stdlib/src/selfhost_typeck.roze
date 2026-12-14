@@ -1,0 +1,692 @@
+// ==============================================================================
+// 🌹 Roze Self-Hosted Compiler — Stage 3: Type Checker, Trait Solver & Borrow Checker
+// ==============================================================================
+// Zero native C/Rust dependencies. Built on Stage 1 (lexer) & Stage 2 (parser).
+// Implements:
+// - Bidirectional type inference & checking with forward-declaration pass
+// - Nominal class hierarchy & subtype checking
+// - Trait definitions, impl completeness & constraint solver
+// - Deterministic ownership, shared/exclusive borrow & scope lifetime checker
+// ==============================================================================
+
+import "roze.compiler.parser";
+
+// --- Diagnostic Categories ---
+func diag_name_error() -> int { return 1; }
+func diag_type_error() -> int { return 2; }
+func diag_trait_error() -> int { return 3; }
+func diag_borrow_error() -> int { return 4; }
+
+// --- Ownership States ---
+func own_live() -> int { return 0; }
+func own_moved() -> int { return 1; }
+func own_borrowed_shared() -> int { return 2; }
+func own_borrowed_mut() -> int { return 3; }
+
+class TypeStrItem {
+    val: string
+}
+
+class TypeDiagnostic {
+    kind: int,
+    line: int,
+    column: int,
+    message: string
+}
+
+class FieldDef {
+    name: string,
+    ty: string
+}
+
+class ClassDef {
+    name: string,
+    parent_name: string, // "" if no base class
+    fields: list         // list of FieldDef
+}
+
+class FuncSig {
+    name: string,
+    param_types: list, // list of TypeStrItem
+    return_type: string
+}
+
+class TraitDef {
+    name: string,
+    methods: list // list of TypeStrItem
+}
+
+class TraitImpl {
+    trait_name: string,
+    type_name: string,
+    methods: list // list of TypeStrItem
+}
+
+class ActiveBorrow {
+    target_var: string,
+    is_mut: bool,
+    scope_depth: int
+}
+
+class TypeSymbol {
+    name: string,
+    ty: string,
+    is_mut: bool,
+    scope_depth: int,
+    owner_state: int,
+    shared_borrows: int
+}
+
+class TypeChecker {
+    symbols: list,     // list of TypeSymbol
+    classes: list,     // list of ClassDef
+    funcs: list,       // list of FuncSig
+    traits: list,      // list of TraitDef
+    impls: list,       // list of TraitImpl
+    borrows: list,     // list of ActiveBorrow
+    diagnostics: list, // list of TypeDiagnostic
+    scope_depth: int,
+    current_ret_ty: string,
+    symbols_checked: int,
+    traits_solved: int,
+    borrows_checked: int
+}
+
+class TypeCheckResult {
+    ok: bool,
+    diagnostics: list,
+    error_count: int,
+    symbols_checked: int,
+    traits_solved: int,
+    borrows_checked: int
+}
+
+func typeck_new() -> TypeChecker {
+    return new TypeChecker(
+        list_new(), list_new(), list_new(), list_new(), list_new(),
+        list_new(), list_new(), 0, "void", 0, 0, 0
+    );
+}
+
+func tc_err(tc: TypeChecker, kind: int, line: int, col: int, msg: string) {
+    list_push(tc.diagnostics, new TypeDiagnostic(kind, line, col, msg));
+}
+
+func tc_is_copy_type(ty: string) -> bool {
+    return ty == "int" || ty == "float" || ty == "bool" || ty == "char" || ty == "void" || ty == "null";
+}
+
+// ==============================================================================
+// SECTION 1: Nominal Class Hierarchy & Subtype Checking
+// ==============================================================================
+
+func tc_find_class(tc: TypeChecker, name: string) -> ClassDef {
+    let i = 0;
+    let n = list_length(tc.classes);
+    while i < n {
+        let c: ClassDef = list_get(tc.classes, i);
+        if c.name == name {
+            return c;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func tc_register_class(tc: TypeChecker, name: string, parent_name: string) -> ClassDef {
+    let c = new ClassDef(name, parent_name, list_new());
+    list_push(tc.classes, c);
+    return c;
+}
+
+func tc_class_add_field(c: ClassDef, field_name: string, ty: string) {
+    list_push(c.fields, new FieldDef(field_name, ty));
+}
+
+func tc_find_field_type(tc: TypeChecker, class_name: string, field_name: string) -> string {
+    let cur_name = class_name;
+    let guard = 0;
+    while string_length(cur_name) > 0 && guard < 16 {
+        let cls = tc_find_class(tc, cur_name);
+        if cls == null {
+            return "";
+        }
+        let i = 0;
+        let n = list_length(cls.fields);
+        while i < n {
+            let f: FieldDef = list_get(cls.fields, i);
+            if f.name == field_name {
+                return f.ty;
+            }
+            i = i + 1;
+        }
+        cur_name = cls.parent_name;
+        guard = guard + 1;
+    }
+    return "";
+}
+
+func tc_is_subtype(tc: TypeChecker, sub_ty: string, sup_ty: string) -> bool {
+    if sub_ty == sup_ty || sup_ty == "unknown" || sub_ty == "unknown" || sub_ty == "error" || sup_ty == "error" {
+        return true;
+    }
+    if sub_ty == "null" && !tc_is_copy_type(sup_ty) {
+        return true;
+    }
+    let cur = sub_ty;
+    let guard = 0;
+    while string_length(cur) > 0 && guard < 16 {
+        if cur == sup_ty {
+            return true;
+        }
+        let cls = tc_find_class(tc, cur);
+        if cls == null {
+            return false;
+        }
+        cur = cls.parent_name;
+        guard = guard + 1;
+    }
+    return false;
+}
+
+// ==============================================================================
+// SECTION 2: Trait Registry, Impl Completeness & Constraint Solver
+// ==============================================================================
+
+func tc_find_trait(tc: TypeChecker, name: string) -> TraitDef {
+    let i = 0;
+    let n = list_length(tc.traits);
+    while i < n {
+        let t: TraitDef = list_get(tc.traits, i);
+        if t.name == name {
+            return t;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func tc_register_trait(tc: TypeChecker, name: string, methods: list) -> TraitDef {
+    let t = new TraitDef(name, methods);
+    list_push(tc.traits, t);
+    return t;
+}
+
+func tc_str_list_has(xs: list, target: string) -> bool {
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let item: TypeStrItem = list_get(xs, i);
+        if item.val == target {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func tc_register_impl(tc: TypeChecker, trait_name: string, type_name: string, methods: list, line: int, col: int) -> bool {
+    let tr = tc_find_trait(tc, trait_name);
+    if tr == null {
+        tc_err(tc, diag_trait_error(), line, col, "Unknown trait: " + trait_name);
+        return false;
+    }
+    let all_present = true;
+    let i = 0;
+    let n = list_length(tr.methods);
+    while i < n {
+        let req: TypeStrItem = list_get(tr.methods, i);
+        if !tc_str_list_has(methods, req.val) {
+            tc_err(tc, diag_trait_error(), line, col, "Type '" + type_name + "' missing trait method '" + req.val + "' for trait '" + trait_name + "'");
+            all_present = false;
+        }
+        i = i + 1;
+    }
+    if all_present {
+        list_push(tc.impls, new TraitImpl(trait_name, type_name, methods));
+    }
+    return all_present;
+}
+
+func tc_solve_trait_bound(tc: TypeChecker, type_name: string, trait_name: string, line: int, col: int) -> bool {
+    tc.traits_solved = tc.traits_solved + 1;
+    let i = 0;
+    let n = list_length(tc.impls);
+    while i < n {
+        let imp: TraitImpl = list_get(tc.impls, i);
+        if imp.trait_name == trait_name && imp.type_name == type_name {
+            return true;
+        }
+        i = i + 1;
+    }
+    tc_err(tc, diag_trait_error(), line, col, "Trait bound unsatisfied: '" + type_name + "' does not implement '" + trait_name + "'");
+    return false;
+}
+
+// ==============================================================================
+// SECTION 3: Symbol Table, Ownership, Borrow & Lifetime Checker
+// ==============================================================================
+
+func tc_find_symbol(tc: TypeChecker, name: string) -> TypeSymbol {
+    let i = list_length(tc.symbols) - 1;
+    while i >= 0 {
+        let sym: TypeSymbol = list_get(tc.symbols, i);
+        if sym.name == name {
+            return sym;
+        }
+        i = i - 1;
+    }
+    return null;
+}
+
+func tc_define_symbol(tc: TypeChecker, name: string, ty: string, is_mut: bool) {
+    tc.symbols_checked = tc.symbols_checked + 1;
+    list_push(tc.symbols, new TypeSymbol(name, ty, is_mut, tc.scope_depth, own_live(), 0));
+}
+
+func tc_push_scope(tc: TypeChecker) {
+    tc.scope_depth = tc.scope_depth + 1;
+}
+
+func tc_pop_scope(tc: TypeChecker) {
+    // Release active borrows created in this scope
+    let kept_borrows = list_new();
+    let i = 0;
+    let nb = list_length(tc.borrows);
+    while i < nb {
+        let b: ActiveBorrow = list_get(tc.borrows, i);
+        if b.scope_depth >= tc.scope_depth {
+            let sym = tc_find_symbol(tc, b.target_var);
+            if sym != null {
+                if b.is_mut {
+                    sym.owner_state = own_live();
+                } else if sym.shared_borrows > 0 {
+                    sym.shared_borrows = sym.shared_borrows - 1;
+                    if sym.shared_borrows == 0 && sym.owner_state == own_borrowed_shared() {
+                        sym.owner_state = own_live();
+                    }
+                }
+            }
+        } else {
+            list_push(kept_borrows, b);
+        }
+        i = i + 1;
+    }
+    tc.borrows = kept_borrows;
+
+    // Pop symbols declared in this scope
+    let kept_syms = list_new();
+    let j = 0;
+    let ns = list_length(tc.symbols);
+    while j < ns {
+        let s: TypeSymbol = list_get(tc.symbols, j);
+        if s.scope_depth < tc.scope_depth {
+            list_push(kept_syms, s);
+        }
+        j = j + 1;
+    }
+    tc.symbols = kept_syms;
+
+    if tc.scope_depth > 0 {
+        tc.scope_depth = tc.scope_depth - 1;
+    }
+}
+
+func tc_move_value(tc: TypeChecker, name: string, line: int, col: int) -> bool {
+    tc.borrows_checked = tc.borrows_checked + 1;
+    let sym = tc_find_symbol(tc, name);
+    if sym == null {
+        tc_err(tc, diag_name_error(), line, col, "Cannot move undefined variable: " + name);
+        return false;
+    }
+    if tc_is_copy_type(sym.ty) {
+        return true;
+    }
+    if sym.owner_state == own_moved() {
+        tc_err(tc, diag_borrow_error(), line, col, "Use of moved value: " + name);
+        return false;
+    }
+    if sym.owner_state == own_borrowed_shared() || sym.owner_state == own_borrowed_mut() {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot move '" + name + "' while borrowed");
+        return false;
+    }
+    sym.owner_state = own_moved();
+    return true;
+}
+
+func tc_use_value(tc: TypeChecker, name: string, line: int, col: int) -> bool {
+    tc.borrows_checked = tc.borrows_checked + 1;
+    let sym = tc_find_symbol(tc, name);
+    if sym == null {
+        return false;
+    }
+    if sym.owner_state == own_moved() {
+        tc_err(tc, diag_borrow_error(), line, col, "Use of moved value: " + name);
+        return false;
+    }
+    return true;
+}
+
+func tc_borrow_shared(tc: TypeChecker, name: string, line: int, col: int) -> bool {
+    tc.borrows_checked = tc.borrows_checked + 1;
+    let sym = tc_find_symbol(tc, name);
+    if sym == null {
+        tc_err(tc, diag_name_error(), line, col, "Cannot borrow undefined variable: " + name);
+        return false;
+    }
+    if sym.owner_state == own_moved() {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot borrow moved value: " + name);
+        return false;
+    }
+    if sym.owner_state == own_borrowed_mut() {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot borrow '" + name + "' as immutable while mutably borrowed");
+        return false;
+    }
+    sym.owner_state = own_borrowed_shared();
+    sym.shared_borrows = sym.shared_borrows + 1;
+    list_push(tc.borrows, new ActiveBorrow(name, false, tc.scope_depth));
+    return true;
+}
+
+func tc_borrow_mut(tc: TypeChecker, name: string, line: int, col: int) -> bool {
+    tc.borrows_checked = tc.borrows_checked + 1;
+    let sym = tc_find_symbol(tc, name);
+    if sym == null {
+        tc_err(tc, diag_name_error(), line, col, "Cannot mutably borrow undefined variable: " + name);
+        return false;
+    }
+    if !sym.is_mut {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot borrow immutable variable '" + name + "' as mutable");
+        return false;
+    }
+    if sym.owner_state == own_moved() {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot mutably borrow moved value: " + name);
+        return false;
+    }
+    if sym.owner_state == own_borrowed_mut() || sym.owner_state == own_borrowed_shared() {
+        tc_err(tc, diag_borrow_error(), line, col, "Cannot borrow '" + name + "' as mutable while already borrowed");
+        return false;
+    }
+    sym.owner_state = own_borrowed_mut();
+    list_push(tc.borrows, new ActiveBorrow(name, true, tc.scope_depth));
+    return true;
+}
+
+func tc_check_return_borrow(tc: TypeChecker, name: string, line: int, col: int) -> bool {
+    tc.borrows_checked = tc.borrows_checked + 1;
+    let sym = tc_find_symbol(tc, name);
+    if sym == null {
+        return false;
+    }
+    if sym.scope_depth > 0 {
+        tc_err(tc, diag_borrow_error(), line, col, "Dangling reference: cannot return borrow of local '" + name + "'");
+        return false;
+    }
+    return true;
+}
+
+// ==============================================================================
+// SECTION 4: Bidirectional AST Type Checker
+// ==============================================================================
+
+func tc_find_func(tc: TypeChecker, name: string) -> FuncSig {
+    let i = 0;
+    let n = list_length(tc.funcs);
+    while i < n {
+        let f: FuncSig = list_get(tc.funcs, i);
+        if f.name == name {
+            return f;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func tc_infer_number_type(lexeme: string) -> string {
+    let i = 0;
+    let n = string_length(lexeme);
+    while i < n {
+        if string_char_at(lexeme, i) == 46 { // '.'
+            return "float";
+        }
+        i = i + 1;
+    }
+    return "int";
+}
+
+func tc_infer_expr(tc: TypeChecker, node: AstNode) -> string {
+    let k = node.kind;
+    if k == ast_expr_number() { return tc_infer_number_type(node.name); }
+    if k == ast_expr_string() { return "string"; }
+    if k == ast_expr_char() { return "char"; }
+    if k == ast_expr_bool() { return "bool"; }
+    if k == ast_expr_null() { return "null"; }
+    if k == ast_expr_new() {
+        let cls = tc_find_class(tc, node.name);
+        if cls == null {
+            tc_err(tc, diag_name_error(), node.line, node.column, "Unknown class in 'new': " + node.name);
+            return "error";
+        }
+        return node.name;
+    }
+    if k == ast_expr_ident() {
+        let sym = tc_find_symbol(tc, node.name);
+        if sym == null {
+            tc_err(tc, diag_name_error(), node.line, node.column, "Undefined variable: " + node.name);
+            return "error";
+        }
+        tc_use_value(tc, node.name, node.line, node.column);
+        return sym.ty;
+    }
+    if k == ast_expr_unary() {
+        let opd: AstNode = list_get(node.children, 0);
+        let t = tc_infer_expr(tc, opd);
+        if node.op == "!" && !tc_is_subtype(tc, t, "bool") {
+            tc_err(tc, diag_type_error(), node.line, node.column, "Operator '!' expects bool, got " + t);
+            return "error";
+        }
+        return t;
+    }
+    if k == ast_expr_binary() {
+        let l: AstNode = list_get(node.children, 0);
+        let r: AstNode = list_get(node.children, 1);
+        let lt = tc_infer_expr(tc, l);
+        let rt = tc_infer_expr(tc, r);
+        let op = node.op;
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+            return "bool";
+        }
+        if op == "+" && lt == "string" && rt == "string" {
+            return "string";
+        }
+        if !tc_is_subtype(tc, lt, rt) && !tc_is_subtype(tc, rt, lt) {
+            tc_err(tc, diag_type_error(), node.line, node.column, "Binary op '" + op + "' type mismatch: " + lt + " vs " + rt);
+            return "error";
+        }
+        return lt;
+    }
+    if k == ast_expr_assign() {
+        let l: AstNode = list_get(node.children, 0);
+        let r: AstNode = list_get(node.children, 1);
+        let lt = tc_infer_expr(tc, l);
+        if l.kind == ast_expr_ident() {
+            let sym = tc_find_symbol(tc, l.name);
+            if sym != null && !sym.is_mut {
+                tc_err(tc, diag_borrow_error(), node.line, node.column, "Cannot assign to immutable variable: " + l.name);
+            }
+        }
+        let rt = tc_infer_expr(tc, r);
+        if !tc_is_subtype(tc, rt, lt) {
+            tc_err(tc, diag_type_error(), node.line, node.column, "Assignment type mismatch: expected " + lt + ", got " + rt);
+        }
+        return lt;
+    }
+    if k == ast_expr_member() {
+        let obj: AstNode = list_get(node.children, 0);
+        let ot = tc_infer_expr(tc, obj);
+        if ot == "error" || ot == "unknown" { return ot; }
+        let fty = tc_find_field_type(tc, ot, node.name);
+        if string_length(fty) == 0 {
+            tc_err(tc, diag_type_error(), node.line, node.column, "Class '" + ot + "' has no field '" + node.name + "'");
+            return "error";
+        }
+        return fty;
+    }
+    if k == ast_expr_call() {
+        let callee: AstNode = list_get(node.children, 0);
+        if callee.kind == ast_expr_ident() {
+            let sig = tc_find_func(tc, callee.name);
+            if sig == null {
+                tc_err(tc, diag_name_error(), node.line, node.column, "Call to undefined function: " + callee.name);
+                return "error";
+            }
+            let expected_n = list_length(sig.param_types);
+            let actual_n = list_length(node.children) - 1;
+            if expected_n != actual_n {
+                tc_err(tc, diag_type_error(), node.line, node.column, "Function '" + callee.name + "' expects " + to_string(expected_n) + " args, got " + to_string(actual_n));
+                return sig.return_type;
+            }
+            let i = 0;
+            while i < actual_n {
+                let arg_node: AstNode = list_get(node.children, i + 1);
+                let arg_ty = tc_infer_expr(tc, arg_node);
+                let p_item: TypeStrItem = list_get(sig.param_types, i);
+                if !tc_is_subtype(tc, arg_ty, p_item.val) {
+                    tc_err(tc, diag_type_error(), arg_node.line, arg_node.column, "Arg " + to_string(i) + " mismatch: expected " + p_item.val + ", got " + arg_ty);
+                }
+                i = i + 1;
+            }
+            return sig.return_type;
+        }
+        return "unknown";
+    }
+    return "unknown";
+}
+
+func tc_check_stmt(tc: TypeChecker, node: AstNode) {
+    let k = node.kind;
+    if k == ast_stmt_let() {
+        let init_ty = "unknown";
+        if list_length(node.children) > 0 {
+            let init_expr: AstNode = list_get(node.children, 0);
+            init_ty = tc_infer_expr(tc, init_expr);
+        }
+        let final_ty = init_ty;
+        if string_length(node.type_name) > 0 {
+            final_ty = node.type_name;
+            if list_length(node.children) > 0 && !tc_is_subtype(tc, init_ty, final_ty) {
+                tc_err(tc, diag_type_error(), node.line, node.column, "Let '" + node.name + "' expected " + final_ty + ", got " + init_ty);
+            }
+        }
+        tc_define_symbol(tc, node.name, final_ty, node.is_mut);
+    } else if k == ast_stmt_return() {
+        let ret_ty = "void";
+        if list_length(node.children) > 0 {
+            let rv: AstNode = list_get(node.children, 0);
+            ret_ty = tc_infer_expr(tc, rv);
+        }
+        if !tc_is_subtype(tc, ret_ty, tc.current_ret_ty) {
+            tc_err(tc, diag_type_error(), node.line, node.column, "Return mismatch: expected " + tc.current_ret_ty + ", got " + ret_ty);
+        }
+    } else if k == ast_stmt_if() {
+        let cond: AstNode = list_get(node.children, 0);
+        let cty = tc_infer_expr(tc, cond);
+        if !tc_is_subtype(tc, cty, "bool") {
+            tc_err(tc, diag_type_error(), cond.line, cond.column, "If condition must be bool, got " + cty);
+        }
+        let then_b: AstNode = list_get(node.children, 1);
+        tc_check_stmt(tc, then_b);
+        if list_length(node.children) > 2 {
+            let else_b: AstNode = list_get(node.children, 2);
+            tc_check_stmt(tc, else_b);
+        }
+    } else if k == ast_stmt_while() {
+        let cond: AstNode = list_get(node.children, 0);
+        let cty = tc_infer_expr(tc, cond);
+        if !tc_is_subtype(tc, cty, "bool") {
+            tc_err(tc, diag_type_error(), cond.line, cond.column, "While condition must be bool, got " + cty);
+        }
+        let body: AstNode = list_get(node.children, 1);
+        tc_check_stmt(tc, body);
+    } else if k == ast_stmt_block() {
+        tc_push_scope(tc);
+        let i = 0;
+        let n = list_length(node.children);
+        while i < n {
+            let st: AstNode = list_get(node.children, i);
+            tc_check_stmt(tc, st);
+            i = i + 1;
+        }
+        tc_pop_scope(tc);
+    } else if k == ast_stmt_expr() {
+        if list_length(node.children) > 0 {
+            let ex: AstNode = list_get(node.children, 0);
+            tc_infer_expr(tc, ex);
+        }
+    } else if k == ast_stmt_func() {
+        tc_push_scope(tc);
+        tc.current_ret_ty = node.type_name;
+        let n = list_length(node.children);
+        let i = 0;
+        while i < n - 1 {
+            let p: AstNode = list_get(node.children, i);
+            tc_define_symbol(tc, p.name, p.type_name, false);
+            i = i + 1;
+        }
+        if n > 0 {
+            let body: AstNode = list_get(node.children, n - 1);
+            tc_check_stmt(tc, body);
+        }
+        tc_pop_scope(tc);
+    }
+}
+
+func tc_check_program(prog: AstNode) -> TypeCheckResult {
+    let tc = typeck_new();
+    let n = list_length(prog.children);
+
+    // Pass 1: collect nominal classes & function signatures
+    let i = 0;
+    while i < n {
+        let st: AstNode = list_get(prog.children, i);
+        if st.kind == ast_stmt_class() {
+            let cls = tc_register_class(tc, st.name, "");
+            let fi = 0;
+            let fn_cnt = list_length(st.children);
+            while fi < fn_cnt {
+                let fld: AstNode = list_get(st.children, fi);
+                tc_class_add_field(cls, fld.name, fld.type_name);
+                fi = fi + 1;
+            }
+        } else if st.kind == ast_stmt_func() {
+            let ptypes = list_new();
+            let pi = 0;
+            let pc = list_length(st.children) - 1;
+            while pi < pc {
+                let p: AstNode = list_get(st.children, pi);
+                list_push(ptypes, new TypeStrItem(p.type_name));
+                pi = pi + 1;
+            }
+            list_push(tc.funcs, new FuncSig(st.name, ptypes, st.type_name));
+        }
+        i = i + 1;
+    }
+
+    // Pass 2: type-check all statements & function bodies
+    let j = 0;
+    while j < n {
+        let st: AstNode = list_get(prog.children, j);
+        if st.kind != ast_stmt_class() && st.kind != ast_stmt_import() {
+            tc_check_stmt(tc, st);
+        }
+        j = j + 1;
+    }
+
+    let errs = list_length(tc.diagnostics);
+    return new TypeCheckResult(errs == 0, tc.diagnostics, errs, tc.symbols_checked, tc.traits_solved, tc.borrows_checked);
+}
+
+func tc_check_source(source: string) -> TypeCheckResult {
+    let pr = roze_parse_source(source);
+    return tc_check_program(pr.program);
+}

@@ -634,7 +634,7 @@ s1_rows = [
     [
         ("SPR-31-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 31 (W61-W62)", 21), "Security & Toolchain", "RFC 8032 Ed25519 Package Signing & SAT Solver",
         "Cryptographic package integrity: Ed25519 digital signatures, SHA-256 package checksum verification, CDCL SAT solver for dependency resolution, and vendoring (bsr vendor).",
-        "Cargo package signing & PubGrub SAT Solver", ("P1 - High", 17), "7 Days", ("Planned", 9)
+        "Cargo package signing & PubGrub SAT Solver", ("P1 - High", 17), "7 Days", ("Completed", 16)
     ],
     [
         ("SPR-32-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Autonomous Closure", "Stage 6: 3-Stage Bootstrap Fixpoint Idempotence",

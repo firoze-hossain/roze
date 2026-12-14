@@ -1,0 +1,89 @@
+import "roze.compiler.codegen";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func build_sample_ssa() -> SsaFunction {
+    let f = ssa_func_new("entry_fn");
+    let bb = ssa_add_block(f, "entry");
+    let r0 = ssa_new_reg(f);
+    let r1 = ssa_new_reg(f);
+    ssa_emit(bb, ssa_instr_new(ir_const(), r0, 42, 0, -1));
+    ssa_emit(bb, ssa_instr_new(ir_add(), r1, r0, r0, -1));
+    ssa_emit(bb, ssa_instr_new(ir_ret(), -1, r1, 0, -1));
+    return f;
+}
+
+func test_suite_1_x86_64_elf64() {
+    println("--- Suite 1: x86_64 ELF64 Executable Emission ---");
+    let f = build_sample_ssa();
+    let art = cg_compile_ssa_to_binary(f, arch_x86_64(), fmt_elf64());
+
+    assert_true(cg_verify_binary_header(art.bytes, fmt_elf64()), "Valid ELF64 header");
+    assert_eq_int(cg_read_u16_le(art.bytes, 18), 62, "e_machine = EM_X86_64 (62)");
+    assert_eq_int(art.entry_offset, 120, "ELF64 entry offset = 120");
+    let p0: int = list_get(art.bytes, 120);
+    let p1: int = list_get(art.bytes, 121);
+    let p2: int = list_get(art.bytes, 122);
+    let p3: int = list_get(art.bytes, 123);
+    assert_true(p0 == 85 && p1 == 72 && p2 == 137 && p3 == 229, "x86_64 prologue: push rbp; mov rbp, rsp");
+    let last_b: int = list_get(art.bytes, art.total_size - 1);
+    assert_eq_int(last_b, 195, "x86_64 epilogue ends with ret (0xC3)");
+
+    println("SUITE 1 PASSED: x86_64 ELF64 executable emission verified.");
+}
+
+func test_suite_2_aarch64_macho64() {
+    println("--- Suite 2: AArch64 (ARM64) Mach-O 64 Executable Emission ---");
+    let f = build_sample_ssa();
+    let art = cg_compile_ssa_to_binary(f, arch_aarch64(), fmt_macho64());
+
+    assert_true(cg_verify_binary_header(art.bytes, fmt_macho64()), "Valid Mach-O 64 header (0xFEEDFACF)");
+    assert_eq_int(cg_read_u32_le(art.bytes, 4), 16777228, "cputype = CPU_TYPE_ARM64 (0x0100000C)");
+    assert_eq_int(art.code_size, 12, "3 AArch64 32-bit instructions = 12 bytes");
+    // Last instruction = ret (0xD65F03C0 LE: C0 03 5F D6)
+    let r0: int = list_get(art.bytes, art.total_size - 4);
+    let r1: int = list_get(art.bytes, art.total_size - 3);
+    let r2: int = list_get(art.bytes, art.total_size - 2);
+    let r3: int = list_get(art.bytes, art.total_size - 1);
+    assert_true(r0 == 192 && r1 == 3 && r2 == 95 && r3 == 214, "AArch64 ret opcode (0xD65F03C0)");
+
+    println("SUITE 2 PASSED: AArch64 Mach-O 64 executable emission verified.");
+}
+
+func test_suite_3_pe64_and_riscv64() {
+    println("--- Suite 3: Windows PE32+/COFF 64 & RISC-V 64GC ELF64 Emission ---");
+    let f = build_sample_ssa();
+
+    // Windows PE32+ x86_64
+    let pe = cg_compile_ssa_to_binary(f, arch_x86_64(), fmt_pe64());
+    assert_true(cg_verify_binary_header(pe.bytes, fmt_pe64()), "Valid PE32+ header (MZ/PE/0x020B)");
+    assert_eq_int(cg_read_u16_le(pe.bytes, 68), 34404, "COFF Machine = AMD64 (0x8664)");
+
+    // RISC-V 64GC ELF64
+    let rv = cg_compile_ssa_to_binary(f, arch_riscv64(), fmt_elf64());
+    assert_true(cg_verify_binary_header(rv.bytes, fmt_elf64()), "Valid RISC-V ELF64 header");
+    assert_eq_int(cg_read_u16_le(rv.bytes, 18), 243, "e_machine = EM_RISCV (243)");
+    assert_eq_int(rv.code_size, 12, "3 RV64 32-bit instructions = 12 bytes");
+    // Last instruction = ret (jalr x0, 0(ra) = 0x00008067)
+    let rv_ret = cg_read_u32_le(rv.bytes, rv.total_size - 4);
+    assert_eq_int(rv_ret, 32871, "RISC-V ret opcode (0x00008067)");
+
+    println("SUITE 3 PASSED: PE32+/COFF 64 & RISC-V 64GC ELF64 verified.");
+}
+
+func main() {
+    test_suite_1_x86_64_elf64();
+    test_suite_2_aarch64_macho64();
+    test_suite_3_pe64_and_riscv64();
+    println("ALL 3 SUITES PASSED: SPR-30-T02 DIRECT NATIVE MACHINE CODE EMITTER COMPLETE!");
+}

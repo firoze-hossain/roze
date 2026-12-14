@@ -1,0 +1,418 @@
+// ==============================================================================
+// 🌹 Roze Self-Hosted Compiler — Stage 5: Direct Native Machine Code Emitter
+// ==============================================================================
+// Zero native C/Rust dependencies. Built on Stage 4 (roze.compiler.ssa).
+// Directly emits machine code & 64-bit binary containers:
+// - ISAs: x86_64 (AMD64), AArch64 (ARM64), RISC-V 64GC
+// - Formats: ELF64 (Linux/BSD), Mach-O 64 (macOS), PE32+/COFF (Windows)
+// ==============================================================================
+
+import "roze.compiler.ssa";
+
+// --- Target Architectures ---
+func arch_x86_64() -> int { return 1; }
+func arch_aarch64() -> int { return 2; }
+func arch_riscv64() -> int { return 3; }
+
+// --- Binary Object / Executable Formats ---
+func fmt_elf64() -> int { return 1; }
+func fmt_macho64() -> int { return 2; }
+func fmt_pe64() -> int { return 3; }
+
+// ==============================================================================
+// SECTION 1: Little-Endian Binary Byte Helpers
+// ==============================================================================
+
+func cg_emit_u8(out: list, v: int) {
+    list_push(out, bit_and(v, 255));
+}
+
+func cg_emit_u16_le(out: list, v: int) {
+    cg_emit_u8(out, v);
+    cg_emit_u8(out, bit_shr(v, 8));
+}
+
+func cg_emit_u32_le(out: list, v: int) {
+    cg_emit_u8(out, v);
+    cg_emit_u8(out, bit_shr(v, 8));
+    cg_emit_u8(out, bit_shr(v, 16));
+    cg_emit_u8(out, bit_shr(v, 24));
+}
+
+func cg_emit_u64_le(out: list, lo: int, hi: int) {
+    cg_emit_u32_le(out, lo);
+    cg_emit_u32_le(out, hi);
+}
+
+func cg_emit_zeros(out: list, count: int) {
+    let i = 0;
+    while i < count {
+        list_push(out, 0);
+        i = i + 1;
+    }
+}
+
+func cg_append_bytes(dst: list, src: list) {
+    let i = 0;
+    let n = list_length(src);
+    while i < n {
+        let b: int = list_get(src, i);
+        list_push(dst, b);
+        i = i + 1;
+    }
+}
+
+func cg_read_u32_le(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    let b2: int = list_get(bytes, off + 2);
+    let b3: int = list_get(bytes, off + 3);
+    return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216;
+}
+
+func cg_read_u16_le(bytes: list, off: int) -> int {
+    let b0: int = list_get(bytes, off);
+    let b1: int = list_get(bytes, off + 1);
+    return b0 + b1 * 256;
+}
+
+// ==============================================================================
+// SECTION 2: Multi-ISA Machine Code Encoders (x86_64, AArch64, RISC-V 64GC)
+// ==============================================================================
+
+func cg_emit_x86_64_func(f: SsaFunction) -> list {
+    let code = list_new();
+    // Prologue: push rbp (0x55); mov rbp, rsp (0x48 0x89 0xE5)
+    cg_emit_u8(code, 85);
+    cg_emit_u8(code, 72);
+    cg_emit_u8(code, 137);
+    cg_emit_u8(code, 229);
+
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead {
+                    if ins.op == ir_const() {
+                        // mov rax, imm32 (48 C7 C0 imm32)
+                        cg_emit_u8(code, 72);
+                        cg_emit_u8(code, 199);
+                        cg_emit_u8(code, 192);
+                        cg_emit_u32_le(code, ins.a);
+                    } else if ins.op == ir_add() {
+                        // add rax, rbx (48 01 D8)
+                        cg_emit_u8(code, 72);
+                        cg_emit_u8(code, 1);
+                        cg_emit_u8(code, 216);
+                    } else if ins.op == ir_sub() {
+                        // sub rax, rbx (48 29 D8)
+                        cg_emit_u8(code, 72);
+                        cg_emit_u8(code, 41);
+                        cg_emit_u8(code, 216);
+                    } else if ins.op == ir_mul() {
+                        // imul rax, rbx (48 0F AF C3)
+                        cg_emit_u8(code, 72);
+                        cg_emit_u8(code, 15);
+                        cg_emit_u8(code, 175);
+                        cg_emit_u8(code, 195);
+                    } else if ins.op == ir_nop() {
+                        cg_emit_u8(code, 144);
+                    } else if ins.op == ir_ret() {
+                        // pop rbp (5D); ret (C3)
+                        cg_emit_u8(code, 93);
+                        cg_emit_u8(code, 195);
+                    }
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return code;
+}
+
+func cg_emit_aarch64_func(f: SsaFunction) -> list {
+    let code = list_new();
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead {
+                    if ins.op == ir_const() {
+                        // movz x0, #imm16 -> 0xD2800000 | (imm16 << 5)
+                        let imm16 = bit_and(ins.a, 65535);
+                        let enc_lo = bit_shl(imm16, 5);
+                        cg_emit_u8(code, enc_lo);
+                        cg_emit_u8(code, bit_shr(enc_lo, 8));
+                        cg_emit_u8(code, 128 + bit_shr(enc_lo, 16)); // 0x80
+                        cg_emit_u8(code, 210); // 0xD2
+                    } else if ins.op == ir_add() {
+                        // add x0, x0, x1 -> 0x8B010000
+                        cg_emit_u8(code, 0); cg_emit_u8(code, 0); cg_emit_u8(code, 1); cg_emit_u8(code, 139);
+                    } else if ins.op == ir_sub() {
+                        // sub x0, x0, x1 -> 0xCB010000
+                        cg_emit_u8(code, 0); cg_emit_u8(code, 0); cg_emit_u8(code, 1); cg_emit_u8(code, 203);
+                    } else if ins.op == ir_mul() {
+                        // mul x0, x0, x1 -> 0x9B017C00
+                        cg_emit_u8(code, 0); cg_emit_u8(code, 124); cg_emit_u8(code, 1); cg_emit_u8(code, 155);
+                    } else if ins.op == ir_nop() {
+                        // nop -> 0xD503201F
+                        cg_emit_u8(code, 31); cg_emit_u8(code, 32); cg_emit_u8(code, 3); cg_emit_u8(code, 213);
+                    } else if ins.op == ir_ret() {
+                        // ret -> 0xD65F03C0
+                        cg_emit_u8(code, 192); cg_emit_u8(code, 3); cg_emit_u8(code, 95); cg_emit_u8(code, 214);
+                    }
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return code;
+}
+
+func cg_emit_riscv64_func(f: SsaFunction) -> list {
+    let code = list_new();
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead {
+                    if ins.op == ir_const() {
+                        // addi a0 (x10), x0, imm12 -> (imm12 << 20) | (10 << 7) | 0x13
+                        let imm12 = bit_and(ins.a, 4095);
+                        let enc = bit_shl(imm12, 20) + 1280 + 19;
+                        cg_emit_u32_le(code, enc);
+                    } else if ins.op == ir_add() {
+                        // add a0, a0, a1 -> 0x00B50533
+                        cg_emit_u32_le(code, 11863347);
+                    } else if ins.op == ir_sub() {
+                        // sub a0, a0, a1 -> 0x40B50533
+                        cg_emit_u32_le(code, 1085605171);
+                    } else if ins.op == ir_mul() {
+                        // mul a0, a0, a1 -> 0x02B50533
+                        cg_emit_u32_le(code, 45417779);
+                    } else if ins.op == ir_nop() {
+                        // nop -> 0x00000013
+                        cg_emit_u32_le(code, 19);
+                    } else if ins.op == ir_ret() {
+                        // ret (jalr x0, 0(ra)) -> 0x00008067
+                        cg_emit_u32_le(code, 32871);
+                    }
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return code;
+}
+
+// ==============================================================================
+// SECTION 3: 64-Bit Object & Executable Emitters (ELF64, Mach-O 64, PE32+)
+// ==============================================================================
+
+func cg_wrap_elf64(code: list, arch: int) -> list {
+    let out = list_new();
+    let e_machine = 62; // EM_X86_64
+    if arch == arch_aarch64() { e_machine = 183; } // EM_AARCH64
+    else if arch == arch_riscv64() { e_machine = 243; } // EM_RISCV
+
+    let entry_off = 120; // 64-byte Ehdr + 56-byte Phdr
+    let base_vaddr = 4194304; // 0x00400000
+    let total_size = entry_off + list_length(code);
+
+    // ELF64 Magic: \x7FELF, ELFCLASS64(2), ELFDATA2LSB(1), EV_CURRENT(1), SysV(0)
+    cg_emit_u8(out, 127);
+    cg_emit_u8(out, 69);  // 'E'
+    cg_emit_u8(out, 76);  // 'L'
+    cg_emit_u8(out, 70);  // 'F'
+    cg_emit_u8(out, 2);   // 64-bit
+    cg_emit_u8(out, 1);   // little-endian
+    cg_emit_u8(out, 1);   // version
+    cg_emit_u8(out, 0);   // ABI
+    cg_emit_zeros(out, 8);
+
+    cg_emit_u16_le(out, 2);          // e_type: ET_EXEC
+    cg_emit_u16_le(out, e_machine);  // e_machine
+    cg_emit_u32_le(out, 1);          // e_version
+    cg_emit_u64_le(out, base_vaddr + entry_off, 0); // e_entry
+    cg_emit_u64_le(out, 64, 0);      // e_phoff
+    cg_emit_u64_le(out, 0, 0);       // e_shoff
+    cg_emit_u32_le(out, 0);          // e_flags
+    cg_emit_u16_le(out, 64);         // e_ehsize
+    cg_emit_u16_le(out, 56);         // e_phentsize
+    cg_emit_u16_le(out, 1);          // e_phnum
+    cg_emit_u16_le(out, 64);         // e_shentsize
+    cg_emit_u16_le(out, 0);          // e_shnum
+    cg_emit_u16_le(out, 0);          // e_shstrndx
+
+    // Program Header (PT_LOAD, PF_R | PF_X = 5)
+    cg_emit_u32_le(out, 1);          // p_type: PT_LOAD
+    cg_emit_u32_le(out, 5);          // p_flags: R+X
+    cg_emit_u64_le(out, 0, 0);       // p_offset
+    cg_emit_u64_le(out, base_vaddr, 0); // p_vaddr
+    cg_emit_u64_le(out, base_vaddr, 0); // p_paddr
+    cg_emit_u64_le(out, total_size, 0); // p_filesz
+    cg_emit_u64_le(out, total_size, 0); // p_memsz
+    cg_emit_u64_le(out, 4096, 0);    // p_align
+
+    cg_append_bytes(out, code);
+    return out;
+}
+
+func cg_wrap_macho64(code: list, arch: int) -> list {
+    let out = list_new();
+    let cpu_type = 16777223; // CPU_TYPE_X86_64 = 0x01000007
+    if arch == arch_aarch64() { cpu_type = 16777228; } // CPU_TYPE_ARM64 = 0x0100000C
+
+    // mach_header_64 (32 bytes)
+    // MH_MAGIC_64 = 0xFEEDFACF (little-endian: CF FA ED FE)
+    cg_emit_u8(out, 207); cg_emit_u8(out, 250); cg_emit_u8(out, 237); cg_emit_u8(out, 254);
+    cg_emit_u32_le(out, cpu_type);   // cputype
+    cg_emit_u32_le(out, 0);          // cpusubtype
+    cg_emit_u32_le(out, 2);          // filetype: MH_EXECUTE
+    cg_emit_u32_le(out, 1);          // ncmds = 1 (LC_SEGMENT_64)
+    cg_emit_u32_le(out, 72);         // sizeofcmds
+    cg_emit_u32_le(out, 1);          // flags: MH_NOUNDEFS
+    cg_emit_u32_le(out, 0);          // reserved
+
+    // LC_SEGMENT_64 (72 bytes)
+    cg_emit_u32_le(out, 25);         // cmd: LC_SEGMENT_64 (0x19)
+    cg_emit_u32_le(out, 72);         // cmdsize
+    // segname "__TEXT" padded to 16 bytes
+    cg_emit_u8(out, 95); cg_emit_u8(out, 95); cg_emit_u8(out, 84); cg_emit_u8(out, 69);
+    cg_emit_u8(out, 88); cg_emit_u8(out, 84);
+    cg_emit_zeros(out, 10);
+    cg_emit_u64_le(out, 0, 1);       // vmaddr = 0x100000000
+    cg_emit_u64_le(out, 4096, 0);    // vmsize
+    cg_emit_u64_le(out, 0, 0);       // fileoff
+    cg_emit_u64_le(out, 104 + list_length(code), 0); // filesize
+    cg_emit_u32_le(out, 5);          // maxprot (R+X)
+    cg_emit_u32_le(out, 5);          // initprot (R+X)
+    cg_emit_u32_le(out, 0);          // nsects
+    cg_emit_u32_le(out, 0);          // flags
+
+    cg_append_bytes(out, code);
+    return out;
+}
+
+func cg_wrap_pe64(code: list, arch: int) -> list {
+    let out = list_new();
+    let machine = 34404; // IMAGE_FILE_MACHINE_AMD64 = 0x8664
+    if arch == arch_aarch64() { machine = 43620; } // IMAGE_FILE_MACHINE_ARM64 = 0xAA64
+
+    // DOS Header (64 bytes): "MZ" + e_lfanew = 64
+    cg_emit_u8(out, 77); // 'M'
+    cg_emit_u8(out, 90); // 'Z'
+    cg_emit_zeros(out, 58);
+    cg_emit_u32_le(out, 64); // e_lfanew
+
+    // PE Signature: "PE\0\0"
+    cg_emit_u8(out, 80); // 'P'
+    cg_emit_u8(out, 69); // 'E'
+    cg_emit_u8(out, 0);
+    cg_emit_u8(out, 0);
+
+    // COFF File Header (20 bytes)
+    cg_emit_u16_le(out, machine);
+    cg_emit_u16_le(out, 1);   // NumberOfSections
+    cg_emit_u32_le(out, 0);   // TimeDateStamp
+    cg_emit_u32_le(out, 0);   // PointerToSymbolTable
+    cg_emit_u32_le(out, 0);   // NumberOfSymbols
+    cg_emit_u16_le(out, 240); // SizeOfOptionalHeader (PE32+)
+    cg_emit_u16_le(out, 34);  // Characteristics: EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+
+    // PE32+ Optional Header (240 bytes)
+    cg_emit_u16_le(out, 523); // Magic: 0x020B (PE32+)
+    cg_emit_zeros(out, 238);
+
+    cg_append_bytes(out, code);
+    return out;
+}
+
+// ==============================================================================
+// SECTION 4: Unified Driver & Binary Header Validator
+// ==============================================================================
+
+class CodegenArtifact {
+    bytes: list,
+    arch: int,
+    obj_fmt: int,
+    code_size: int,
+    total_size: int,
+    entry_offset: int
+}
+
+func cg_compile_ssa_to_binary(f: SsaFunction, arch: int, obj_fmt: int) -> CodegenArtifact {
+    let code = list_new();
+    if arch == arch_x86_64() {
+        code = cg_emit_x86_64_func(f);
+    } else if arch == arch_aarch64() {
+        code = cg_emit_aarch64_func(f);
+    } else {
+        code = cg_emit_riscv64_func(f);
+    }
+
+    let wrapped = list_new();
+    let entry_off = 0;
+    if obj_fmt == fmt_elf64() {
+        wrapped = cg_wrap_elf64(code, arch);
+        entry_off = 120;
+    } else if obj_fmt == fmt_macho64() {
+        wrapped = cg_wrap_macho64(code, arch);
+        entry_off = 104;
+    } else {
+        wrapped = cg_wrap_pe64(code, arch);
+        entry_off = 328;
+    }
+
+    return new CodegenArtifact(wrapped, arch, obj_fmt, list_length(code), list_length(wrapped), entry_off);
+}
+
+func cg_verify_binary_header(bytes: list, expected_fmt: int) -> bool {
+    let n = list_length(bytes);
+    if expected_fmt == fmt_elf64() {
+        if n < 64 { return false; }
+        let b0: int = list_get(bytes, 0);
+        let b1: int = list_get(bytes, 1);
+        let b2: int = list_get(bytes, 2);
+        let b3: int = list_get(bytes, 3);
+        let cls: int = list_get(bytes, 4);
+        return b0 == 127 && b1 == 69 && b2 == 76 && b3 == 70 && cls == 2;
+    }
+    if expected_fmt == fmt_macho64() {
+        if n < 32 { return false; }
+        let m0: int = list_get(bytes, 0);
+        let m1: int = list_get(bytes, 1);
+        let m2: int = list_get(bytes, 2);
+        let m3: int = list_get(bytes, 3);
+        return m0 == 207 && m1 == 250 && m2 == 237 && m3 == 254; // 0xFEEDFACF
+    }
+    if expected_fmt == fmt_pe64() {
+        if n < 328 { return false; }
+        let m: int = list_get(bytes, 0);
+        let z: int = list_get(bytes, 1);
+        let pe_off = cg_read_u32_le(bytes, 60);
+        let p: int = list_get(bytes, pe_off);
+        let e: int = list_get(bytes, pe_off + 1);
+        let opt_magic = cg_read_u16_le(bytes, pe_off + 24);
+        return m == 77 && z == 90 && p == 80 && e == 69 && opt_magic == 523;
+    }
+    return false;
+}

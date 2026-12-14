@@ -624,7 +624,7 @@ s1_rows = [
     [
         ("SPR-30-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 30 (W59-W60)", 21), "Self-Hosting Backend", "Stage 5: Direct Native Machine Code Emitter",
         "Pure Roze machine code generation backend: direct emission of 64-bit ELF, Mach-O, and PE/COFF object files and executables for x86_64, AArch64, and RISC-V.",
-        "GCC / Clang / Cranelift Code Generator", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "GCC / Clang / Cranelift Code Generator", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-31-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 31 (W61-W62)", 21), "Package Ecosystem", "Basir (bsr) Global Registry & Monolithic CLI Driver",

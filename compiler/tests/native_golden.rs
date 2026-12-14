@@ -6375,6 +6375,22 @@ fn native_spr30_selfhost_ssa_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr30_selfhost_codegen_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr30_selfhost_codegen.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr30_selfhost_codegen.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr30_selfhost_codegen_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: x86_64 ELF64 executable emission verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: AArch64 Mach-O 64 executable emission verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: PE32+/COFF 64 & RISC-V 64GC ELF64 verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-30-T02 DIRECT NATIVE MACHINE CODE EMITTER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

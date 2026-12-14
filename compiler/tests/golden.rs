@@ -3265,6 +3265,17 @@ fn spr30_selfhost_ssa_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr30_selfhost_codegen_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr30_selfhost_codegen.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: x86_64 ELF64 executable emission verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: AArch64 Mach-O 64 executable emission verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: PE32+/COFF 64 & RISC-V 64GC ELF64 verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-30-T02 DIRECT NATIVE MACHINE CODE EMITTER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

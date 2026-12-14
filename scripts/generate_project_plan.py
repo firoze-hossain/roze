@@ -629,7 +629,7 @@ s1_rows = [
     [
         ("SPR-31-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 31 (W61-W62)", 21), "Package Ecosystem", "Basir (bsr) Global Registry & Monolithic CLI Driver",
         "Official package registry infrastructure: Go module proxy protocol (/@v/list, /@v/<version>.info, /@v/<version>.mfz). Monolithic CLI driver unifying build, run, test, fmt, doc, repl.",
-        "Cargo / crates.io & Go Modules ecosystem", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Cargo / crates.io & Go Modules ecosystem", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-31-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 31 (W61-W62)", 21), "Security & Toolchain", "RFC 8032 Ed25519 Package Signing & SAT Solver",

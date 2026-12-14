@@ -3276,6 +3276,16 @@ fn spr30_selfhost_codegen_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr31_bsr_proxy_cli_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr31_bsr_proxy_cli.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Go module proxy HTTP endpoints verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Monolithic CLI driver & flag parser verified."));
+    assert!(stdout.contains("ALL 2 SUITES PASSED: SPR-31-T01 BASIR REGISTRY & CLI DRIVER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

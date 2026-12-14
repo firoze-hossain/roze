@@ -1,0 +1,94 @@
+import "roze-pkg.core";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func test_suite_1_go_proxy_http_router() {
+    println("--- Suite 1: Basir (bsr) Go Module Proxy HTTP Protocol Router ---");
+    let srv = bsr_proxy_server_new("https://proxy.roze.io");
+    let p = go_proxy_package_new("roze-http", "Async HTTP/3 Server");
+    go_proxy_package_add_version(p, "1.0.0");
+    go_proxy_package_add_version(p, "1.2.0");
+    go_proxy_package_add_dep(p, "roze-crypto", "^2.0.0");
+    bsr_proxy_publish(srv, p);
+
+    let r_list = bsr_proxy_route_http(srv, "/roze-http/@v/list");
+    assert_eq_int(r_list.status, 200, "/@v/list returns 200");
+    assert_true(bsr_str_find(r_list.body, "v1.2.0") >= 0, "/@v/list contains v1.2.0");
+
+    let r_info = bsr_proxy_route_http(srv, "/roze-http/@v/v1.2.0.info");
+    assert_eq_int(r_info.status, 200, "/@v/v1.2.0.info returns 200");
+    assert_eq_str(r_info.content_type, "application/json", ".info returns JSON");
+    assert_true(bsr_str_find(r_info.body, "\"Version\":\"v1.2.0\"") >= 0, ".info JSON has Version");
+
+    let r_mfz = bsr_proxy_route_http(srv, "/roze-http/@v/v1.2.0.mfz");
+    assert_eq_int(r_mfz.status, 200, "/@v/v1.2.0.mfz returns 200");
+    assert_true(bsr_str_find(r_mfz.body, "roze-crypto = \"^2.0.0\"") >= 0, ".mfz includes dependencies");
+
+    let r_latest = bsr_proxy_route_http(srv, "/roze-http/@latest");
+    assert_eq_int(r_latest.status, 200, "/@latest returns 200");
+    assert_true(bsr_str_find(r_latest.body, "v1.2.0") >= 0, "/@latest resolves newest version");
+
+    let r_404 = bsr_proxy_route_http(srv, "/roze-http/@v/v9.9.9.info");
+    assert_eq_int(r_404.status, 404, "Missing version returns 404");
+    assert_eq_int(srv.not_found_count, 1, "Recorded 1 not-found response");
+
+    println("SUITE 1 PASSED: Go module proxy HTTP endpoints verified.");
+}
+
+func test_suite_2_monolithic_cli_driver() {
+    println("--- Suite 2: Monolithic CLI Driver (build, run, test, fmt, doc, repl) ---");
+    let driver = roze_cli_new();
+
+    let argv = list_new();
+    list_push(argv, str_item("build"));
+    list_push(argv, str_item("src/main.roze"));
+    list_push(argv, str_item("--release"));
+    list_push(argv, str_item("--target=x86_64-unknown-linux-gnu"));
+    let inv = roze_cli_parse_args(argv);
+    assert_eq_str(inv.command, "build", "Parsed command = build");
+    assert_eq_str(inv.target_path, "src/main.roze", "Parsed target path");
+    assert_true(inv.is_release, "Parsed --release flag");
+    assert_eq_str(inv.target_triple, "x86_64-unknown-linux-gnu", "Parsed --target triple");
+
+    let res = roze_cli_exec_invocation(driver, inv);
+    assert_eq_int(res.exit_code, 0, "roze build succeeded");
+    assert_true(bsr_str_find(res.output_message, "mode=release") >= 0, "Output reflects release mode");
+
+    // Verify all 6 unified core subcommands succeed
+    let r_run = roze_cli_dispatch(driver, "run", list_new());
+    let r_test = roze_cli_dispatch(driver, "test", list_new());
+    let r_fmt = roze_cli_dispatch(driver, "fmt", list_new());
+    let r_doc = roze_cli_dispatch(driver, "doc", list_new());
+    let r_repl = roze_cli_dispatch(driver, "repl", list_new());
+    let r_bad = roze_cli_dispatch(driver, "invalid_cmd", list_new());
+    assert_eq_int(r_run.exit_code, 0, "run = 0");
+    assert_eq_int(r_test.exit_code, 0, "test = 0");
+    assert_eq_int(r_fmt.exit_code, 0, "fmt = 0");
+    assert_eq_int(r_doc.exit_code, 0, "doc = 0");
+    assert_eq_int(r_repl.exit_code, 0, "repl = 0");
+    assert_eq_int(r_bad.exit_code, 1, "Unknown command exits 1");
+
+    println("SUITE 2 PASSED: Monolithic CLI driver & flag parser verified.");
+}
+
+func main() {
+    test_suite_1_go_proxy_http_router();
+    test_suite_2_monolithic_cli_driver();
+    println("ALL 2 SUITES PASSED: SPR-31-T01 BASIR REGISTRY & CLI DRIVER COMPLETE!");
+}

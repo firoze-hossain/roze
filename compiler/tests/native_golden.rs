@@ -6391,6 +6391,21 @@ fn native_spr30_selfhost_codegen_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr31_bsr_proxy_cli_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr31_bsr_proxy_cli.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr31_bsr_proxy_cli.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr31_bsr_proxy_cli_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Go module proxy HTTP endpoints verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Monolithic CLI driver & flag parser verified."));
+    assert!(stdout.contains("ALL 2 SUITES PASSED: SPR-31-T01 BASIR REGISTRY & CLI DRIVER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

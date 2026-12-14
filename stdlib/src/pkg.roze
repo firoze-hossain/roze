@@ -1343,3 +1343,198 @@ func pkg_run_full_verification() -> PkgDiagnosticsResult {
 
     return new PkgDiagnosticsResult(s1_ok, s2_ok, s3_ok, s4_ok, s5_ok, s6_ok, all_ok);
 }
+
+// ==============================================================================
+// 8. SPR-31-T01 — Go Module Proxy HTTP Router & Enhanced Monolithic CLI Driver
+// ==============================================================================
+
+class BsrHttpResponse {
+    status: int,
+    content_type: string,
+    body: string
+}
+
+class BsrProxyServer {
+    packages: list,       // list of GoProxyPackage
+    registry: RegistryClientModel,
+    total_requests: int,
+    not_found_count: int
+}
+
+func bsr_proxy_server_new(base_url: string) -> BsrProxyServer {
+    return new BsrProxyServer(list_new(), registry_client_new(base_url), 0, 0);
+}
+
+func bsr_proxy_publish(srv: BsrProxyServer, pkg: GoProxyPackage) {
+    list_push(srv.packages, pkg);
+    registry_register_package(srv.registry, pkg.name, pkg.description, pkg.versions, "https://github.com/roze-lang/" + pkg.name);
+}
+
+func bsr_proxy_find_pkg(srv: BsrProxyServer, name: string) -> GoProxyPackage {
+    let i = 0;
+    let n = list_length(srv.packages);
+    while i < n {
+        let p: GoProxyPackage = list_get(srv.packages, i);
+        if p.name == name {
+            return p;
+        }
+        i = i + 1;
+    }
+    return null;
+}
+
+func bsr_str_find(hay: string, needle: string) -> int {
+    let lh = string_length(hay);
+    let ln = string_length(needle);
+    if ln == 0 { return 0; }
+    if ln > lh { return 0 - 1; }
+    let i = 0;
+    while i <= lh - ln {
+        if substring(hay, i, i + ln) == needle {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+func bsr_strip_v(ver: string) -> string {
+    if string_length(ver) > 0 && substring(ver, 0, 1) == "v" {
+        return substring(ver, 1, string_length(ver));
+    }
+    return ver;
+}
+
+func bsr_pkg_has_version(pkg: GoProxyPackage, clean_ver: string) -> bool {
+    let i = 0;
+    let n = list_length(pkg.versions);
+    while i < n {
+        let item: StrItem = list_get(pkg.versions, i);
+        if bsr_strip_v(str_val(item)) == clean_ver {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func bsr_proxy_route_http(srv: BsrProxyServer, path: string) -> BsrHttpResponse {
+    srv.total_requests = srv.total_requests + 1;
+    let clean_path = path;
+    if string_length(clean_path) > 0 && substring(clean_path, 0, 1) == "/" {
+        clean_path = substring(clean_path, 1, string_length(clean_path));
+    }
+
+    // Check /<module>/@latest
+    let latest_idx = bsr_str_find(clean_path, "/@latest");
+    if latest_idx > 0 {
+        let mod_name = substring(clean_path, 0, latest_idx);
+        let pkg = bsr_proxy_find_pkg(srv, mod_name);
+        if pkg != null && list_length(pkg.versions) > 0 {
+            let last_item: StrItem = list_get(pkg.versions, list_length(pkg.versions) - 1);
+            let latest_v = str_val(last_item);
+            let body = go_proxy_info(latest_v, "2026-12-14T12:00:00Z", srv.registry.url);
+            return new BsrHttpResponse(200, "application/json", body);
+        }
+        srv.not_found_count = srv.not_found_count + 1;
+        return new BsrHttpResponse(404, "text/plain", "module not found");
+    }
+
+    // Check /<module>/@v/...
+    let v_idx = bsr_str_find(clean_path, "/@v/");
+    if v_idx <= 0 {
+        srv.not_found_count = srv.not_found_count + 1;
+        return new BsrHttpResponse(404, "text/plain", "invalid proxy path");
+    }
+    let mod_name = substring(clean_path, 0, v_idx);
+    let tail = substring(clean_path, v_idx + 4, string_length(clean_path));
+    let pkg = bsr_proxy_find_pkg(srv, mod_name);
+    if pkg == null {
+        srv.not_found_count = srv.not_found_count + 1;
+        return new BsrHttpResponse(404, "text/plain", "module not found: " + mod_name);
+    }
+
+    if tail == "list" {
+        return new BsrHttpResponse(200, "text/plain", go_proxy_list(pkg.versions));
+    }
+
+    let info_idx = bsr_str_find(tail, ".info");
+    if info_idx > 0 && info_idx + 5 == string_length(tail) {
+        let req_v = bsr_strip_v(substring(tail, 0, info_idx));
+        if !bsr_pkg_has_version(pkg, req_v) {
+            srv.not_found_count = srv.not_found_count + 1;
+            return new BsrHttpResponse(404, "text/plain", "version not found: " + req_v);
+        }
+        let body = go_proxy_info(req_v, "2026-12-14T12:00:00Z", srv.registry.url);
+        return new BsrHttpResponse(200, "application/json", body);
+    }
+
+    let mfz_idx = bsr_str_find(tail, ".mfz");
+    if mfz_idx > 0 && mfz_idx + 4 == string_length(tail) {
+        let req_v = bsr_strip_v(substring(tail, 0, mfz_idx));
+        if !bsr_pkg_has_version(pkg, req_v) {
+            srv.not_found_count = srv.not_found_count + 1;
+            return new BsrHttpResponse(404, "text/plain", "version not found: " + req_v);
+        }
+        let body = go_proxy_manifest(pkg.name, req_v, pkg.description, pkg.dependencies);
+        return new BsrHttpResponse(200, "text/plain", body);
+    }
+
+    srv.not_found_count = srv.not_found_count + 1;
+    return new BsrHttpResponse(404, "text/plain", "unknown proxy endpoint");
+}
+
+class CliInvocation {
+    command: string,
+    target_path: string,
+    is_release: bool,
+    check_only: bool,
+    target_triple: string
+}
+
+func roze_cli_parse_args(argv: list) -> CliInvocation {
+    let n = list_length(argv);
+    if n == 0 {
+        return new CliInvocation("help", "", false, false, "host");
+    }
+    let cmd_item: StrItem = list_get(argv, 0);
+    let cmd = str_val(cmd_item);
+    let target_path = "";
+    let is_release = false;
+    let check_only = false;
+    let target_triple = "host";
+    let i = 1;
+    while i < n {
+        let ai: StrItem = list_get(argv, i);
+        let arg = str_val(ai);
+        if arg == "--release" {
+            is_release = true;
+        } else if arg == "--check" {
+            check_only = true;
+        } else if string_length(arg) > 9 && substring(arg, 0, 9) == "--target=" {
+            target_triple = substring(arg, 9, string_length(arg));
+        } else if string_length(target_path) == 0 {
+            target_path = arg;
+        }
+        i = i + 1;
+    }
+    return new CliInvocation(cmd, target_path, is_release, check_only, target_triple);
+}
+
+func roze_cli_exec_invocation(driver: MonolithicCliDriver, inv: CliInvocation) -> CliCommandResult {
+    if inv.command == "help" || inv.command == "--help" {
+        return new CliCommandResult("help", 0, roze_cli_format_help(driver));
+    }
+    let base = roze_cli_dispatch(driver, inv.command, list_new());
+    if base.exit_code != 0 {
+        return base;
+    }
+    let mode = "debug";
+    if inv.is_release { mode = "release"; }
+    let detail = base.output_message + " [mode=" + mode + ", target=" + inv.target_triple;
+    if string_length(inv.target_path) > 0 {
+        detail = detail + ", path=" + inv.target_path;
+    }
+    detail = detail + "]";
+    return new CliCommandResult(inv.command, 0, detail);
+}

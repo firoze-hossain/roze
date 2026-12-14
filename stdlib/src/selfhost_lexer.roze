@@ -1,0 +1,632 @@
+// ==============================================================================
+// 🌹 Roze Self-Hosted Compiler — Stage 1: Pure Roze Lexer & Tokenizer
+// ==============================================================================
+// Zero native C/Rust dependencies. 1:1 parity with compiler/src/lexer/{token,mod}.rs
+// Emits positioned tokens, trivia stream (whitespace & comments), string intern
+// pool with deduplicated symbol IDs, and error-recovering lexical diagnostics.
+// ==============================================================================
+
+// --- Keywords (1..29) ---
+func tok_let() -> int { return 1; }
+func tok_mut() -> int { return 2; }
+func tok_func() -> int { return 3; }
+func tok_return() -> int { return 4; }
+func tok_if() -> int { return 5; }
+func tok_else() -> int { return 6; }
+func tok_for() -> int { return 7; }
+func tok_while() -> int { return 8; }
+func tok_class() -> int { return 9; }
+func tok_new() -> int { return 10; }
+func tok_import() -> int { return 11; }
+func tok_enum() -> int { return 12; }
+func tok_match() -> int { return 13; }
+func tok_trait() -> int { return 14; }
+func tok_impl() -> int { return 15; }
+func tok_this() -> int { return 16; }
+func tok_extern() -> int { return 17; }
+func tok_unsafe() -> int { return 18; }
+func tok_raw() -> int { return 19; }
+func tok_const() -> int { return 20; }
+func tok_type() -> int { return 21; }
+func tok_where() -> int { return 22; }
+func tok_comptime() -> int { return 23; }
+func tok_async() -> int { return 24; }
+func tok_await() -> int { return 25; }
+func tok_asm_bang() -> int { return 26; }
+func tok_true() -> int { return 27; }
+func tok_false() -> int { return 28; }
+func tok_null() -> int { return 29; }
+
+// --- Literals (30..33) ---
+func tok_ident() -> int { return 30; }
+func tok_string() -> int { return 31; }
+func tok_number() -> int { return 32; }
+func tok_char() -> int { return 33; }
+
+// --- Operators (40..55) ---
+func tok_plus() -> int { return 40; }
+func tok_minus() -> int { return 41; }
+func tok_star() -> int { return 42; }
+func tok_slash() -> int { return 43; }
+func tok_percent() -> int { return 44; }
+func tok_equals() -> int { return 45; }
+func tok_eq_eq() -> int { return 46; }
+func tok_not_eq() -> int { return 47; }
+func tok_lt() -> int { return 48; }
+func tok_gt() -> int { return 49; }
+func tok_le() -> int { return 50; }
+func tok_ge() -> int { return 51; }
+func tok_and() -> int { return 52; }
+func tok_or() -> int { return 53; }
+func tok_not() -> int { return 54; }
+func tok_question() -> int { return 55; }
+
+// --- Delimiters (60..78) ---
+func tok_lparen() -> int { return 60; }
+func tok_rparen() -> int { return 61; }
+func tok_lbrace() -> int { return 62; }
+func tok_rbrace() -> int { return 63; }
+func tok_lbracket() -> int { return 64; }
+func tok_rbracket() -> int { return 65; }
+func tok_comma() -> int { return 66; }
+func tok_dot() -> int { return 67; }
+func tok_dot_dot() -> int { return 68; }
+func tok_dot_dot_eq() -> int { return 69; }
+func tok_semicolon() -> int { return 70; }
+func tok_colon() -> int { return 71; }
+func tok_colon_colon() -> int { return 72; }
+func tok_arrow() -> int { return 73; }
+func tok_fat_arrow() -> int { return 74; }
+func tok_underscore() -> int { return 75; }
+func tok_pipe() -> int { return 76; }
+func tok_at() -> int { return 77; }
+func tok_hash() -> int { return 78; }
+
+// --- Special (90..92) ---
+func tok_newline() -> int { return 90; }
+func tok_eof() -> int { return 91; }
+func tok_error() -> int { return 92; }
+
+// --- Trivia Kinds (100..103) ---
+func trivia_whitespace() -> int { return 100; }
+func trivia_newline() -> int { return 101; }
+func trivia_line_comment() -> int { return 102; }
+func trivia_block_comment() -> int { return 103; }
+
+func tok_kind_name(k: int) -> string {
+    if k == tok_let() { return "Let"; }
+    if k == tok_mut() { return "Mut"; }
+    if k == tok_func() { return "Func"; }
+    if k == tok_return() { return "Return"; }
+    if k == tok_if() { return "If"; }
+    if k == tok_else() { return "Else"; }
+    if k == tok_for() { return "For"; }
+    if k == tok_while() { return "While"; }
+    if k == tok_class() { return "Class"; }
+    if k == tok_new() { return "New"; }
+    if k == tok_import() { return "Import"; }
+    if k == tok_enum() { return "Enum"; }
+    if k == tok_match() { return "Match"; }
+    if k == tok_trait() { return "Trait"; }
+    if k == tok_impl() { return "Impl"; }
+    if k == tok_this() { return "This"; }
+    if k == tok_extern() { return "Extern"; }
+    if k == tok_unsafe() { return "Unsafe"; }
+    if k == tok_raw() { return "Raw"; }
+    if k == tok_const() { return "Const"; }
+    if k == tok_type() { return "Type"; }
+    if k == tok_where() { return "Where"; }
+    if k == tok_comptime() { return "Comptime"; }
+    if k == tok_async() { return "Async"; }
+    if k == tok_await() { return "Await"; }
+    if k == tok_asm_bang() { return "AsmBang"; }
+    if k == tok_true() { return "True"; }
+    if k == tok_false() { return "False"; }
+    if k == tok_null() { return "Null"; }
+    if k == tok_ident() { return "Identifier"; }
+    if k == tok_string() { return "String"; }
+    if k == tok_number() { return "Number"; }
+    if k == tok_char() { return "Char"; }
+    if k == tok_plus() { return "Plus"; }
+    if k == tok_minus() { return "Minus"; }
+    if k == tok_star() { return "Star"; }
+    if k == tok_slash() { return "Slash"; }
+    if k == tok_percent() { return "Percent"; }
+    if k == tok_equals() { return "Equals"; }
+    if k == tok_eq_eq() { return "EqualsEquals"; }
+    if k == tok_not_eq() { return "NotEquals"; }
+    if k == tok_lt() { return "LessThan"; }
+    if k == tok_gt() { return "GreaterThan"; }
+    if k == tok_le() { return "LessEqual"; }
+    if k == tok_ge() { return "GreaterEqual"; }
+    if k == tok_and() { return "And"; }
+    if k == tok_or() { return "Or"; }
+    if k == tok_not() { return "Not"; }
+    if k == tok_question() { return "Question"; }
+    if k == tok_lparen() { return "LeftParen"; }
+    if k == tok_rparen() { return "RightParen"; }
+    if k == tok_lbrace() { return "LeftBrace"; }
+    if k == tok_rbrace() { return "RightBrace"; }
+    if k == tok_lbracket() { return "LeftBracket"; }
+    if k == tok_rbracket() { return "RightBracket"; }
+    if k == tok_comma() { return "Comma"; }
+    if k == tok_dot() { return "Dot"; }
+    if k == tok_dot_dot() { return "DotDot"; }
+    if k == tok_dot_dot_eq() { return "DotDotEquals"; }
+    if k == tok_semicolon() { return "Semicolon"; }
+    if k == tok_colon() { return "Colon"; }
+    if k == tok_colon_colon() { return "ColonColon"; }
+    if k == tok_arrow() { return "Arrow"; }
+    if k == tok_fat_arrow() { return "FatArrow"; }
+    if k == tok_underscore() { return "Underscore"; }
+    if k == tok_pipe() { return "Pipe"; }
+    if k == tok_at() { return "At"; }
+    if k == tok_hash() { return "Hash"; }
+    if k == tok_newline() { return "Newline"; }
+    if k == tok_eof() { return "EOF"; }
+    return "Error";
+}
+
+// ==============================================================================
+// SECTION 1: String Intern Pool
+// ==============================================================================
+
+class InternEntry {
+    id: int,
+    text: string
+}
+
+class StringInterner {
+    entries: list, // list of InternEntry
+    total_requests: int,
+    dedup_hits: int
+}
+
+func interner_new() -> StringInterner {
+    return new StringInterner(list_new(), 0, 0);
+}
+
+func intern_str(pool: StringInterner, s: string) -> int {
+    pool.total_requests = pool.total_requests + 1;
+    let i = 0;
+    let n = list_length(pool.entries);
+    while i < n {
+        let e: InternEntry = list_get(pool.entries, i);
+        if e.text == s {
+            pool.dedup_hits = pool.dedup_hits + 1;
+            return e.id;
+        }
+        i = i + 1;
+    }
+    let id = n;
+    list_push(pool.entries, new InternEntry(id, s));
+    return id;
+}
+
+func intern_resolve(pool: StringInterner, id: int) -> string {
+    if id < 0 || id >= list_length(pool.entries) {
+        return "";
+    }
+    let e: InternEntry = list_get(pool.entries, id);
+    return e.text;
+}
+
+func intern_unique_count(pool: StringInterner) -> int {
+    return list_length(pool.entries);
+}
+
+// ==============================================================================
+// SECTION 2: Token, Trivia, Diagnostic & Result Models
+// ==============================================================================
+
+class LexTrivia {
+    kind: int,
+    start_offset: int,
+    end_offset: int,
+    line: int,
+    column: int,
+    text: string
+}
+
+class LexToken {
+    kind: int,
+    symbol_id: int,
+    lexeme: string,
+    start_offset: int,
+    end_offset: int,
+    line: int,
+    column: int,
+    leading_trivia_start: int,
+    leading_trivia_count: int
+}
+
+class LexDiagnostic {
+    line: int,
+    column: int,
+    offset: int,
+    message: string
+}
+
+class LexResult {
+    tokens: list,       // list of LexToken
+    trivia: list,       // list of LexTrivia
+    interner: StringInterner,
+    diagnostics: list,  // list of LexDiagnostic
+    token_count: int,
+    trivia_count: int,
+    source_length: int,
+    lines_scanned: int
+}
+
+// ==============================================================================
+// SECTION 3: Character Classification & Keyword Lookup
+// ==============================================================================
+
+func lex_is_digit(c: int) -> bool {
+    return c >= 48 && c <= 57; // '0'..'9'
+}
+
+func lex_is_alpha(c: int) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; // A-Z a-z _
+}
+
+func lex_is_alnum(c: int) -> bool {
+    return lex_is_alpha(c) || lex_is_digit(c);
+}
+
+func lex_is_horiz_ws(c: int) -> bool {
+    return c == 32 || c == 9 || c == 13; // ' ', '\t', '\r'
+}
+
+func lex_keyword_kind(word: string) -> int {
+    if word == "let" { return tok_let(); }
+    if word == "mut" { return tok_mut(); }
+    if word == "func" { return tok_func(); }
+    if word == "return" { return tok_return(); }
+    if word == "if" { return tok_if(); }
+    if word == "else" { return tok_else(); }
+    if word == "for" { return tok_for(); }
+    if word == "while" { return tok_while(); }
+    if word == "class" { return tok_class(); }
+    if word == "new" { return tok_new(); }
+    if word == "import" { return tok_import(); }
+    if word == "enum" { return tok_enum(); }
+    if word == "match" { return tok_match(); }
+    if word == "trait" { return tok_trait(); }
+    if word == "impl" { return tok_impl(); }
+    if word == "this" { return tok_this(); }
+    if word == "extern" { return tok_extern(); }
+    if word == "unsafe" { return tok_unsafe(); }
+    if word == "raw" { return tok_raw(); }
+    if word == "const" { return tok_const(); }
+    if word == "type" { return tok_type(); }
+    if word == "where" { return tok_where(); }
+    if word == "comptime" { return tok_comptime(); }
+    if word == "async" { return tok_async(); }
+    if word == "await" { return tok_await(); }
+    if word == "true" { return tok_true(); }
+    if word == "false" { return tok_false(); }
+    if word == "null" { return tok_null(); }
+    if word == "_" { return tok_underscore(); }
+    return tok_ident();
+}
+
+func lex_is_num_suffix(s: string) -> bool {
+    return s == "i8" || s == "u8" || s == "i16" || s == "u16"
+        || s == "i32" || s == "u32" || s == "i64" || s == "u64"
+        || s == "i128" || s == "u128" || s == "isize" || s == "usize"
+        || s == "f32" || s == "f64";
+}
+
+// ==============================================================================
+// SECTION 4: Scanner State & Core Lexer Engine
+// ==============================================================================
+
+class LexerState {
+    src: string,
+    len: int,
+    pos: int,
+    line: int,
+    col: int,
+    tokens: list,
+    trivia: list,
+    interner: StringInterner,
+    diagnostics: list
+}
+
+func lexer_state_new(src: string) -> LexerState {
+    return new LexerState(src, string_length(src), 0, 1, 1, list_new(), list_new(), interner_new(), list_new());
+}
+
+func lex_cur(st: LexerState) -> int {
+    if st.pos >= st.len {
+        return 0 - 1;
+    }
+    return string_char_at(st.src, st.pos);
+}
+
+func lex_peek(st: LexerState, ahead: int) -> int {
+    let idx = st.pos + ahead;
+    if idx >= st.len {
+        return 0 - 1;
+    }
+    return string_char_at(st.src, idx);
+}
+
+func lex_advance(st: LexerState) -> int {
+    if st.pos >= st.len {
+        return 0 - 1;
+    }
+    let ch = string_char_at(st.src, st.pos);
+    st.pos = st.pos + 1;
+    if ch == 10 { // '\n'
+        st.line = st.line + 1;
+        st.col = 1;
+    } else {
+        st.col = st.col + 1;
+    }
+    return ch;
+}
+
+func lex_push_trivia(st: LexerState, kind: int, start_pos: int, start_line: int, start_col: int) {
+    let txt = string_substring(st.src, start_pos, st.pos);
+    list_push(st.trivia, new LexTrivia(kind, start_pos, st.pos, start_line, start_col, txt));
+}
+
+func lex_emit_token(st: LexerState, kind: int, lexeme: string, start_pos: int, start_line: int, start_col: int, tr_start: int, tr_count: int) {
+    let sym_id = intern_str(st.interner, lexeme);
+    list_push(st.tokens, new LexToken(kind, sym_id, lexeme, start_pos, st.pos, start_line, start_col, tr_start, tr_count));
+}
+
+func lex_collect_trivia(st: LexerState) {
+    let scanning = true;
+    while scanning && st.pos < st.len {
+        let c = lex_cur(st);
+        if lex_is_horiz_ws(c) {
+            let sp = st.pos;
+            let sl = st.line;
+            let sc = st.col;
+            while st.pos < st.len && lex_is_horiz_ws(lex_cur(st)) {
+                lex_advance(st);
+            }
+            lex_push_trivia(st, trivia_whitespace(), sp, sl, sc);
+        } else if c == 10 { // '\n'
+            let sp = st.pos;
+            let sl = st.line;
+            let sc = st.col;
+            lex_advance(st);
+            lex_push_trivia(st, trivia_newline(), sp, sl, sc);
+        } else if c == 47 && lex_peek(st, 1) == 47 { // '//'
+            let sp = st.pos;
+            let sl = st.line;
+            let sc = st.col;
+            while st.pos < st.len && lex_cur(st) != 10 {
+                lex_advance(st);
+            }
+            lex_push_trivia(st, trivia_line_comment(), sp, sl, sc);
+        } else if c == 47 && lex_peek(st, 1) == 42 { // '/*'
+            let sp = st.pos;
+            let sl = st.line;
+            let sc = st.col;
+            lex_advance(st);
+            lex_advance(st);
+            let closed = false;
+            while st.pos < st.len && !closed {
+                if lex_cur(st) == 42 && lex_peek(st, 1) == 47 {
+                    lex_advance(st);
+                    lex_advance(st);
+                    closed = true;
+                } else {
+                    lex_advance(st);
+                }
+            }
+            if !closed {
+                list_push(st.diagnostics, new LexDiagnostic(sl, sc, sp, "Unterminated block comment"));
+            }
+            lex_push_trivia(st, trivia_block_comment(), sp, sl, sc);
+        } else {
+            scanning = false;
+        }
+    }
+}
+
+func lex_scan_number(st: LexerState, start_pos: int, start_line: int, start_col: int, tr_start: int, tr_count: int) {
+    let seen_dot = false;
+    let scanning = true;
+    while scanning && st.pos < st.len {
+        let c = lex_cur(st);
+        if lex_is_digit(c) {
+            lex_advance(st);
+        } else if c == 46 && !seen_dot && lex_is_digit(lex_peek(st, 1)) {
+            seen_dot = true;
+            lex_advance(st);
+        } else {
+            scanning = false;
+        }
+    }
+    // Optional integer/float suffix (i8..u128, isize, usize, f32, f64)
+    let c2 = lex_cur(st);
+    if c2 == 105 || c2 == 117 || c2 == 102 { // 'i', 'u', 'f'
+        let suf_start = st.pos;
+        let scan_end = st.pos;
+        while scan_end < st.len && lex_is_alnum(string_char_at(st.src, scan_end)) {
+            scan_end = scan_end + 1;
+        }
+        let suf = string_substring(st.src, suf_start, scan_end);
+        if lex_is_num_suffix(suf) {
+            let k = suf_start;
+            while k < scan_end {
+                lex_advance(st);
+                k = k + 1;
+            }
+        }
+    }
+    let lexeme = string_substring(st.src, start_pos, st.pos);
+    lex_emit_token(st, tok_number(), lexeme, start_pos, start_line, start_col, tr_start, tr_count);
+}
+
+func lex_scan_string(st: LexerState, quote: int, kind: int, start_pos: int, start_line: int, start_col: int, tr_start: int, tr_count: int) {
+    lex_advance(st); // skip opening quote
+    let content_start = st.pos;
+    let closed = false;
+    let scanning = true;
+    while st.pos < st.len && !closed && scanning {
+        let c = lex_cur(st);
+        if c == quote {
+            let raw_text = string_substring(st.src, content_start, st.pos);
+            lex_advance(st); // skip closing quote
+            lex_emit_token(st, kind, raw_text, start_pos, start_line, start_col, tr_start, tr_count);
+            closed = true;
+        } else if c == 92 { // '\\'
+            lex_advance(st);
+            if st.pos < st.len {
+                lex_advance(st);
+            }
+        } else if c == 10 && kind == tok_char() {
+            scanning = false;
+        } else {
+            lex_advance(st);
+        }
+    }
+    if !closed {
+        list_push(st.diagnostics, new LexDiagnostic(start_line, start_col, start_pos, "Unterminated literal"));
+        let raw_text = string_substring(st.src, content_start, st.pos);
+        lex_emit_token(st, tok_error(), raw_text, start_pos, start_line, start_col, tr_start, tr_count);
+    }
+}
+
+func lex_scan_ident_or_kw(st: LexerState, start_pos: int, start_line: int, start_col: int, tr_start: int, tr_count: int) {
+    while st.pos < st.len && lex_is_alnum(lex_cur(st)) {
+        lex_advance(st);
+    }
+    let word = string_substring(st.src, start_pos, st.pos);
+    // Special case: asm!
+    if word == "asm" && lex_cur(st) == 33 {
+        lex_advance(st);
+        lex_emit_token(st, tok_asm_bang(), "asm!", start_pos, start_line, start_col, tr_start, tr_count);
+        return;
+    }
+    let kind = lex_keyword_kind(word);
+    lex_emit_token(st, kind, word, start_pos, start_line, start_col, tr_start, tr_count);
+}
+
+func roze_lex(source: string) -> LexResult {
+    let st = lexer_state_new(source);
+    while st.pos < st.len {
+        let tr_start = list_length(st.trivia);
+        lex_collect_trivia(st);
+        let tr_count = list_length(st.trivia) - tr_start;
+
+        if st.pos >= st.len {
+            lex_emit_token(st, tok_eof(), "", st.pos, st.line, st.col, tr_start, tr_count);
+            return new LexResult(
+                st.tokens, st.trivia, st.interner, st.diagnostics,
+                list_length(st.tokens), list_length(st.trivia), st.len, st.line
+            );
+        }
+
+        let sp = st.pos;
+        let sl = st.line;
+        let sc = st.col;
+        let c = lex_cur(st);
+
+        if lex_is_digit(c) {
+            lex_scan_number(st, sp, sl, sc, tr_start, tr_count);
+        } else if lex_is_alpha(c) {
+            lex_scan_ident_or_kw(st, sp, sl, sc, tr_start, tr_count);
+        } else if c == 34 { // '"'
+            lex_scan_string(st, 34, tok_string(), sp, sl, sc, tr_start, tr_count);
+        } else if c == 39 { // '\''
+            lex_scan_string(st, 39, tok_char(), sp, sl, sc, tr_start, tr_count);
+        } else if c == 43 { lex_advance(st); lex_emit_token(st, tok_plus(), "+", sp, sl, sc, tr_start, tr_count); }
+        else if c == 45 {
+            lex_advance(st);
+            if lex_cur(st) == 62 { lex_advance(st); lex_emit_token(st, tok_arrow(), "->", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_minus(), "-", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 42 { lex_advance(st); lex_emit_token(st, tok_star(), "*", sp, sl, sc, tr_start, tr_count); }
+        else if c == 47 { lex_advance(st); lex_emit_token(st, tok_slash(), "/", sp, sl, sc, tr_start, tr_count); }
+        else if c == 37 { lex_advance(st); lex_emit_token(st, tok_percent(), "%", sp, sl, sc, tr_start, tr_count); }
+        else if c == 61 {
+            lex_advance(st);
+            if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_eq_eq(), "==", sp, sl, sc, tr_start, tr_count); }
+            else if lex_cur(st) == 62 { lex_advance(st); lex_emit_token(st, tok_fat_arrow(), "=>", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_equals(), "=", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 33 {
+            lex_advance(st);
+            if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_not_eq(), "!=", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_not(), "!", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 60 {
+            lex_advance(st);
+            if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_le(), "<=", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_lt(), "<", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 62 {
+            lex_advance(st);
+            if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_ge(), ">=", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_gt(), ">", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 38 {
+            lex_advance(st);
+            if lex_cur(st) == 38 { lex_advance(st); lex_emit_token(st, tok_and(), "&&", sp, sl, sc, tr_start, tr_count); }
+            else {
+                list_push(st.diagnostics, new LexDiagnostic(sl, sc, sp, "Unexpected '&' (expected '&&')"));
+                lex_emit_token(st, tok_error(), "&", sp, sl, sc, tr_start, tr_count);
+            }
+        } else if c == 124 {
+            lex_advance(st);
+            if lex_cur(st) == 124 { lex_advance(st); lex_emit_token(st, tok_or(), "||", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_pipe(), "|", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 63 { lex_advance(st); lex_emit_token(st, tok_question(), "?", sp, sl, sc, tr_start, tr_count); }
+        else if c == 40 { lex_advance(st); lex_emit_token(st, tok_lparen(), "(", sp, sl, sc, tr_start, tr_count); }
+        else if c == 41 { lex_advance(st); lex_emit_token(st, tok_rparen(), ")", sp, sl, sc, tr_start, tr_count); }
+        else if c == 123 { lex_advance(st); lex_emit_token(st, tok_lbrace(), "{", sp, sl, sc, tr_start, tr_count); }
+        else if c == 125 { lex_advance(st); lex_emit_token(st, tok_rbrace(), "}", sp, sl, sc, tr_start, tr_count); }
+        else if c == 91 { lex_advance(st); lex_emit_token(st, tok_lbracket(), "[", sp, sl, sc, tr_start, tr_count); }
+        else if c == 93 { lex_advance(st); lex_emit_token(st, tok_rbracket(), "]", sp, sl, sc, tr_start, tr_count); }
+        else if c == 44 { lex_advance(st); lex_emit_token(st, tok_comma(), ",", sp, sl, sc, tr_start, tr_count); }
+        else if c == 59 { lex_advance(st); lex_emit_token(st, tok_semicolon(), ";", sp, sl, sc, tr_start, tr_count); }
+        else if c == 64 { lex_advance(st); lex_emit_token(st, tok_at(), "@", sp, sl, sc, tr_start, tr_count); }
+        else if c == 35 { lex_advance(st); lex_emit_token(st, tok_hash(), "#", sp, sl, sc, tr_start, tr_count); }
+        else if c == 58 {
+            lex_advance(st);
+            if lex_cur(st) == 58 { lex_advance(st); lex_emit_token(st, tok_colon_colon(), "::", sp, sl, sc, tr_start, tr_count); }
+            else { lex_emit_token(st, tok_colon(), ":", sp, sl, sc, tr_start, tr_count); }
+        } else if c == 46 {
+            lex_advance(st);
+            if lex_cur(st) == 46 {
+                lex_advance(st);
+                if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_dot_dot_eq(), "..=", sp, sl, sc, tr_start, tr_count); }
+                else { lex_emit_token(st, tok_dot_dot(), "..", sp, sl, sc, tr_start, tr_count); }
+            } else {
+                lex_emit_token(st, tok_dot(), ".", sp, sl, sc, tr_start, tr_count);
+            }
+        } else {
+            let bad = string_substring(st.src, sp, sp + 1);
+            lex_advance(st);
+            list_push(st.diagnostics, new LexDiagnostic(sl, sc, sp, "Unexpected character: " + bad));
+            lex_emit_token(st, tok_error(), bad, sp, sl, sc, tr_start, tr_count);
+        }
+    }
+
+    lex_emit_token(st, tok_eof(), "", st.pos, st.line, st.col, list_length(st.trivia), 0);
+    return new LexResult(
+        st.tokens, st.trivia, st.interner, st.diagnostics,
+        list_length(st.tokens), list_length(st.trivia), st.len, st.line
+    );
+}
+
+func lex_count_kind(res: LexResult, kind: int) -> int {
+    let count = 0;
+    let i = 0;
+    let n = list_length(res.tokens);
+    while i < n {
+        let t: LexToken = list_get(res.tokens, i);
+        if t.kind == kind {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+func lex_token_summary(t: LexToken) -> string {
+    return tok_kind_name(t.kind) + "('" + t.lexeme + "')@" + to_string(t.line) + ":" + to_string(t.column);
+}

@@ -6311,6 +6311,22 @@ fn native_spr28_gate_g7_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr29_selfhost_lexer_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr29_selfhost_lexer.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr29_selfhost_lexer.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr29_selfhost_lexer_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Keywords, operators, delimiters, asm! & positions verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Numbers, suffixes, ranges, literals & trivia verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: String intern pool & error recovery diagnostics verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-29-T01 SELF-HOSTED PURE ROZE LEXER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

@@ -3221,6 +3221,17 @@ fn spr28_gate_g7_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr29_selfhost_lexer_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr29_selfhost_lexer.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Keywords, operators, delimiters, asm! & positions verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Numbers, suffixes, ranges, literals & trivia verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: String intern pool & error recovery diagnostics verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-29-T01 SELF-HOSTED PURE ROZE LEXER COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

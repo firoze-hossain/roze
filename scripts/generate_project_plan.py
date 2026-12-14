@@ -604,7 +604,7 @@ s1_rows = [
     [
         ("SPR-29-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 29 (W57-W58)", 21), "Self-Hosting Frontend", "Stage 1: Self-Hosted Lexer & Tokenizer in Pure Roze",
         "Write pure Roze lexical analyzer scanning .roze source files. Zero native C/Rust dependencies. Emits token stream with position, trivia, and string intern pooling.",
-        "Rustc rustc_lexer in pure Rust", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "Rustc rustc_lexer in pure Rust", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-29-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 29 (W57-W58)", 21), "Self-Hosting Frontend", "Stage 2: Self-Hosted Pratt Parser & AST in Pure Roze",

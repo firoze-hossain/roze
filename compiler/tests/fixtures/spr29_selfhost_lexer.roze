@@ -1,0 +1,115 @@
+import "roze.compiler.lexer";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func test_suite_1_keywords_ops_and_positions() {
+    println("--- Suite 1: Keywords, Operators, Delimiters, asm! & Line:Col Spans ---");
+    let src = "func add(a: int, b: int) -> int {\n    let mut x = a + b;\n    asm!(\"nop\");\n    return x == 10 && x != 0 || x <= 20;\n}\n";
+    let res = roze_lex(src);
+
+    assert_eq_int(list_length(res.diagnostics), 0, "Zero lexical diagnostics on valid code");
+    assert_true(res.token_count > 25, "Token stream non-empty");
+
+    let t0: LexToken = list_get(res.tokens, 0);
+    assert_eq_int(t0.kind, tok_func(), "First token is func");
+    assert_eq_int(t0.line, 1, "func on line 1");
+    assert_eq_int(t0.column, 1, "func at col 1");
+
+    let t1: LexToken = list_get(res.tokens, 1);
+    assert_eq_int(t1.kind, tok_ident(), "Second token is identifier");
+    assert_eq_str(t1.lexeme, "add", "Identifier lexeme = add");
+    assert_eq_int(t1.column, 6, "add at col 6");
+
+    assert_eq_int(lex_count_kind(res, tok_arrow()), 1, "Single -> arrow");
+    assert_eq_int(lex_count_kind(res, tok_mut()), 1, "Single mut keyword");
+    assert_eq_int(lex_count_kind(res, tok_asm_bang()), 1, "Single asm! token");
+    assert_eq_int(lex_count_kind(res, tok_and()), 1, "Single && operator");
+    assert_eq_int(lex_count_kind(res, tok_or()), 1, "Single || operator");
+    assert_eq_int(lex_count_kind(res, tok_eq_eq()), 1, "Single == operator");
+    assert_eq_int(lex_count_kind(res, tok_not_eq()), 1, "Single != operator");
+    assert_eq_int(lex_count_kind(res, tok_le()), 1, "Single <= operator");
+
+    let last: LexToken = list_get(res.tokens, res.token_count - 1);
+    assert_eq_int(last.kind, tok_eof(), "Stream ends with EOF");
+
+    println("SUITE 1 PASSED: Keywords, operators, delimiters, asm! & positions verified.");
+}
+
+func test_suite_2_literals_ranges_and_trivia() {
+    println("--- Suite 2: Numbers, Suffixes, Range Ops, Strings, Chars & Trivia ---");
+    let src = "// header comment\n/* block */\n0..10 ..= 3.14f64 42i32 100usize \"hi\" 'z' std::io\n";
+    let res = roze_lex(src);
+
+    assert_eq_int(list_length(res.diagnostics), 0, "Zero diagnostics on literal/trivia code");
+    assert_eq_int(lex_count_kind(res, tok_number()), 5, "5 numeric literals (0, 10, 3.14f64, 42i32, 100usize)");
+    assert_eq_int(lex_count_kind(res, tok_dot_dot()), 1, "0..10 emitted DotDot (..)");
+    assert_eq_int(lex_count_kind(res, tok_dot_dot_eq()), 1, "..= emitted DotDotEquals");
+    assert_eq_int(lex_count_kind(res, tok_string()), 1, "String literal tokenized");
+    assert_eq_int(lex_count_kind(res, tok_char()), 1, "Char literal tokenized");
+    assert_eq_int(lex_count_kind(res, tok_colon_colon()), 1, ":: path separator tokenized");
+
+    // Verify first token is 0 on line 3 with leading trivia containing comments
+    let first_num: LexToken = list_get(res.tokens, 0);
+    assert_eq_str(first_num.lexeme, "0", "First token lexeme = '0'");
+    assert_eq_int(first_num.line, 3, "First token on line 3 after 2 comment lines");
+    assert_true(first_num.leading_trivia_count >= 4, "Leading trivia captured comments & newlines");
+
+    let tr0: LexTrivia = list_get(res.trivia, 0);
+    assert_eq_int(tr0.kind, trivia_line_comment(), "First trivia is line comment");
+    let tr2: LexTrivia = list_get(res.trivia, 2);
+    assert_eq_int(tr2.kind, trivia_block_comment(), "Third trivia is block comment");
+
+    println("SUITE 2 PASSED: Numbers, suffixes, ranges, literals & trivia verified.");
+}
+
+func test_suite_3_intern_pool_and_error_recovery() {
+    println("--- Suite 3: String Intern Pool Deduplication & Error Recovery ---");
+    let src = "alpha alpha alpha beta beta";
+    let res = roze_lex(src);
+
+    let t0: LexToken = list_get(res.tokens, 0);
+    let t1: LexToken = list_get(res.tokens, 1);
+    let t2: LexToken = list_get(res.tokens, 2);
+    let t3: LexToken = list_get(res.tokens, 3);
+    let t4: LexToken = list_get(res.tokens, 4);
+
+    assert_eq_int(t0.symbol_id, t1.symbol_id, "Repeated 'alpha' shares symbol ID");
+    assert_eq_int(t1.symbol_id, t2.symbol_id, "Third 'alpha' shares symbol ID");
+    assert_eq_int(t3.symbol_id, t4.symbol_id, "Repeated 'beta' shares symbol ID");
+    assert_true(t0.symbol_id != t3.symbol_id, "'alpha' and 'beta' have distinct symbol IDs");
+    assert_eq_str(intern_resolve(res.interner, t0.symbol_id), "alpha", "Interner resolves alpha");
+    assert_eq_str(intern_resolve(res.interner, t3.symbol_id), "beta", "Interner resolves beta");
+    assert_true(res.interner.dedup_hits >= 3, "At least 3 intern pool dedup hits");
+
+    // Error recovery: invalid '&' and unterminated string
+    let bad = "let x = & \"unterminated";
+    let bad_res = roze_lex(bad);
+    assert_true(list_length(bad_res.diagnostics) >= 2, "Diagnostics reported for '&' and unterminated string");
+    let last_bad: LexToken = list_get(bad_res.tokens, bad_res.token_count - 1);
+    assert_eq_int(last_bad.kind, tok_eof(), "Lexer recovered and emitted EOF");
+
+    println("SUITE 3 PASSED: String intern pool & error recovery diagnostics verified.");
+}
+
+func main() {
+    test_suite_1_keywords_ops_and_positions();
+    test_suite_2_literals_ranges_and_trivia();
+    test_suite_3_intern_pool_and_error_recovery();
+    println("ALL 3 SUITES PASSED: SPR-29-T01 SELF-HOSTED PURE ROZE LEXER COMPLETE!");
+}

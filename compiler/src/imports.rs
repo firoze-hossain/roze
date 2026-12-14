@@ -204,6 +204,9 @@ const POLARS_DATA_DISPLAY_NAME: &str = "roze-data (built-in)";
 const WEBSEC_SOURCE: &str = include_str!("../../stdlib/src/websec.roze");
 const WEBSEC_DISPLAY_NAME: &str = "websec (built-in)";
 
+const SELFHOST_LEXER_SOURCE: &str = include_str!("../../stdlib/src/selfhost_lexer.roze");
+const SELFHOST_LEXER_DISPLAY_NAME: &str = "selfhost_lexer (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -526,6 +529,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "crypto" => Some("crypto.roze"),
                 "storage_wal" | "wal" | "storage" => Some("storage_wal.roze"),
                 "storage_buffer_pool" | "buffer_pool" | "lru_k" => Some("storage_buffer_pool.roze"),
+                "selfhost_lexer" | "rustc_lexer" => Some("selfhost_lexer.roze"),
                 _ => None,
             };
             if let Some(sf) = stdlib_file {
@@ -745,6 +749,10 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
     if path == "roze-os" || path == "roze-os.kernel" || path == "roze-os::kernel" || path == "roze::os" || path == "roze::os::kernel"
         || path == "roze.os" || path == "roze.os.kernel" || path == "os.kernel" || path == "os::kernel" || path == "roze_os" || path == "roze_os_kernel" || path == "os_kernel" || path == "rozeos" {
         return Ok((OS_KERNEL_SOURCE.to_string(), OS_KERNEL_DISPLAY_NAME.to_string()));
+    }
+    if path == "roze.compiler.lexer" || path == "roze-compiler.lexer" || path == "roze::compiler::lexer"
+        || path == "selfhost.lexer" || path == "selfhost_lexer" || path == "rustc_lexer" || path == "roze_lexer" {
+        return Ok((SELFHOST_LEXER_SOURCE.to_string(), SELFHOST_LEXER_DISPLAY_NAME.to_string()));
     }
     if path == "orm" || path == "roze::orm" || path == "roze.orm" || path == "roze-orm" || path == "roze_orm"
         || path == "sql_orm" || path == "jpa" || path == "diesel" || path == "seaorm" {

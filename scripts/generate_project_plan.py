@@ -609,7 +609,7 @@ s1_rows = [
     [
         ("SPR-29-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 29 (W57-W58)", 21), "Self-Hosting Frontend", "Stage 2: Self-Hosted Pratt Parser & AST in Pure Roze",
         "Pratt operator precedence recursive-descent parser written completely in Roze. Constructs full AST hierarchy with error recovery and syntax diagnostics.",
-        "OpenJDK javac / rustc_parse", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "OpenJDK javac / rustc_parse", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-29-T03", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 29 (W57-W58)", 21), "Self-Hosting Semantic", "Stage 3: Type Checker, Trait Solver & Borrow Checker",

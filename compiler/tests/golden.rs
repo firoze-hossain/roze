@@ -3232,6 +3232,17 @@ fn spr29_selfhost_lexer_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr29_selfhost_parser_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr29_selfhost_parser.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: Pratt precedence, associativity & postfix chains verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: Full declarations & statements AST verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Panic-mode error recovery & diagnostics verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-29-T02 SELF-HOSTED PRATT PARSER & AST COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

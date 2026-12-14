@@ -1,0 +1,103 @@
+import "roze.compiler.parser";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func assert_eq_str(a: string, b: string, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got '" + a + "', expected '" + b + "')");
+    }
+}
+
+func first_stmt_expr_sexpr(src: string) -> string {
+    let res = roze_parse_source(src);
+    let stmt: AstNode = list_get(res.program.children, 0);
+    let expr: AstNode = list_get(stmt.children, 0);
+    return ast_dump_sexpr(expr);
+}
+
+func test_suite_1_pratt_precedence_and_postfix() {
+    println("--- Suite 1: Pratt Operator Precedence, Associativity & Postfix Chains ---");
+    assert_eq_str(first_stmt_expr_sexpr("1 + 2 * 3;"), "(+ 1 (* 2 3))", "Multiplication binds tighter than addition");
+    assert_eq_str(first_stmt_expr_sexpr("(1 + 2) * 3;"), "(* (+ 1 2) 3)", "Parentheses override precedence");
+    assert_eq_str(first_stmt_expr_sexpr("a = b = 5;"), "(= a (= b 5))", "Assignment is right-associative");
+    assert_eq_str(
+        first_stmt_expr_sexpr("-x + y * z == 0 && !flag;"),
+        "(&& (== (+ (- x) (* y z)) 0) (! flag))",
+        "Complex unary/arithmetic/equality/logical precedence"
+    );
+    assert_eq_str(
+        first_stmt_expr_sexpr("obj.items[i].len();"),
+        "(call (. (index (. obj items) i) len))",
+        "Chained postfix member, index & call"
+    );
+    println("SUITE 1 PASSED: Pratt precedence, associativity & postfix chains verified.");
+}
+
+func test_suite_2_full_declarations_and_statements() {
+    println("--- Suite 2: Full Declarations & Statements AST Construction ---");
+    let src = "import \"std/io\";\n";
+    src = src + "class Point { x: int, y: int }\n";
+    src = src + "func sum_to(n: int) -> int {\n";
+    src = src + "    let mut acc: int = 0;\n";
+    src = src + "    let mut i: int = 0;\n";
+    src = src + "    while i < n {\n";
+    src = src + "        if i == 3 { acc = acc + 10; } else { acc = acc + i; }\n";
+    src = src + "        i = i + 1;\n";
+    src = src + "    }\n";
+    src = src + "    return acc;\n";
+    src = src + "}\n";
+
+    let res = roze_parse_source(src);
+    assert_eq_int(list_length(res.diagnostics), 0, "Zero syntax diagnostics on valid program");
+    assert_eq_int(res.statement_count, 3, "3 top-level declarations (import, class, func)");
+
+    let imp_node: AstNode = list_get(res.program.children, 0);
+    assert_eq_int(imp_node.kind, ast_stmt_import(), "Node 0 is import");
+    assert_eq_str(imp_node.name, "std/io", "Import path = std/io");
+
+    let cls_node: AstNode = list_get(res.program.children, 1);
+    assert_eq_int(cls_node.kind, ast_stmt_class(), "Node 1 is class");
+    assert_eq_str(cls_node.name, "Point", "Class name = Point");
+    assert_eq_int(list_length(cls_node.children), 2, "Point has 2 fields");
+
+    let fn_node: AstNode = list_get(res.program.children, 2);
+    assert_eq_int(fn_node.kind, ast_stmt_func(), "Node 2 is func");
+    assert_eq_str(fn_node.name, "sum_to", "Func name = sum_to");
+    assert_eq_str(fn_node.type_name, "int", "Return type = int");
+    assert_eq_int(list_length(fn_node.children), 2, "Func has 1 param + 1 body block");
+
+    println("SUITE 2 PASSED: Full declarations & statements AST verified.");
+}
+
+func test_suite_3_error_recovery_and_diagnostics() {
+    println("--- Suite 3: Panic-Mode Error Recovery & Multi-Error Diagnostics ---");
+    let broken = "let a = 1 + ;\n";
+    broken = broken + "let b = (2 + 3;\n";
+    broken = broken + "func recovered() -> int { return 42; }\n";
+
+    let res = roze_parse_source(broken);
+    assert_true(list_length(res.diagnostics) >= 2, "Reported diagnostics for both syntax errors");
+
+    let last_stmt: AstNode = list_get(res.program.children, res.statement_count - 1);
+    assert_eq_int(last_stmt.kind, ast_stmt_func(), "Recovered and parsed trailing function");
+    assert_eq_str(last_stmt.name, "recovered", "Trailing function name = recovered");
+
+    println("SUITE 3 PASSED: Panic-mode error recovery & diagnostics verified.");
+}
+
+func main() {
+    test_suite_1_pratt_precedence_and_postfix();
+    test_suite_2_full_declarations_and_statements();
+    test_suite_3_error_recovery_and_diagnostics();
+    println("ALL 3 SUITES PASSED: SPR-29-T02 SELF-HOSTED PRATT PARSER & AST COMPLETE!");
+}

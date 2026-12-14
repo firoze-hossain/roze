@@ -1,0 +1,538 @@
+// ==============================================================================
+// 🌹 Roze Self-Hosted Compiler — Stage 2: Pratt Parser & AST in Pure Roze
+// ==============================================================================
+// Zero native C/Rust dependencies. Built on Stage 1 (roze.compiler.lexer).
+// Implements Pratt operator-precedence expression parsing, recursive-descent
+// statement/declaration parsing, panic-mode error recovery, and S-expr AST dump.
+// ==============================================================================
+
+import "roze.compiler.lexer";
+
+// --- AST Expression Kinds (1..16) ---
+func ast_expr_number() -> int { return 1; }
+func ast_expr_string() -> int { return 2; }
+func ast_expr_char() -> int { return 3; }
+func ast_expr_bool() -> int { return 4; }
+func ast_expr_null() -> int { return 5; }
+func ast_expr_ident() -> int { return 6; }
+func ast_expr_binary() -> int { return 7; }
+func ast_expr_unary() -> int { return 8; }
+func ast_expr_call() -> int { return 9; }
+func ast_expr_member() -> int { return 10; }
+func ast_expr_index() -> int { return 11; }
+func ast_expr_assign() -> int { return 12; }
+func ast_expr_new() -> int { return 13; }
+func ast_expr_range() -> int { return 14; }
+func ast_expr_error() -> int { return 15; }
+
+// --- AST Statement / Declaration Kinds (20..32) ---
+func ast_program() -> int { return 20; }
+func ast_stmt_import() -> int { return 21; }
+func ast_stmt_func() -> int { return 22; }
+func ast_stmt_param() -> int { return 23; }
+func ast_stmt_class() -> int { return 24; }
+func ast_stmt_field() -> int { return 25; }
+func ast_stmt_let() -> int { return 26; }
+func ast_stmt_return() -> int { return 27; }
+func ast_stmt_if() -> int { return 28; }
+func ast_stmt_while() -> int { return 29; }
+func ast_stmt_block() -> int { return 30; }
+func ast_stmt_expr() -> int { return 31; }
+func ast_stmt_error() -> int { return 32; }
+
+// --- Pratt Binding Powers (Precedence) ---
+func prec_none() -> int { return 0; }
+func prec_assign() -> int { return 10; }
+func prec_range() -> int { return 15; }
+func prec_or() -> int { return 20; }
+func prec_and() -> int { return 30; }
+func prec_equality() -> int { return 40; }
+func prec_compare() -> int { return 50; }
+func prec_term() -> int { return 60; }
+func prec_factor() -> int { return 70; }
+func prec_unary() -> int { return 80; }
+func prec_postfix() -> int { return 90; }
+
+func infix_precedence(kind: int) -> int {
+    if kind == tok_equals() { return prec_assign(); }
+    if kind == tok_dot_dot() || kind == tok_dot_dot_eq() { return prec_range(); }
+    if kind == tok_or() { return prec_or(); }
+    if kind == tok_and() { return prec_and(); }
+    if kind == tok_eq_eq() || kind == tok_not_eq() { return prec_equality(); }
+    if kind == tok_lt() || kind == tok_le() || kind == tok_gt() || kind == tok_ge() { return prec_compare(); }
+    if kind == tok_plus() || kind == tok_minus() { return prec_term(); }
+    if kind == tok_star() || kind == tok_slash() || kind == tok_percent() { return prec_factor(); }
+    if kind == tok_lparen() || kind == tok_dot() || kind == tok_lbracket() { return prec_postfix(); }
+    return prec_none();
+}
+
+// ==============================================================================
+// SECTION 1: AST Nodes & Diagnostics
+// ==============================================================================
+
+class AstNode {
+    kind: int,
+    name: string,
+    op: string,
+    type_name: string,
+    is_mut: bool,
+    line: int,
+    column: int,
+    children: list // list of AstNode
+}
+
+func ast_node_new(kind: int, name: string, op: string, type_name: string, is_mut: bool, line: int, col: int) -> AstNode {
+    return new AstNode(kind, name, op, type_name, is_mut, line, col, list_new());
+}
+
+func ast_add_child(parent: AstNode, child: AstNode) {
+    list_push(parent.children, child);
+}
+
+class ParseDiagnostic {
+    line: int,
+    column: int,
+    message: string
+}
+
+class ParseResult {
+    program: AstNode,
+    diagnostics: list, // list of ParseDiagnostic
+    node_count: int,
+    statement_count: int
+}
+
+// ==============================================================================
+// SECTION 2: Parser Cursor & Error Recovery
+// ==============================================================================
+
+class ParserState {
+    tokens: list,      // list of LexToken
+    pos: int,
+    len: int,
+    diagnostics: list, // list of ParseDiagnostic
+    node_count: int
+}
+
+func parser_state_new(tokens: list) -> ParserState {
+    return new ParserState(tokens, 0, list_length(tokens), list_new(), 0);
+}
+
+func parse_cur(p: ParserState) -> LexToken {
+    if p.pos >= p.len {
+        return new LexToken(tok_eof(), 0, "", 0, 0, 0, 0, 0, 0);
+    }
+    let t: LexToken = list_get(p.tokens, p.pos);
+    return t;
+}
+
+func parse_advance(p: ParserState) -> LexToken {
+    let t = parse_cur(p);
+    if p.pos < p.len {
+        p.pos = p.pos + 1;
+    }
+    return t;
+}
+
+func parse_check(p: ParserState, kind: int) -> bool {
+    return parse_cur(p).kind == kind;
+}
+
+func parse_match(p: ParserState, kind: int) -> bool {
+    if parse_check(p, kind) {
+        parse_advance(p);
+        return true;
+    }
+    return false;
+}
+
+func parse_error(p: ParserState, tok: LexToken, msg: string) {
+    list_push(p.diagnostics, new ParseDiagnostic(tok.line, tok.column, msg));
+}
+
+func parse_expect(p: ParserState, kind: int, msg: string) -> LexToken {
+    let tok = parse_cur(p);
+    if tok.kind == kind {
+        return parse_advance(p);
+    }
+    parse_error(p, tok, msg + " (got " + tok_kind_name(tok.kind) + ")");
+    return tok;
+}
+
+func parse_sync_to_boundary(p: ParserState) {
+    while !parse_check(p, tok_eof()) {
+        let k = parse_cur(p).kind;
+        if k == tok_semicolon() {
+            parse_advance(p);
+            return;
+        }
+        if k == tok_rbrace() || k == tok_func() || k == tok_class()
+            || k == tok_let() || k == tok_return() || k == tok_if()
+            || k == tok_while() || k == tok_import() {
+            return;
+        }
+        parse_advance(p);
+    }
+}
+
+func parse_make_node(p: ParserState, kind: int, name: string, op: string, type_name: string, is_mut: bool, tok: LexToken) -> AstNode {
+    p.node_count = p.node_count + 1;
+    return ast_node_new(kind, name, op, type_name, is_mut, tok.line, tok.column);
+}
+
+// ==============================================================================
+// SECTION 3: Pratt Expression Parser
+// ==============================================================================
+
+func parse_prefix(p: ParserState) -> AstNode {
+    let tok = parse_cur(p);
+    let k = tok.kind;
+
+    if k == tok_number() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_number(), tok.lexeme, "", "", false, tok);
+    }
+    if k == tok_string() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_string(), tok.lexeme, "", "", false, tok);
+    }
+    if k == tok_char() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_char(), tok.lexeme, "", "", false, tok);
+    }
+    if k == tok_true() || k == tok_false() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_bool(), tok.lexeme, "", "", false, tok);
+    }
+    if k == tok_null() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_null(), "null", "", "", false, tok);
+    }
+    if k == tok_ident() || k == tok_this() {
+        parse_advance(p);
+        return parse_make_node(p, ast_expr_ident(), tok.lexeme, "", "", false, tok);
+    }
+    if k == tok_minus() || k == tok_not() {
+        parse_advance(p);
+        let operand = parse_expr(p, prec_unary());
+        let node = parse_make_node(p, ast_expr_unary(), "", tok.lexeme, "", false, tok);
+        ast_add_child(node, operand);
+        return node;
+    }
+    if k == tok_lparen() {
+        parse_advance(p);
+        let inner = parse_expr(p, prec_none());
+        parse_expect(p, tok_rparen(), "Expected ')' after grouped expression");
+        return inner;
+    }
+    if k == tok_new() {
+        parse_advance(p);
+        let cls_tok = parse_expect(p, tok_ident(), "Expected class name after 'new'");
+        let node = parse_make_node(p, ast_expr_new(), cls_tok.lexeme, "", "", false, tok);
+        if parse_match(p, tok_lparen()) {
+            while !parse_check(p, tok_rparen()) && !parse_check(p, tok_eof()) {
+                ast_add_child(node, parse_expr(p, prec_none()));
+                if !parse_match(p, tok_comma()) {
+                    if !parse_check(p, tok_rparen()) {
+                        parse_error(p, parse_cur(p), "Expected ',' or ')' in constructor arguments");
+                        return node;
+                    }
+                }
+            }
+            parse_expect(p, tok_rparen(), "Expected ')' after constructor arguments");
+        }
+        return node;
+    }
+
+    parse_error(p, tok, "Unexpected token in expression: " + tok_kind_name(k));
+    parse_advance(p);
+    return parse_make_node(p, ast_expr_error(), tok.lexeme, "", "", false, tok);
+}
+
+func parse_infix(p: ParserState, left: AstNode, op_tok: LexToken, prec: int) -> AstNode {
+    let k = op_tok.kind;
+
+    // Function call: left(arg0, arg1, ...)
+    if k == tok_lparen() {
+        let call_node = parse_make_node(p, ast_expr_call(), "", "(", "", false, op_tok);
+        ast_add_child(call_node, left);
+        while !parse_check(p, tok_rparen()) && !parse_check(p, tok_eof()) {
+            ast_add_child(call_node, parse_expr(p, prec_none()));
+            if !parse_match(p, tok_comma()) {
+                if !parse_check(p, tok_rparen()) {
+                    parse_error(p, parse_cur(p), "Expected ',' or ')' in call arguments");
+                    return call_node;
+                }
+            }
+        }
+        parse_expect(p, tok_rparen(), "Expected ')' after call arguments");
+        return call_node;
+    }
+
+    // Member access: left.field
+    if k == tok_dot() {
+        let field_tok = parse_expect(p, tok_ident(), "Expected field name after '.'");
+        let node = parse_make_node(p, ast_expr_member(), field_tok.lexeme, ".", "", false, op_tok);
+        ast_add_child(node, left);
+        return node;
+    }
+
+    // Indexing: left[expr]
+    if k == tok_lbracket() {
+        let idx_expr = parse_expr(p, prec_none());
+        parse_expect(p, tok_rbracket(), "Expected ']' after index expression");
+        let node = parse_make_node(p, ast_expr_index(), "", "[]", "", false, op_tok);
+        ast_add_child(node, left);
+        ast_add_child(node, idx_expr);
+        return node;
+    }
+
+    // Right-associative assignment: left = right
+    if k == tok_equals() {
+        let right = parse_expr(p, prec - 1);
+        let node = parse_make_node(p, ast_expr_assign(), "", "=", "", false, op_tok);
+        ast_add_child(node, left);
+        ast_add_child(node, right);
+        return node;
+    }
+
+    // Range operator: left..right or left..=right
+    if k == tok_dot_dot() || k == tok_dot_dot_eq() {
+        let right = parse_expr(p, prec);
+        let node = parse_make_node(p, ast_expr_range(), "", op_tok.lexeme, "", false, op_tok);
+        ast_add_child(node, left);
+        ast_add_child(node, right);
+        return node;
+    }
+
+    // Standard left-associative binary operator
+    let right = parse_expr(p, prec);
+    let node = parse_make_node(p, ast_expr_binary(), "", op_tok.lexeme, "", false, op_tok);
+    ast_add_child(node, left);
+    ast_add_child(node, right);
+    return node;
+}
+
+func parse_expr(p: ParserState, min_prec: int) -> AstNode {
+    let left = parse_prefix(p);
+    let looping = true;
+    while looping && !parse_check(p, tok_eof()) {
+        let next_tok = parse_cur(p);
+        let next_prec = infix_precedence(next_tok.kind);
+        if next_prec > min_prec {
+            parse_advance(p);
+            left = parse_infix(p, left, next_tok, next_prec);
+        } else {
+            looping = false;
+        }
+    }
+    return left;
+}
+
+// ==============================================================================
+// SECTION 4: Recursive-Descent Statements & Declarations
+// ==============================================================================
+
+func parse_type_name(p: ParserState) -> string {
+    let tok = parse_expect(p, tok_ident(), "Expected type name");
+    return tok.lexeme;
+}
+
+func parse_block(p: ParserState) -> AstNode {
+    let brace = parse_expect(p, tok_lbrace(), "Expected '{'");
+    let blk = parse_make_node(p, ast_stmt_block(), "", "", "", false, brace);
+    while !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
+        ast_add_child(blk, parse_stmt(p));
+    }
+    parse_expect(p, tok_rbrace(), "Expected '}' to close block");
+    return blk;
+}
+
+func parse_stmt_import(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let path_tok = parse_expect(p, tok_string(), "Expected string import path");
+    parse_expect(p, tok_semicolon(), "Expected ';' after import");
+    return parse_make_node(p, ast_stmt_import(), path_tok.lexeme, "", "", false, kw);
+}
+
+func parse_stmt_let(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let is_mut = parse_match(p, tok_mut());
+    let name_tok = parse_expect(p, tok_ident(), "Expected variable name after 'let'");
+    let ty_name = "";
+    if parse_match(p, tok_colon()) {
+        ty_name = parse_type_name(p);
+    }
+    let node = parse_make_node(p, ast_stmt_let(), name_tok.lexeme, "", ty_name, is_mut, kw);
+    if parse_match(p, tok_equals()) {
+        ast_add_child(node, parse_expr(p, prec_none()));
+    }
+    parse_expect(p, tok_semicolon(), "Expected ';' after let statement");
+    return node;
+}
+
+func parse_stmt_return(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let node = parse_make_node(p, ast_stmt_return(), "", "", "", false, kw);
+    if !parse_check(p, tok_semicolon()) && !parse_check(p, tok_eof()) {
+        ast_add_child(node, parse_expr(p, prec_none()));
+    }
+    parse_expect(p, tok_semicolon(), "Expected ';' after return");
+    return node;
+}
+
+func parse_stmt_if(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let node = parse_make_node(p, ast_stmt_if(), "", "", "", false, kw);
+    ast_add_child(node, parse_expr(p, prec_none())); // child 0: condition
+    ast_add_child(node, parse_block(p));             // child 1: then branch
+    if parse_match(p, tok_else()) {
+        if parse_check(p, tok_if()) {
+            ast_add_child(node, parse_stmt_if(p));   // child 2: else-if
+        } else {
+            ast_add_child(node, parse_block(p));     // child 2: else block
+        }
+    }
+    return node;
+}
+
+func parse_stmt_while(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let node = parse_make_node(p, ast_stmt_while(), "", "", "", false, kw);
+    ast_add_child(node, parse_expr(p, prec_none())); // child 0: condition
+    ast_add_child(node, parse_block(p));             // child 1: body
+    return node;
+}
+
+func parse_decl_func(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let name_tok = parse_expect(p, tok_ident(), "Expected function name after 'func'");
+    parse_expect(p, tok_lparen(), "Expected '(' after function name");
+    let fn_node = parse_make_node(p, ast_stmt_func(), name_tok.lexeme, "", "void", false, kw);
+    while !parse_check(p, tok_rparen()) && !parse_check(p, tok_eof()) {
+        let p_tok = parse_expect(p, tok_ident(), "Expected parameter name");
+        let p_ty = "";
+        if parse_match(p, tok_colon()) {
+            p_ty = parse_type_name(p);
+        }
+        ast_add_child(fn_node, parse_make_node(p, ast_stmt_param(), p_tok.lexeme, "", p_ty, false, p_tok));
+        if !parse_match(p, tok_comma()) {
+            if !parse_check(p, tok_rparen()) {
+                parse_error(p, parse_cur(p), "Expected ',' or ')' in parameter list");
+                parse_sync_to_boundary(p);
+                return fn_node;
+            }
+        }
+    }
+    parse_expect(p, tok_rparen(), "Expected ')' after parameter list");
+    if parse_match(p, tok_arrow()) {
+        fn_node.type_name = parse_type_name(p);
+    }
+    ast_add_child(fn_node, parse_block(p));
+    return fn_node;
+}
+
+func parse_decl_class(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let name_tok = parse_expect(p, tok_ident(), "Expected class name after 'class'");
+    parse_expect(p, tok_lbrace(), "Expected '{' to open class body");
+    let cls_node = parse_make_node(p, ast_stmt_class(), name_tok.lexeme, "", "", false, kw);
+    while !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
+        let f_tok = parse_expect(p, tok_ident(), "Expected field name");
+        parse_expect(p, tok_colon(), "Expected ':' after field name");
+        let f_ty = parse_type_name(p);
+        ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+        parse_match(p, tok_comma());
+    }
+    parse_expect(p, tok_rbrace(), "Expected '}' to close class body");
+    return cls_node;
+}
+
+func parse_stmt(p: ParserState) -> AstNode {
+    let tok = parse_cur(p);
+    let k = tok.kind;
+    let diags_before = list_length(p.diagnostics);
+
+    let node: AstNode = null;
+    if k == tok_import() { node = parse_stmt_import(p); }
+    else if k == tok_func() { node = parse_decl_func(p); }
+    else if k == tok_class() { node = parse_decl_class(p); }
+    else if k == tok_let() { node = parse_stmt_let(p); }
+    else if k == tok_return() { node = parse_stmt_return(p); }
+    else if k == tok_if() { node = parse_stmt_if(p); }
+    else if k == tok_while() { node = parse_stmt_while(p); }
+    else if k == tok_lbrace() { node = parse_block(p); }
+    else {
+        let expr = parse_expr(p, prec_none());
+        parse_expect(p, tok_semicolon(), "Expected ';' after expression statement");
+        node = parse_make_node(p, ast_stmt_expr(), "", "", "", false, tok);
+        ast_add_child(node, expr);
+    }
+
+    if list_length(p.diagnostics) > diags_before {
+        parse_sync_to_boundary(p);
+    }
+    return node;
+}
+
+// ==============================================================================
+// SECTION 5: Public Entry Points & AST S-Expression Dumper
+// ==============================================================================
+
+func roze_parse_tokens(lex_res: LexResult) -> ParseResult {
+    let p = parser_state_new(lex_res.tokens);
+    let eof_tok = parse_cur(p);
+    let prog = parse_make_node(p, ast_program(), "program", "", "", false, eof_tok);
+    while !parse_check(p, tok_eof()) {
+        ast_add_child(prog, parse_stmt(p));
+    }
+    return new ParseResult(prog, p.diagnostics, p.node_count, list_length(prog.children));
+}
+
+func roze_parse_source(source: string) -> ParseResult {
+    let lex_res = roze_lex(source);
+    return roze_parse_tokens(lex_res);
+}
+
+func ast_dump_sexpr(node: AstNode) -> string {
+    let k = node.kind;
+    if k == ast_expr_number() || k == ast_expr_ident() || k == ast_expr_bool() || k == ast_expr_null() {
+        return node.name;
+    }
+    if k == ast_expr_string() {
+        return "\"" + node.name + "\"";
+    }
+    if k == ast_expr_unary() {
+        let opd: AstNode = list_get(node.children, 0);
+        return "(" + node.op + " " + ast_dump_sexpr(opd) + ")";
+    }
+    if k == ast_expr_binary() || k == ast_expr_assign() || k == ast_expr_range() {
+        let l: AstNode = list_get(node.children, 0);
+        let r: AstNode = list_get(node.children, 1);
+        return "(" + node.op + " " + ast_dump_sexpr(l) + " " + ast_dump_sexpr(r) + ")";
+    }
+    if k == ast_expr_member() {
+        let obj: AstNode = list_get(node.children, 0);
+        return "(. " + ast_dump_sexpr(obj) + " " + node.name + ")";
+    }
+    if k == ast_expr_index() {
+        let obj: AstNode = list_get(node.children, 0);
+        let idx: AstNode = list_get(node.children, 1);
+        return "(index " + ast_dump_sexpr(obj) + " " + ast_dump_sexpr(idx) + ")";
+    }
+    if k == ast_expr_call() {
+        let out = "(call";
+        let i = 0;
+        let n = list_length(node.children);
+        while i < n {
+            let ch: AstNode = list_get(node.children, i);
+            out = out + " " + ast_dump_sexpr(ch);
+            i = i + 1;
+        }
+        return out + ")";
+    }
+    if k == ast_expr_new() {
+        return "(new " + node.name + ")";
+    }
+    return "<node:" + to_string(k) + ":" + node.name + ">";
+}

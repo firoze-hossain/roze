@@ -6432,6 +6432,19 @@ fn native_spr32_autonomous_binary_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr32_gate_g8_launch_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr32_gate_g8_launch.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr32_gate_g8_launch.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr32_gate_g8_launch_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE G8 PASSED: OFFICIAL ROZE UNIVERSAL PRODUCTION LAUNCH COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

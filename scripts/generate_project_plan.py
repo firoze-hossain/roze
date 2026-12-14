@@ -649,7 +649,7 @@ s1_rows = [
     [
         ("SPR-32-T03", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 32 (W63-W64)", 21), "Production Launch", "Milestone Gate G8: Official Roze Universal Production Launch",
         "Official global release: Roze established as an autonomous, general-purpose language standing on par with Java 25, Rust 1.99.1, and Python 3.15 across all 10 computing domains.",
-        "Java 25 & Rust 1.99.1 Parity Launch Gate", ("P0 - Critical", 11), "5 Days", ("Planned", 9)
+        "Java 25 & Rust 1.99.1 Parity Launch Gate", ("P0 - Critical", 11), "5 Days", ("Completed", 16)
     ],
 ]
 

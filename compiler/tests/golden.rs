@@ -3302,6 +3302,14 @@ fn spr32_autonomous_binary_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn spr32_gate_g8_launch_suite() {
+    let (stdout, stderr, ok) = run_fixture("spr32_gate_g8_launch.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("GATE G8 PASSED: OFFICIAL ROZE UNIVERSAL PRODUCTION LAUNCH COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

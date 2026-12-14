@@ -1,0 +1,134 @@
+import "roze.compiler.ssa";
+
+func assert_true(cond: bool, msg: string) {
+    if !cond {
+        println("ASSERTION FAILED: " + msg);
+    }
+}
+
+func assert_eq_int(a: int, b: int, msg: string) {
+    if a != b {
+        println("ASSERTION FAILED: " + msg + " (got " + to_string(a) + ", expected " + to_string(b) + ")");
+    }
+}
+
+func test_suite_1_sccp_folding_and_cfg_pruning() {
+    println("--- Suite 1: SCCP Constant Propagation & Unreachable Branch Pruning ---");
+    let f = ssa_func_new("const_branch");
+    let entry = ssa_add_block(f, "entry");
+    let bb_then = ssa_add_block(f, "then_bb");
+    let bb_else = ssa_add_block(f, "else_bb");
+
+    let c10 = ssa_new_reg(f);
+    let c20 = ssa_new_reg(f);
+    let sum = ssa_new_reg(f);
+    let c2 = ssa_new_reg(f);
+    let prod = ssa_new_reg(f);
+    let c100 = ssa_new_reg(f);
+    let cmp = ssa_new_reg(f);
+
+    ssa_emit(entry, ssa_instr_new(ir_const(), c10, 10, 0, -1));
+    ssa_emit(entry, ssa_instr_new(ir_const(), c20, 20, 0, -1));
+    ssa_emit(entry, ssa_instr_new(ir_add(), sum, c10, c20, -1));
+    ssa_emit(entry, ssa_instr_new(ir_const(), c2, 2, 0, -1));
+    ssa_emit(entry, ssa_instr_new(ir_mul(), prod, sum, c2, -1));
+    ssa_emit(entry, ssa_instr_new(ir_const(), c100, 100, 0, -1));
+    ssa_emit(entry, ssa_instr_new(ir_lt(), cmp, prod, c100, -1));
+    ssa_emit(entry, ssa_instr_new(ir_br_cond(), -1, cmp, bb_else.id, bb_then.id));
+
+    let r_then = ssa_new_reg(f);
+    ssa_emit(bb_then, ssa_instr_new(ir_const(), r_then, 1, 0, -1));
+    ssa_emit(bb_then, ssa_instr_new(ir_ret(), -1, r_then, 0, -1));
+
+    let r_else = ssa_new_reg(f);
+    ssa_emit(bb_else, ssa_instr_new(ir_const(), r_else, 0, 0, -1));
+    ssa_emit(bb_else, ssa_instr_new(ir_ret(), -1, r_else, 0, -1));
+
+    let folded = ssa_pass_sccp(f);
+    assert_eq_int(folded, 4, "SCCP folded add, mul, lt, and br_cond");
+    assert_true(bb_then.reachable, "then_bb remains reachable");
+    assert_true(!bb_else.reachable, "else_bb pruned as unreachable");
+
+    let prod_ins: SsaInstr = list_get(entry.instrs, 4);
+    assert_eq_int(prod_ins.op, ir_const(), "prod folded to const");
+    assert_eq_int(prod_ins.a, 60, "prod = (10 + 20) * 2 = 60");
+
+    let br_ins: SsaInstr = list_get(entry.instrs, 7);
+    assert_eq_int(br_ins.op, ir_br(), "br_cond folded to unconditional br");
+    assert_eq_int(br_ins.target_bb, bb_then.id, "br targets then_bb");
+
+    println("SUITE 1 PASSED: SCCP constant folding & CFG pruning verified.");
+}
+
+func test_suite_2_gvn_and_dce() {
+    println("--- Suite 2: GVN Commutative Value Numbering & Fixpoint DCE ---");
+    let f = ssa_func_new("gvn_dce");
+    let p0 = ssa_add_param(f);
+    let p1 = ssa_add_param(f);
+    let bb = ssa_add_block(f, "entry");
+
+    let t0 = ssa_new_reg(f);
+    let t1 = ssa_new_reg(f);
+    let t2 = ssa_new_reg(f);
+    let dead0 = ssa_new_reg(f);
+    let dead1 = ssa_new_reg(f);
+
+    ssa_emit(bb, ssa_instr_new(ir_add(), t0, p0, p1, -1));
+    ssa_emit(bb, ssa_instr_new(ir_add(), t1, p1, p0, -1)); // commutative duplicate!
+    ssa_emit(bb, ssa_instr_new(ir_add(), t2, t0, t1, -1));
+    ssa_emit(bb, ssa_instr_new(ir_mul(), dead0, p0, p1, -1));
+    ssa_emit(bb, ssa_instr_new(ir_add(), dead1, dead0, t2, -1));
+    ssa_emit(bb, ssa_instr_new(ir_ret(), -1, t2, 0, -1));
+
+    let gvn_hits = ssa_pass_gvn(f);
+    assert_eq_int(gvn_hits, 1, "GVN eliminated commutative duplicate (p1 + p0)");
+    let dce_cnt = ssa_pass_dce(f);
+    assert_true(dce_cnt >= 3, "DCE eliminated t1 copy + dead0 + dead1 iteratively");
+    assert_eq_int(ssa_live_instr_count(f), 3, "Only t0, t2, ret remain live");
+
+    println("SUITE 2 PASSED: GVN & iterative DCE verified.");
+}
+
+func test_suite_3_inlining_and_pipeline() {
+    println("--- Suite 3: Function Inlining & Full Optimizer Pipeline ---");
+    let m = ssa_module_new();
+
+    // Pure helper: func double_plus(x) { return (x + x) + 1; }
+    let helper = ssa_func_new("double_plus");
+    let hp0 = ssa_add_param(helper);
+    let hbb = ssa_add_block(helper, "entry");
+    let h_dbl = ssa_new_reg(helper);
+    let h_one = ssa_new_reg(helper);
+    let h_res = ssa_new_reg(helper);
+    ssa_emit(hbb, ssa_instr_new(ir_add(), h_dbl, hp0, hp0, -1));
+    ssa_emit(hbb, ssa_instr_new(ir_const(), h_one, 1, 0, -1));
+    ssa_emit(hbb, ssa_instr_new(ir_add(), h_res, h_dbl, h_one, -1));
+    ssa_emit(hbb, ssa_instr_new(ir_ret(), -1, h_res, 0, -1));
+    list_push(m.funcs, helper);
+
+    // Caller: func main(p0) { let r = double_plus(p0); return r; }
+    let caller = ssa_func_new("main");
+    let cp0 = ssa_add_param(caller);
+    let cbb = ssa_add_block(caller, "entry");
+    let call_dst = ssa_new_reg(caller);
+    let call_ins = ssa_instr_new(ir_call(), call_dst, 0, 0, -1);
+    call_ins.callee = "double_plus";
+    list_push(call_ins.call_args, cp0);
+    ssa_emit(cbb, call_ins);
+    ssa_emit(cbb, ssa_instr_new(ir_ret(), -1, call_dst, 0, -1));
+    list_push(m.funcs, caller);
+
+    let stats = ssa_optimize_function(m, caller);
+    assert_eq_int(stats.inlined, 1, "Inlined double_plus into main");
+    let ir_txt = ssa_dump_function(caller);
+    assert_true(string_length(ir_txt) > 30, "SSA IR dump generated");
+
+    println("SUITE 3 PASSED: Function inlining & full pipeline verified.");
+}
+
+func main() {
+    test_suite_1_sccp_folding_and_cfg_pruning();
+    test_suite_2_gvn_and_dce();
+    test_suite_3_inlining_and_pipeline();
+    println("ALL 3 SUITES PASSED: SPR-30-T01 SELF-HOSTED SSA IR & OPTIMIZERS COMPLETE!");
+}

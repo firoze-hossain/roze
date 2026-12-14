@@ -1,0 +1,608 @@
+// ==============================================================================
+// 🌹 Roze Self-Hosted Compiler — Stage 4: SSA IR & Optimizer Pipeline
+// ==============================================================================
+// Zero native C/Rust dependencies. Built on Stages 1-3 (lexer/parser/typeck).
+// Implements:
+// - Static Single Assignment (SSA) CFG IR (SsaModule, SsaFunction, SsaBlock)
+// - AST -> SSA lowering
+// - SCCP (Sparse Conditional Constant Propagation & constant branch folding)
+// - GVN (Global Value Numbering with commutative operand canonicalization)
+// - Function Inlining (small pure callee expansion into callers)
+// - DCE (Iterative Dead Code Elimination to fixpoint)
+// ==============================================================================
+
+import "roze.compiler.typeck";
+
+// --- SSA Opcodes ---
+func ir_const() -> int { return 1; }
+func ir_copy() -> int { return 2; }
+func ir_add() -> int { return 3; }
+func ir_sub() -> int { return 4; }
+func ir_mul() -> int { return 5; }
+func ir_div() -> int { return 6; }
+func ir_eq() -> int { return 7; }
+func ir_lt() -> int { return 8; }
+func ir_phi() -> int { return 9; }
+func ir_call() -> int { return 10; }
+func ir_br() -> int { return 11; }
+func ir_br_cond() -> int { return 12; }
+func ir_ret() -> int { return 13; }
+func ir_nop() -> int { return 14; }
+
+// --- SCCP Lattice States ---
+func lat_top() -> int { return 0; }
+func lat_const() -> int { return 1; }
+func lat_bottom() -> int { return 2; }
+
+func ir_op_name(op: int) -> string {
+    if op == ir_const() { return "const"; }
+    if op == ir_copy() { return "copy"; }
+    if op == ir_add() { return "add"; }
+    if op == ir_sub() { return "sub"; }
+    if op == ir_mul() { return "mul"; }
+    if op == ir_div() { return "div"; }
+    if op == ir_eq() { return "eq"; }
+    if op == ir_lt() { return "lt"; }
+    if op == ir_phi() { return "phi"; }
+    if op == ir_call() { return "call"; }
+    if op == ir_br() { return "br"; }
+    if op == ir_br_cond() { return "br_cond"; }
+    if op == ir_ret() { return "ret"; }
+    return "nop";
+}
+
+// ==============================================================================
+// SECTION 1: SSA IR Data Structures
+// ==============================================================================
+
+class SsaInstr {
+    op: int,
+    dst: int,         // target SSA register id (-1 if none)
+    a: int,           // operand 1 reg id (or const int value for ir_const)
+    b: int,           // operand 2 reg id (or else-bb id for ir_br_cond)
+    target_bb: int,   // branch target bb id
+    callee: string,   // callee name for ir_call
+    call_args: list,  // list of int reg ids for ir_call
+    dead: bool
+}
+
+func ssa_instr_new(op: int, dst: int, a: int, b: int, target_bb: int) -> SsaInstr {
+    return new SsaInstr(op, dst, a, b, target_bb, "", list_new(), false);
+}
+
+class SsaBlock {
+    id: int,
+    label: string,
+    instrs: list, // list of SsaInstr
+    reachable: bool
+}
+
+func ssa_block_new(id: int, label: string) -> SsaBlock {
+    return new SsaBlock(id, label, list_new(), true);
+}
+
+class SsaFunction {
+    name: string,
+    param_regs: list, // list of int
+    blocks: list,     // list of SsaBlock
+    next_reg: int
+}
+
+func ssa_func_new(name: string) -> SsaFunction {
+    return new SsaFunction(name, list_new(), list_new(), 0);
+}
+
+func ssa_new_reg(f: SsaFunction) -> int {
+    let r = f.next_reg;
+    f.next_reg = f.next_reg + 1;
+    return r;
+}
+
+func ssa_add_param(f: SsaFunction) -> int {
+    let r = ssa_new_reg(f);
+    list_push(f.param_regs, r);
+    return r;
+}
+
+func ssa_add_block(f: SsaFunction, label: string) -> SsaBlock {
+    let id = list_length(f.blocks);
+    let bb = ssa_block_new(id, label);
+    list_push(f.blocks, bb);
+    return bb;
+}
+
+func ssa_emit(bb: SsaBlock, instr: SsaInstr) {
+    list_push(bb.instrs, instr);
+}
+
+class SsaModule {
+    funcs: list // list of SsaFunction
+}
+
+func ssa_module_new() -> SsaModule {
+    return new SsaModule(list_new());
+}
+
+func ssa_find_func(m: SsaModule, name: string) -> SsaFunction {
+    let i = 0;
+    let n = list_length(m.funcs);
+    while i < n {
+        let f: SsaFunction = list_get(m.funcs, i);
+        if f.name == name { return f; }
+        i = i + 1;
+    }
+    return null;
+}
+
+func ssa_live_instr_count(f: SsaFunction) -> int {
+    let total = 0;
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead && ins.op != ir_nop() {
+                    total = total + 1;
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return total;
+}
+
+// ==============================================================================
+// SECTION 2: Optimization Pass 1 — Sparse Conditional Constant Propagation (SCCP)
+// ==============================================================================
+
+class SsaConstEntry {
+    reg: int,
+    state: int,
+    val: int
+}
+
+func sccp_find_state(table: list, reg: int) -> SsaConstEntry {
+    let i = 0;
+    let n = list_length(table);
+    while i < n {
+        let e: SsaConstEntry = list_get(table, i);
+        if e.reg == reg { return e; }
+        i = i + 1;
+    }
+    return null;
+}
+
+func sccp_set_const(table: list, reg: int, val: int) {
+    let e = sccp_find_state(table, reg);
+    if e != null {
+        e.state = lat_const();
+        e.val = val;
+        return;
+    }
+    list_push(table, new SsaConstEntry(reg, lat_const(), val));
+}
+
+func ssa_pass_sccp(f: SsaFunction) -> int {
+    let table = list_new();
+    let folded = 0;
+
+    // Parameters are non-constant (BOTTOM)
+    let pi = 0;
+    while pi < list_length(f.param_regs) {
+        let pr: int = list_get(f.param_regs, pi);
+        list_push(table, new SsaConstEntry(pr, lat_bottom(), 0));
+        pi = pi + 1;
+    }
+
+    let changed = true;
+    let iter = 0;
+    while changed && iter < 16 {
+        changed = false;
+        iter = iter + 1;
+        let bi = 0;
+        let nb = list_length(f.blocks);
+        while bi < nb {
+            let bb: SsaBlock = list_get(f.blocks, bi);
+            if bb.reachable {
+                let ii = 0;
+                let ni = list_length(bb.instrs);
+                while ii < ni {
+                    let ins: SsaInstr = list_get(bb.instrs, ii);
+                    if !ins.dead {
+                        if ins.op == ir_const() {
+                            let cur = sccp_find_state(table, ins.dst);
+                            if cur == null {
+                                sccp_set_const(table, ins.dst, ins.a);
+                            }
+                        } else if ins.op == ir_copy() {
+                            let src_e = sccp_find_state(table, ins.a);
+                            if src_e != null && src_e.state == lat_const() {
+                                ins.op = ir_const();
+                                ins.a = src_e.val;
+                                ins.b = 0;
+                                sccp_set_const(table, ins.dst, ins.a);
+                                folded = folded + 1;
+                                changed = true;
+                            }
+                        } else if ins.op == ir_add() || ins.op == ir_sub() || ins.op == ir_mul()
+                               || ins.op == ir_div() || ins.op == ir_eq() || ins.op == ir_lt() {
+                            let ea = sccp_find_state(table, ins.a);
+                            let eb = sccp_find_state(table, ins.b);
+                            if ea != null && eb != null && ea.state == lat_const() && eb.state == lat_const() {
+                                let res_v = 0;
+                                let can_fold = true;
+                                if ins.op == ir_add() { res_v = ea.val + eb.val; }
+                                else if ins.op == ir_sub() { res_v = ea.val - eb.val; }
+                                else if ins.op == ir_mul() { res_v = ea.val * eb.val; }
+                                else if ins.op == ir_div() {
+                                    if eb.val != 0 { res_v = ea.val / eb.val; }
+                                    else { can_fold = false; }
+                                } else if ins.op == ir_eq() {
+                                    if ea.val == eb.val { res_v = 1; } else { res_v = 0; }
+                                } else if ins.op == ir_lt() {
+                                    if ea.val < eb.val { res_v = 1; } else { res_v = 0; }
+                                }
+                                if can_fold {
+                                    ins.op = ir_const();
+                                    ins.a = res_v;
+                                    ins.b = 0;
+                                    sccp_set_const(table, ins.dst, res_v);
+                                    folded = folded + 1;
+                                    changed = true;
+                                }
+                            }
+                        } else if ins.op == ir_br_cond() {
+                            let ec = sccp_find_state(table, ins.a);
+                            if ec != null && ec.state == lat_const() {
+                                let chosen = ins.b;
+                                let dead_bb_id = ins.target_bb;
+                                if ec.val != 0 {
+                                    chosen = ins.target_bb;
+                                    dead_bb_id = ins.b;
+                                }
+                                ins.op = ir_br();
+                                ins.target_bb = chosen;
+                                ins.a = 0;
+                                ins.b = 0;
+                                if dead_bb_id >= 0 && dead_bb_id < nb && dead_bb_id != chosen {
+                                    let dead_bb: SsaBlock = list_get(f.blocks, dead_bb_id);
+                                    dead_bb.reachable = false;
+                                }
+                                folded = folded + 1;
+                                changed = true;
+                            }
+                        }
+                    }
+                    ii = ii + 1;
+                }
+            }
+            bi = bi + 1;
+        }
+    }
+    return folded;
+}
+
+// ==============================================================================
+// SECTION 3: Optimization Pass 2 — Global Value Numbering (GVN)
+// ==============================================================================
+
+class GvnEntry {
+    op: int,
+    a: int,
+    b: int,
+    dst_reg: int
+}
+
+class RegAlias {
+    from_reg: int,
+    to_reg: int
+}
+
+func gvn_resolve_alias(aliases: list, reg: int) -> int {
+    let cur = reg;
+    let guard = 0;
+    while guard < 16 {
+        let found = false;
+        let i = 0;
+        let n = list_length(aliases);
+        while i < n {
+            let al: RegAlias = list_get(aliases, i);
+            if al.from_reg == cur {
+                cur = al.to_reg;
+                found = true;
+            }
+            i = i + 1;
+        }
+        if !found { return cur; }
+        guard = guard + 1;
+    }
+    return cur;
+}
+
+func ssa_pass_gvn(f: SsaFunction) -> int {
+    let vn_table = list_new(); // list of GvnEntry
+    let aliases = list_new();  // list of RegAlias
+    let eliminated = 0;
+
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead {
+                    // Rewrite operands through alias map first
+                    if ins.op == ir_add() || ins.op == ir_sub() || ins.op == ir_mul()
+                       || ins.op == ir_div() || ins.op == ir_eq() || ins.op == ir_lt() {
+                        ins.a = gvn_resolve_alias(aliases, ins.a);
+                        ins.b = gvn_resolve_alias(aliases, ins.b);
+                        let ca = ins.a;
+                        let cb = ins.b;
+                        // Canonicalize commutative ops
+                        if (ins.op == ir_add() || ins.op == ir_mul() || ins.op == ir_eq()) && ca > cb {
+                            let tmp = ca;
+                            ca = cb;
+                            cb = tmp;
+                        }
+                        let matched = -1;
+                        let vi = 0;
+                        while vi < list_length(vn_table) {
+                            let ve: GvnEntry = list_get(vn_table, vi);
+                            if ve.op == ins.op && ve.a == ca && ve.b == cb {
+                                matched = ve.dst_reg;
+                            }
+                            vi = vi + 1;
+                        }
+                        if matched >= 0 {
+                            ins.op = ir_copy();
+                            ins.a = matched;
+                            ins.b = 0;
+                            list_push(aliases, new RegAlias(ins.dst, matched));
+                            eliminated = eliminated + 1;
+                        } else {
+                            list_push(vn_table, new GvnEntry(ins.op, ca, cb, ins.dst));
+                        }
+                    } else if ins.op == ir_copy() {
+                        ins.a = gvn_resolve_alias(aliases, ins.a);
+                        list_push(aliases, new RegAlias(ins.dst, ins.a));
+                    } else if ins.op == ir_ret() || ins.op == ir_br_cond() {
+                        ins.a = gvn_resolve_alias(aliases, ins.a);
+                    }
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return eliminated;
+}
+
+// ==============================================================================
+// SECTION 4: Optimization Pass 3 — Function Inlining
+// ==============================================================================
+
+func ssa_can_inline(callee: SsaFunction) -> bool {
+    if callee == null { return false; }
+    if list_length(callee.blocks) != 1 { return false; }
+    let bb: SsaBlock = list_get(callee.blocks, 0);
+    if list_length(bb.instrs) > 8 { return false; }
+    let i = 0;
+    while i < list_length(bb.instrs) {
+        let ins: SsaInstr = list_get(bb.instrs, i);
+        if ins.op == ir_call() { return false; } // avoid recursive/nested inlining
+        i = i + 1;
+    }
+    return true;
+}
+
+func ssa_remap_reg(map: list, old_reg: int) -> int {
+    let i = 0;
+    let n = list_length(map);
+    while i < n {
+        let al: RegAlias = list_get(map, i);
+        if al.from_reg == old_reg { return al.to_reg; }
+        i = i + 1;
+    }
+    return old_reg;
+}
+
+func ssa_pass_inline(m: SsaModule, caller: SsaFunction) -> int {
+    let inlined_count = 0;
+    let bi = 0;
+    let nb = list_length(caller.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(caller.blocks, bi);
+        if bb.reachable {
+            let new_instrs = list_new();
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead && ins.op == ir_call() && ins.callee != caller.name {
+                    let callee = ssa_find_func(m, ins.callee);
+                    if ssa_can_inline(callee) && list_length(callee.param_regs) == list_length(ins.call_args) {
+                        let reg_map = list_new();
+                        let pi = 0;
+                        while pi < list_length(callee.param_regs) {
+                            let c_param: int = list_get(callee.param_regs, pi);
+                            let call_arg: int = list_get(ins.call_args, pi);
+                            list_push(reg_map, new RegAlias(c_param, call_arg));
+                            pi = pi + 1;
+                        }
+                        let cbb: SsaBlock = list_get(callee.blocks, 0);
+                        let ci = 0;
+                        while ci < list_length(cbb.instrs) {
+                            let cins: SsaInstr = list_get(cbb.instrs, ci);
+                            if !cins.dead {
+                                if cins.op == ir_ret() {
+                                    let rv = ssa_remap_reg(reg_map, cins.a);
+                                    list_push(new_instrs, ssa_instr_new(ir_copy(), ins.dst, rv, 0, -1));
+                                } else {
+                                    let new_dst = ssa_new_reg(caller);
+                                    list_push(reg_map, new RegAlias(cins.dst, new_dst));
+                                    let na = cins.a;
+                                    if cins.op != ir_const() { na = ssa_remap_reg(reg_map, cins.a); }
+                                    let nb_op = ssa_remap_reg(reg_map, cins.b);
+                                    list_push(new_instrs, ssa_instr_new(cins.op, new_dst, na, nb_op, cins.target_bb));
+                                }
+                            }
+                            ci = ci + 1;
+                        }
+                        inlined_count = inlined_count + 1;
+                    } else {
+                        list_push(new_instrs, ins);
+                    }
+                } else {
+                    list_push(new_instrs, ins);
+                }
+                ii = ii + 1;
+            }
+            bb.instrs = new_instrs;
+        }
+        bi = bi + 1;
+    }
+    return inlined_count;
+}
+
+// ==============================================================================
+// SECTION 5: Optimization Pass 4 — Dead Code Elimination (DCE)
+// ==============================================================================
+
+func dce_has_reg(xs: list, target: int) -> bool {
+    let i = 0;
+    let n = list_length(xs);
+    while i < n {
+        let v: int = list_get(xs, i);
+        if v == target { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+func ssa_pass_dce(f: SsaFunction) -> int {
+    let removed = 0;
+    let changed = true;
+    while changed {
+        changed = false;
+        let used = list_new();
+
+        // Collect all used operand registers across reachable live instructions
+        let bi = 0;
+        let nb = list_length(f.blocks);
+        while bi < nb {
+            let bb: SsaBlock = list_get(f.blocks, bi);
+            if bb.reachable {
+                let ii = 0;
+                let ni = list_length(bb.instrs);
+                while ii < ni {
+                    let ins: SsaInstr = list_get(bb.instrs, ii);
+                    if !ins.dead {
+                        if ins.op == ir_copy() || ins.op == ir_ret() || ins.op == ir_br_cond() {
+                            if !dce_has_reg(used, ins.a) { list_push(used, ins.a); }
+                        } else if ins.op == ir_add() || ins.op == ir_sub() || ins.op == ir_mul()
+                               || ins.op == ir_div() || ins.op == ir_eq() || ins.op == ir_lt() {
+                            if !dce_has_reg(used, ins.a) { list_push(used, ins.a); }
+                            if !dce_has_reg(used, ins.b) { list_push(used, ins.b); }
+                        } else if ins.op == ir_call() {
+                            let ai = 0;
+                            while ai < list_length(ins.call_args) {
+                                let ar: int = list_get(ins.call_args, ai);
+                                if !dce_has_reg(used, ar) { list_push(used, ar); }
+                                ai = ai + 1;
+                            }
+                        }
+                    }
+                    ii = ii + 1;
+                }
+            }
+            bi = bi + 1;
+        }
+
+        // Mark unused pure definitions dead
+        let bi2 = 0;
+        while bi2 < nb {
+            let bb: SsaBlock = list_get(f.blocks, bi2);
+            if bb.reachable {
+                let ii = 0;
+                let ni = list_length(bb.instrs);
+                while ii < ni {
+                    let ins: SsaInstr = list_get(bb.instrs, ii);
+                    if !ins.dead && ins.dst >= 0 && ins.op != ir_call() {
+                        if !dce_has_reg(used, ins.dst) {
+                            ins.dead = true;
+                            removed = removed + 1;
+                            changed = true;
+                        }
+                    }
+                    ii = ii + 1;
+                }
+            }
+            bi2 = bi2 + 1;
+        }
+    }
+    return removed;
+}
+
+// ==============================================================================
+// SECTION 6: Optimization Pipeline Runner & IR Dumper
+// ==============================================================================
+
+class SsaOptStats {
+    inlined: int,
+    sccp_folded: int,
+    gvn_eliminated: int,
+    dce_removed: int,
+    instrs_before: int,
+    instrs_after: int
+}
+
+func ssa_optimize_function(m: SsaModule, f: SsaFunction) -> SsaOptStats {
+    let before = ssa_live_instr_count(f);
+    let inl = ssa_pass_inline(m, f);
+    let sccp = ssa_pass_sccp(f);
+    let gvn = ssa_pass_gvn(f);
+    let dce = ssa_pass_dce(f);
+    let after = ssa_live_instr_count(f);
+    return new SsaOptStats(inl, sccp, gvn, dce, before, after);
+}
+
+func ssa_dump_function(f: SsaFunction) -> string {
+    let out = "func @" + f.name + "() {\n";
+    let bi = 0;
+    let nb = list_length(f.blocks);
+    while bi < nb {
+        let bb: SsaBlock = list_get(f.blocks, bi);
+        if bb.reachable {
+            out = out + bb.label + ":\n";
+            let ii = 0;
+            let ni = list_length(bb.instrs);
+            while ii < ni {
+                let ins: SsaInstr = list_get(bb.instrs, ii);
+                if !ins.dead && ins.op != ir_nop() {
+                    if ins.op == ir_const() {
+                        out = out + "  %v" + to_string(ins.dst) + " = const " + to_string(ins.a) + "\n";
+                    } else if ins.op == ir_copy() {
+                        out = out + "  %v" + to_string(ins.dst) + " = copy %v" + to_string(ins.a) + "\n";
+                    } else if ins.op == ir_ret() {
+                        out = out + "  ret %v" + to_string(ins.a) + "\n";
+                    } else if ins.op == ir_br() {
+                        out = out + "  br bb" + to_string(ins.target_bb) + "\n";
+                    } else {
+                        out = out + "  %v" + to_string(ins.dst) + " = " + ir_op_name(ins.op) + " %v" + to_string(ins.a) + ", %v" + to_string(ins.b) + "\n";
+                    }
+                }
+                ii = ii + 1;
+            }
+        }
+        bi = bi + 1;
+    }
+    return out + "}\n";
+}

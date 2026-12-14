@@ -6359,6 +6359,22 @@ fn native_spr29_selfhost_typeck_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_spr30_selfhost_ssa_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("spr30_selfhost_ssa.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read spr30_selfhost_ssa.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("spr30_selfhost_ssa_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("SUITE 1 PASSED: SCCP constant folding & CFG pruning verified."));
+    assert!(stdout.contains("SUITE 2 PASSED: GVN & iterative DCE verified."));
+    assert!(stdout.contains("SUITE 3 PASSED: Function inlining & full pipeline verified."));
+    assert!(stdout.contains("ALL 3 SUITES PASSED: SPR-30-T01 SELF-HOSTED SSA IR & OPTIMIZERS COMPLETE!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

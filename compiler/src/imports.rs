@@ -213,6 +213,9 @@ const SELFHOST_PARSER_DISPLAY_NAME: &str = "selfhost_parser (built-in)";
 const SELFHOST_TYPECK_SOURCE: &str = include_str!("../../stdlib/src/selfhost_typeck.roze");
 const SELFHOST_TYPECK_DISPLAY_NAME: &str = "selfhost_typeck (built-in)";
 
+const SELFHOST_SSA_SOURCE: &str = include_str!("../../stdlib/src/selfhost_ssa.roze");
+const SELFHOST_SSA_DISPLAY_NAME: &str = "selfhost_ssa (built-in)";
+
 fn statement_defined_name(stmt: &Statement) -> Option<String> {
     match stmt {
         Statement::Function { name, .. } | Statement::ExternFunction { name, .. } | Statement::ClassDecl { name, .. } => Some(name.clone()),
@@ -538,6 +541,7 @@ pub fn resolve_modular_package(path: &str, base_dir: &Path) -> Option<(String, S
                 "selfhost_lexer" | "rustc_lexer" => Some("selfhost_lexer.roze"),
                 "selfhost_parser" | "rustc_parse" => Some("selfhost_parser.roze"),
                 "selfhost_typeck" | "rustc_typeck" => Some("selfhost_typeck.roze"),
+                "selfhost_ssa" | "roze_ir" => Some("selfhost_ssa.roze"),
                 _ => None,
             };
             if let Some(sf) = stdlib_file {
@@ -769,6 +773,10 @@ fn load_module_source(path: &str, base_dir: &Path, location: &Location) -> Resul
     if path == "roze.compiler.typeck" || path == "roze-compiler.typeck" || path == "roze::compiler::typeck"
         || path == "selfhost.typeck" || path == "selfhost_typeck" || path == "rustc_typeck" || path == "roze_typeck" {
         return Ok((SELFHOST_TYPECK_SOURCE.to_string(), SELFHOST_TYPECK_DISPLAY_NAME.to_string()));
+    }
+    if path == "roze.compiler.ssa" || path == "roze-compiler.ssa" || path == "roze::compiler::ssa"
+        || path == "selfhost.ssa" || path == "selfhost_ssa" || path == "roze_ir" || path == "llvm_ir" {
+        return Ok((SELFHOST_SSA_SOURCE.to_string(), SELFHOST_SSA_DISPLAY_NAME.to_string()));
     }
     if path == "orm" || path == "roze::orm" || path == "roze.orm" || path == "roze-orm" || path == "roze_orm"
         || path == "sql_orm" || path == "jpa" || path == "diesel" || path == "seaorm" {

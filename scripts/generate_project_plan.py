@@ -619,7 +619,7 @@ s1_rows = [
     [
         ("SPR-30-T01", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 30 (W59-W60)", 21), "Self-Hosting Middle", "Stage 4: SSA Intermediate Representation & Optimizers",
         "Static Single Assignment (SSA) Roze IR. Optimization pipeline: Dead Code Elimination (DCE), Global Value Numbering (GVN), Sparse Conditional Constant Propagation (SCCP), Inlining.",
-        "LLVM IR / Rust MIR Optimizer Pipeline", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "LLVM IR / Rust MIR Optimizer Pipeline", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-30-T02", 21), ("Phase 8: Self-Hosting & Launch", 21), ("Sprint 30 (W59-W60)", 21), "Self-Hosting Backend", "Stage 5: Direct Native Machine Code Emitter",

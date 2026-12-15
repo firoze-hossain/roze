@@ -157,7 +157,7 @@ impl Parser {
             Token::Identifier(id) if id == "record" && self.peek_is_ident_then(&Token::LeftParen) => self.parse_record(),
             Token::Identifier(id) if id == "struct" && (self.peek_is_ident_then(&Token::LeftBrace) || self.peek_is_ident_then(&Token::LessThan)) => self.parse_class(),
             Token::Identifier(id) if id == "interface" && self.peek_is_ident_then(&Token::LeftBrace) => self.parse_trait(),
-            Token::Identifier(id) if id == "switch" => self.parse_switch(),
+            Token::Identifier(id) if id == "switch" && !matches!(self.peek_token(1), Some(Token::Equals | Token::ColonEquals | Token::Semicolon | Token::Comma | Token::RightParen | Token::Dot | Token::Plus | Token::Minus | Token::Star | Token::Slash)) => self.parse_switch(),
             Token::Identifier(id) if id == "go" && matches!(self.peek_token(1), Some(Token::Identifier(_)) | Some(Token::LeftParen)) => self.parse_go_spawn(),
             _ => {
                 // Parse a full expression first, then decide: if `=` or `:=`

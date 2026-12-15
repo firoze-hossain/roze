@@ -362,6 +362,8 @@ func parse_stmt_let(p: ParserState) -> AstNode {
     let ty_name = "";
     if parse_match(p, tok_colon()) {
         ty_name = parse_type_name(p);
+    } else if parse_check(p, tok_ident()) {
+        ty_name = parse_type_name(p);
     }
     let node = parse_make_node(p, ast_stmt_let(), name_tok.lexeme, "", ty_name, is_mut, kw);
     if parse_match(p, tok_equals()) {
@@ -414,6 +416,8 @@ func parse_decl_func(p: ParserState) -> AstNode {
         let p_ty = "";
         if parse_match(p, tok_colon()) {
             p_ty = parse_type_name(p);
+        } else if parse_check(p, tok_ident()) {
+            p_ty = parse_type_name(p);
         }
         ast_add_child(fn_node, parse_make_node(p, ast_stmt_param(), p_tok.lexeme, "", p_ty, false, p_tok));
         if !parse_match(p, tok_comma()) {
@@ -427,6 +431,8 @@ func parse_decl_func(p: ParserState) -> AstNode {
     parse_expect(p, tok_rparen(), "Expected ')' after parameter list");
     if parse_match(p, tok_arrow()) {
         fn_node.type_name = parse_type_name(p);
+    } else if parse_check(p, tok_ident()) {
+        fn_node.type_name = parse_type_name(p);
     }
     ast_add_child(fn_node, parse_block(p));
     return fn_node;
@@ -439,10 +445,16 @@ func parse_decl_class(p: ParserState) -> AstNode {
     let cls_node = parse_make_node(p, ast_stmt_class(), name_tok.lexeme, "", "", false, kw);
     while !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
         let f_tok = parse_expect(p, tok_ident(), "Expected field name");
-        parse_expect(p, tok_colon(), "Expected ':' after field name");
-        let f_ty = parse_type_name(p);
-        ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
-        parse_match(p, tok_comma());
+        if parse_match(p, tok_colon()) {
+            let f_ty = parse_type_name(p);
+            ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+        } else {
+            let f_ty = parse_type_name(p);
+            ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+        }
+        if !parse_match(p, tok_comma()) {
+            parse_match(p, tok_semicolon());
+        }
     }
     parse_expect(p, tok_rbrace(), "Expected '}' to close class body");
     return cls_node;
@@ -457,6 +469,8 @@ func parse_stmt(p: ParserState) -> AstNode {
     if k == tok_import() { node = parse_stmt_import(p); }
     else if k == tok_func() { node = parse_decl_func(p); }
     else if k == tok_class() { node = parse_decl_class(p); }
+    else if k == tok_ident() && tok.lexeme == "struct" { node = parse_decl_class(p); }
+    else if k == tok_ident() && tok.lexeme == "var" { node = parse_stmt_let(p); }
     else if k == tok_let() { node = parse_stmt_let(p); }
     else if k == tok_return() { node = parse_stmt_return(p); }
     else if k == tok_if() { node = parse_stmt_if(p); }
@@ -464,9 +478,16 @@ func parse_stmt(p: ParserState) -> AstNode {
     else if k == tok_lbrace() { node = parse_block(p); }
     else {
         let expr = parse_expr(p, prec_none());
-        parse_expect(p, tok_semicolon(), "Expected ';' after expression statement");
-        node = parse_make_node(p, ast_stmt_expr(), "", "", "", false, tok);
-        ast_add_child(node, expr);
+        if parse_match(p, tok_colon_eq()) {
+            let rhs = parse_expr(p, prec_none());
+            parse_expect(p, tok_semicolon(), "Expected ';' after := declaration");
+            node = parse_make_node(p, ast_stmt_let(), expr.name, "", "", true, tok);
+            ast_add_child(node, rhs);
+        } else {
+            parse_expect(p, tok_semicolon(), "Expected ';' after expression statement");
+            node = parse_make_node(p, ast_stmt_expr(), "", "", "", false, tok);
+            ast_add_child(node, expr);
+        }
     }
 
     if list_length(p.diagnostics) > diags_before {

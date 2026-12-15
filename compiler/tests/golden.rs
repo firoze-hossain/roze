@@ -3310,6 +3310,14 @@ fn spr32_gate_g8_launch_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn roze_v2_java_go_syntax_suite() {
+    let (stdout, stderr, ok) = run_fixture("roze_v2_java_go_syntax.roze");
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("ROZE V2 JAVA 60% + GO 40% SYNTAX VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

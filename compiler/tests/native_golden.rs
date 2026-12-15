@@ -6445,6 +6445,19 @@ fn native_spr32_gate_g8_launch_suite() {
     assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
 }
 
+#[test]
+fn native_roze_v2_java_go_syntax_suite() {
+    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("roze_v2_java_go_syntax.roze");
+    let source = std::fs::read_to_string(fixture_path).expect("read roze_v2_java_go_syntax.roze fixture");
+    let (stdout, stderr, ok) = run_native_source("roze_v2_java_go_syntax_native", &source);
+    assert!(ok, "build/run failed:\nstdout:\n{}\nstderr:\n{}", stdout, stderr);
+    assert!(stdout.contains("ROZE V2 JAVA 60% + GO 40% SYNTAX VERIFIED!"));
+    assert!(!stdout.contains("ASSERTION FAILED"), "Assertion failed in stdout:\n{}", stdout);
+}
+
 
 
 

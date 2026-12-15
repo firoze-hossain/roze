@@ -244,6 +244,9 @@ impl<'a> Lexer<'a> {
                     if self.current_char == Some(':') {
                         self.advance();
                         Token::ColonColon
+                    } else if self.current_char == Some('=') {
+                        self.advance();
+                        Token::ColonEquals
                     } else {
                         Token::Colon
                     }

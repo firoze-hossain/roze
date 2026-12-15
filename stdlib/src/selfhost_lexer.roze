@@ -75,6 +75,7 @@ func tok_dot_dot_eq() -> int { return 69; }
 func tok_semicolon() -> int { return 70; }
 func tok_colon() -> int { return 71; }
 func tok_colon_colon() -> int { return 72; }
+func tok_colon_eq() -> int { return 79; }
 func tok_arrow() -> int { return 73; }
 func tok_fat_arrow() -> int { return 74; }
 func tok_underscore() -> int { return 75; }
@@ -156,6 +157,7 @@ func tok_kind_name(k: int) -> string {
     if k == tok_semicolon() { return "Semicolon"; }
     if k == tok_colon() { return "Colon"; }
     if k == tok_colon_colon() { return "ColonColon"; }
+    if k == tok_colon_eq() { return "ColonEquals"; }
     if k == tok_arrow() { return "Arrow"; }
     if k == tok_fat_arrow() { return "FatArrow"; }
     if k == tok_underscore() { return "Underscore"; }
@@ -588,6 +590,7 @@ func roze_lex(source: string) -> LexResult {
         else if c == 58 {
             lex_advance(st);
             if lex_cur(st) == 58 { lex_advance(st); lex_emit_token(st, tok_colon_colon(), "::", sp, sl, sc, tr_start, tr_count); }
+            else if lex_cur(st) == 61 { lex_advance(st); lex_emit_token(st, tok_colon_eq(), ":=", sp, sl, sc, tr_start, tr_count); }
             else { lex_emit_token(st, tok_colon(), ":", sp, sl, sc, tr_start, tr_count); }
         } else if c == 46 {
             lex_advance(st);

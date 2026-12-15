@@ -1,0 +1,85 @@
+import "roze.compiler.parser";
+
+// 1. Java 25 record & Go struct (semicolons required)
+record Point(x int, y int);
+
+struct Vec2 {
+    dx int;
+    dy int;
+}
+
+// 2. Java/Go interface & Java class with implements
+interface Measurable {
+    func area() -> int;
+}
+
+class Box implements Measurable {
+    w int;
+    h int;
+}
+
+impl Measurable for Box {
+    func area() -> int {
+        return this.w * this.h;
+    }
+}
+
+// 3. Go-style func signature (no ':' or '->')
+func add(a int, b int) int {
+    return a + b;
+}
+
+func test_defer_order(log_buf Vec2) int {
+    defer log_buf.dx = log_buf.dx + 10;
+    defer log_buf.dx = log_buf.dx * 2;
+    log_buf.dx = 5;
+    return log_buf.dx;
+}
+
+func main() {
+    // Go := short declaration & var declaration
+    x := 10;
+    var y int = 32;
+    sum := add(x, y);
+    if (sum != 42) {
+        println("ASSERTION FAILED: add(10, 32) != 42");
+    }
+
+    p := new Point(3, 4);
+    if (p.x + p.y != 7) {
+        println("ASSERTION FAILED: record Point failed");
+    }
+
+    b := new Box(6, 7);
+    if (b.area() != 42) {
+        println("ASSERTION FAILED: interface/implements failed");
+    }
+
+    // Java 25 switch statement
+    status := 200;
+    out_code := 0;
+    switch (status) {
+        case 200 -> out_code = 1;
+        case 404 -> out_code = 2;
+        default -> out_code = 9;
+    }
+    if (out_code != 1) {
+        println("ASSERTION FAILED: switch failed");
+    }
+
+    // Go LIFO defer: dx=5 -> *2 (=10) -> +10 (=20)
+    v := new Vec2(0, 0);
+    _ret := test_defer_order(v);
+    if (v.dx != 20) {
+        println("ASSERTION FAILED: defer LIFO failed (got " + to_string(v.dx) + ")");
+    }
+
+    // Pure Roze Self-Hosted Parser also parses Java 60% + Go 40% syntax!
+    self_src := "struct S { a int; } func f(a int) int { var x int = 10; y := x + a; return y; }";
+    pr := roze_parse_source(self_src);
+    if (list_length(pr.diagnostics) != 0 || pr.statement_count != 2) {
+        println("ASSERTION FAILED: self-hosted parser failed on Java+Go syntax");
+    }
+
+    println("ROZE V2 JAVA 60% + GO 40% SYNTAX VERIFIED!");
+}

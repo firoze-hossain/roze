@@ -72,6 +72,7 @@ pub enum Token {
     Semicolon,   // ;
     Colon,       // :
     ColonColon,  // ::
+    ColonEquals, // :=
     Arrow,       // ->
     FatArrow,    // =>
     Underscore,  // _
@@ -150,6 +151,7 @@ impl fmt::Display for Token {
             Token::Semicolon => write!(f, ";"),
             Token::Colon => write!(f, ":"),
             Token::ColonColon => write!(f, "::"),
+            Token::ColonEquals => write!(f, ":="),
             Token::Arrow => write!(f, "->"),
             Token::FatArrow => write!(f, "=>"),
             Token::Underscore => write!(f, "_"),

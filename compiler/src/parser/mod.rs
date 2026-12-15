@@ -52,6 +52,29 @@ impl Parser {
         }
     }
 
+    fn peek_token(&self, offset: usize) -> Option<&Token> {
+        self.tokens.get(self.position + offset).map(|t| &t.token)
+    }
+
+    fn peek_is_ident(&self) -> bool {
+        matches!(self.peek_token(1), Some(Token::Identifier(_)))
+    }
+
+    fn peek_is_ident_then(&self, expected: &Token) -> bool {
+        if !matches!(self.peek_token(1), Some(Token::Identifier(_))) {
+            return false;
+        }
+        let mut idx = self.position + 2;
+        while let Some(tok) = self.tokens.get(idx) {
+            if matches!(tok.token, Token::Newline) {
+                idx += 1;
+                continue;
+            }
+            return std::mem::discriminant(&tok.token) == std::mem::discriminant(expected);
+        }
+        false
+    }
+
     /// Builds a parse error pointing at whatever token is currently
     /// unconsumed, with the underline sized to that token's width.
     fn error(&self, message: impl Into<String>) -> anyhow::Error {
@@ -130,19 +153,38 @@ impl Parser {
             Token::AsmBang => self.parse_asm_statement(),
             Token::Identifier(id) if id == "asm" && self.peek_is_not() => self.parse_asm_statement(),
             Token::At | Token::Hash => self.parse_annotated_statement(),
+            Token::Identifier(id) if id == "var" && self.peek_is_ident() => self.parse_let(),
+            Token::Identifier(id) if id == "record" && self.peek_is_ident_then(&Token::LeftParen) => self.parse_record(),
+            Token::Identifier(id) if id == "struct" && (self.peek_is_ident_then(&Token::LeftBrace) || self.peek_is_ident_then(&Token::LessThan)) => self.parse_class(),
+            Token::Identifier(id) if id == "interface" && self.peek_is_ident_then(&Token::LeftBrace) => self.parse_trait(),
+            Token::Identifier(id) if id == "switch" => self.parse_switch(),
+            Token::Identifier(id) if id == "go" && matches!(self.peek_token(1), Some(Token::Identifier(_)) | Some(Token::LeftParen)) => self.parse_go_spawn(),
             _ => {
-                // Parse a full expression first, then decide: if `=`
-                // follows, this is an assignment (either to a bare name
-                // or to a field, depending on what the expression turned
-                // out to be); otherwise it's an expression-statement.
-                // This subsumes what used to be a separate one-token
-                // lookahead special case for `IDENTIFIER =`, and handles
-                // `object.field = value` the same way for free, since
-                // postfix `.field` parsing already produces a
-                // `FieldAccess` expression here.
+                // Parse a full expression first, then decide: if `=` or `:=`
+                // follows, this is an assignment or Go-style short var decl;
+                // otherwise it's an expression-statement.
                 let expr = self.parse_expression()?;
 
-                if self.check(&Token::Equals) {
+                if self.check(&Token::ColonEquals) {
+                    self.advance(); // consume ':='
+                    while self.check(&Token::Newline) {
+                        self.advance();
+                    }
+                    let value = self.parse_expression()?;
+                    let _ = self.match_token(&Token::Semicolon);
+                    match expr {
+                        Expression::Identifier { name, .. } => Ok(Statement::Let {
+                            name,
+                            type_name: None,
+                            value: Box::new(value),
+                            location,
+                        }),
+                        other => Err(self.error(format!(
+                            "':=' requires a variable name on the left-hand side, found {:?}",
+                            other
+                        ))),
+                    }
+                } else if self.check(&Token::Equals) {
                     self.advance(); // consume '='
                     while self.check(&Token::Newline) {
                         self.advance();
@@ -482,9 +524,11 @@ impl Parser {
             };
             self.advance();
 
-            // Optional type annotation
+            // Optional type annotation: ': Type' (Roze/TS) or 'Type' (Go-style)
             let param_type = if self.check(&Token::Colon) {
                 self.advance();
+                Some(self.parse_type_name()?)
+            } else if self.check(&Token::Identifier(String::new())) {
                 Some(self.parse_type_name()?)
             } else {
                 None
@@ -517,12 +561,14 @@ impl Parser {
             self.advance();
         }
 
-        // Optional return type: '-> TypeName'
+        // Optional return type: '-> TypeName' (Roze/Rust) or 'TypeName' (Go-style)
         let return_type = if self.check(&Token::Arrow) {
             self.advance(); // Skip '->'
             while self.check(&Token::Newline) {
                 self.advance();
             }
+            Some(self.parse_type_name()?)
+        } else if self.check(&Token::Identifier(String::new())) && !self.check(&Token::Where) {
             Some(self.parse_type_name()?)
         } else {
             None
@@ -631,6 +677,8 @@ impl Parser {
                 self.advance();
             }
             Some(self.parse_type_name()?)
+        } else if self.check(&Token::Identifier(String::new())) {
+            Some(self.parse_type_name()?)
         } else {
             None
         };
@@ -692,6 +740,7 @@ impl Parser {
         self.advance(); // Skip '{'
 
         let mut statements = Vec::new();
+        let mut deferred: Vec<Statement> = Vec::new();
 
         while !self.check(&Token::RightBrace) && !self.check(&Token::EOF) {
             // Skip newlines
@@ -703,8 +752,29 @@ impl Parser {
                 break;
             }
 
+            if matches!(&self.current().token, Token::Identifier(id) if id == "defer") {
+                self.advance(); // Skip 'defer'
+                while self.check(&Token::Newline) {
+                    self.advance();
+                }
+                let d_stmt = self.parse_statement()?;
+                deferred.push(d_stmt);
+                continue;
+            }
+
             let stmt = self.parse_statement()?;
+            if matches!(stmt, Statement::Return { .. }) && !deferred.is_empty() {
+                for d in deferred.iter().rev() {
+                    statements.push(d.clone());
+                }
+            }
             statements.push(stmt);
+        }
+
+        if !deferred.is_empty() && !matches!(statements.last(), Some(Statement::Return { .. })) {
+            for d in deferred.iter().rev() {
+                statements.push(d.clone());
+            }
         }
 
         if !self.check(&Token::RightBrace) {
@@ -874,6 +944,24 @@ impl Parser {
         while self.check(&Token::Newline) {
             self.advance();
         }
+        // Optional Java-style 'extends Base' / 'implements Trait1, Trait2'
+        while matches!(&self.current().token, Token::Identifier(id) if id == "extends" || id == "implements") {
+            self.advance();
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            let _ = self.parse_type_name()?;
+            while self.check(&Token::Comma) {
+                self.advance();
+                while self.check(&Token::Newline) {
+                    self.advance();
+                }
+                let _ = self.parse_type_name()?;
+            }
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+        }
         if !self.check(&Token::LeftBrace) {
             return Err(self.error(format!("Expected '{{' after class name '{}'", name)));
         }
@@ -904,19 +992,21 @@ impl Parser {
                 other => return Err(self.error(format!("Expected a field name, found {}", other))),
             };
 
-            if !self.check(&Token::Colon) {
-                return Err(self.error(format!("Expected ':' and a type after field name '{}'", field_name))
-                    .context_hint("class fields need a type, e.g. 'x: int'"));
-            }
-            self.advance(); // Skip ':'
-
-            let type_name = self.parse_type_name()?;
+            let type_name = if self.check(&Token::Colon) {
+                self.advance(); // Skip ':'
+                self.parse_type_name()?
+            } else if self.check(&Token::Identifier(String::new())) {
+                self.parse_type_name()?
+            } else {
+                return Err(self.error(format!("Expected ':' or type after field name '{}'", field_name))
+                    .context_hint("fields need a type, e.g. 'x: int' or 'x int;'"));
+            };
             fields.push(FunctionParam { name: field_name, type_name: Some(type_name) });
 
             while self.check(&Token::Newline) {
                 self.advance();
             }
-            if self.check(&Token::Comma) {
+            if self.check(&Token::Comma) || self.check(&Token::Semicolon) {
                 self.advance();
                 while self.check(&Token::Newline) {
                     self.advance();
@@ -930,6 +1020,131 @@ impl Parser {
         self.advance(); // Skip '}'
 
         Ok(Statement::ClassDecl { name, type_params, fields, location })
+    }
+
+    fn parse_record(&mut self) -> Result<Statement> {
+        let location = Location::new(self.current().line, self.current().column);
+        self.advance(); // Skip 'record'
+        let name = match &self.current().token {
+            Token::Identifier(n) => {
+                let n = n.clone();
+                self.advance();
+                n
+            }
+            other => return Err(self.error(format!("Expected record name, found {}", other))),
+        };
+        let type_params = self.parse_type_params()?;
+        self.expect(Token::LeftParen, "Expected '(' after record name")?;
+        let mut fields = Vec::new();
+        while !self.check(&Token::RightParen) && !self.check(&Token::EOF) {
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            if self.check(&Token::RightParen) {
+                break;
+            }
+            let field_name = match &self.current().token {
+                Token::Identifier(n) => {
+                    let n = n.clone();
+                    self.advance();
+                    n
+                }
+                other => return Err(self.error(format!("Expected record field name, found {}", other))),
+            };
+            let ty = if self.check(&Token::Colon) {
+                self.advance();
+                self.parse_type_name()?
+            } else {
+                self.parse_type_name()?
+            };
+            fields.push(FunctionParam { name: field_name, type_name: Some(ty) });
+            if !self.match_token(&Token::Comma) {
+                break;
+            }
+        }
+        self.expect(Token::RightParen, "Expected ')' after record fields")?;
+        let _ = self.match_token(&Token::Semicolon);
+        Ok(Statement::ClassDecl { name, type_params, fields, location })
+    }
+
+    fn parse_switch(&mut self) -> Result<Statement> {
+        let location = Location::new(self.current().line, self.current().column);
+        self.advance(); // Skip 'switch'
+        let expr = self.parse_expression()?;
+        while self.check(&Token::Newline) {
+            self.advance();
+        }
+        self.expect(Token::LeftBrace, "Expected '{' after switch target expression")?;
+        while self.check(&Token::Newline) {
+            self.advance();
+        }
+        let mut arms = Vec::new();
+        while !self.check(&Token::RightBrace) && !self.check(&Token::EOF) {
+            let arm_loc = Location::new(self.current().line, self.current().column);
+            let pattern = match &self.current().token {
+                Token::Identifier(id) if id == "default" => {
+                    self.advance();
+                    Pattern::Wildcard { location: arm_loc.clone() }
+                }
+                Token::Identifier(id) if id == "case" => {
+                    self.advance();
+                    self.parse_pattern()?
+                }
+                _ => self.parse_pattern()?,
+            };
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            if self.check(&Token::Arrow) || self.check(&Token::FatArrow) {
+                self.advance();
+            } else {
+                return Err(self.error(format!("Expected '->' or '=>' in switch arm, found {}", self.current().token)));
+            }
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            let body = if self.check(&Token::LeftBrace) {
+                self.parse_block()?
+            } else {
+                self.parse_statement()?
+            };
+            arms.push(MatchArm { pattern, guard: None, body: Box::new(body), location: arm_loc });
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            let _ = self.match_token(&Token::Comma);
+        }
+        self.expect(Token::RightBrace, "Expected '}' to close switch block")?;
+        Ok(Statement::Match { expr: Box::new(expr), arms, location })
+    }
+
+    fn parse_go_spawn(&mut self) -> Result<Statement> {
+        let location = Location::new(self.current().line, self.current().column);
+        self.advance(); // Skip 'go'
+        let call_expr = self.parse_expression()?;
+        let _ = self.match_token(&Token::Semicolon);
+        let body = Statement::Block {
+            statements: vec![
+                Statement::Expression { expr: Box::new(call_expr), location: location.clone() },
+                Statement::Return {
+                    value: Some(Box::new(Expression::Number { value: "0".to_string(), location: location.clone() })),
+                    location: location.clone(),
+                },
+            ],
+            location: location.clone(),
+        };
+        let closure = Expression::Closure {
+            params: Vec::new(),
+            return_type: Some("int".to_string()),
+            body: Box::new(body),
+            location: location.clone(),
+        };
+        let spawn_call = Expression::Call {
+            function: Box::new(Expression::Identifier { name: "spawn".to_string(), location: location.clone() }),
+            arguments: vec![closure],
+            location: location.clone(),
+        };
+        Ok(Statement::Expression { expr: Box::new(spawn_call), location })
     }
 
     fn parse_enum(&mut self) -> Result<Statement> {
@@ -949,6 +1164,24 @@ impl Parser {
 
         while self.check(&Token::Newline) {
             self.advance();
+        }
+        // Optional Java-style 'extends Base' / 'implements Trait1, Trait2'
+        while matches!(&self.current().token, Token::Identifier(id) if id == "extends" || id == "implements") {
+            self.advance();
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
+            let _ = self.parse_type_name()?;
+            while self.check(&Token::Comma) {
+                self.advance();
+                while self.check(&Token::Newline) {
+                    self.advance();
+                }
+                let _ = self.parse_type_name()?;
+            }
+            while self.check(&Token::Newline) {
+                self.advance();
+            }
         }
         if !self.check(&Token::LeftBrace) {
             return Err(self.error(format!("Expected '{{' after enum name '{}'", name)));

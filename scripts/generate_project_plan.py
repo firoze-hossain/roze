@@ -436,7 +436,7 @@ s1_rows = [
     [
         ("SPR-15-T01", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Cryptographic Security", "Advanced Cryptography: Post-Quantum & Modern Ciphers",
         "Constant-time cryptographic implementations: AES-256-GCM, ChaCha20-Poly1305, Ed25519 signatures, X25519 ECDH, Argon2id KDF, and Kyber post-quantum lattice KEM.",
-        "OpenSSL 3.4 & RustCrypto Suite", ("P0 - Critical", 11), "8 Days", ("Planned", 9)
+        "OpenSSL 3.4 & RustCrypto Suite", ("P0 - Critical", 11), "8 Days", ("Completed", 16)
     ],
     [
         ("SPR-15-T02", 6), ("Phase 4: Cybersecurity & Pentesting", 6), ("Sprint 15 (W29-W30)", 6), "Defensive Security", "Payload Analysis, Shellcode Detection & Encoding Security Analyzer",
@@ -739,12 +739,12 @@ s5_widths = [16, 20, 24, 38, 55, 34, 16]
 s5_rows = [
     [("Gate G1", 12), "Sprint 04 (W07-W08)", "Core & Storage", "High-Performance Core & Storage Parity Gate", "1M virtual threads, 10,000 16MB WAL segment rotations with zero truncation, and sub-10ms crash recovery replay.", "Netty 4.2 / RocksDB 9.8 / Java 25 Loom", ("Completed", 16)],
     [("Gate G2", 12), "Sprint 08 (W15-W16)", "Enterprise Framework", "Spring Boot 3.4 Enterprise Framework Gate", "Enterprise banking microservice: 100K req/sec, authenticated JWT, @Transactional ACID storage, and Prometheus metrics.", "Spring Boot 3.4 / Spring Security 6.4", ("Completed", 16)],
-    [("Gate G3", 12), "Sprint 12 (W23-W24)", "AI & Machine Learning", "AI/ML Deep Learning & Data Science Gate", "Training deep vision classifier and token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze.", "PyTorch 2.6 / HuggingFace Transformers", ("Planned", 9)],
-    [("Gate G4", 12), "Sprint 16 (W31-W32)", "Cybersecurity", "Cybersecurity & Offensive Tooling Gate", "Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and crypto integrity.", "Scapy 2.6 / Metasploit / Radare2", ("Planned", 9)],
-    [("Gate G5", 12), "Sprint 20 (W39-W40)", "3D Game Engine", "3D Game Engine & Multimedia Gate", "Interactive 3D game demo with stable 60 FPS under 10,000 active entities, 3D physics collisions, spatial audio, and PBR lighting.", "Raylib 5.5 / Bevy 0.15 Game Engine", ("Planned", 9)],
-    [("Gate G6", 12), "Sprint 24 (W47-W48)", "Bare-Metal OS & IoT", "Bare-Metal OS Kernel & Embedded IoT Gate", "Boot freestanding RozeOS in QEMU (x86_64 SMP 4 cores, VirtIO block I/O, shell) and flash pure Roze firmware to ARM Cortex-M.", "Redox OS / Linux Kernel / embedded-hal", ("Planned", 9)],
-    [("Gate G7", 12), "Sprint 28 (W55-W56)", "Desktop UI & WASM", "Desktop UI & WebAssembly Gate", "Deploy responsive desktop UI on Windows/Linux/macOS with sub-16ms dispatch and execute the exact same UI inside a browser via WASI.", "JavaFX 25 / Qt 6.8 / wasm-bindgen", ("Planned", 9)],
-    [("Gate G8", 12), "Sprint 32 (W63-W64)", "Autonomous Release", "Official Roze Universal Production Launch Gate", "3-stage bootstrap fixpoint verified (0 bytes diff). Roze officially launched as an autonomous general-purpose language on par with Java 25 & Rust.", "Java 25 LTS & Rust 1.99.1 Parity Launch", ("Planned", 9)]
+    [("Gate G3", 12), "Sprint 12 (W23-W24)", "AI & Machine Learning", "AI/ML Deep Learning & Data Science Gate", "Training deep vision classifier and token generation on a Transformer LLM with zero external C/Python dependencies in pure Roze.", "PyTorch 2.6 / HuggingFace Transformers", ("Completed", 16)],
+    [("Gate G4", 12), "Sprint 16 (W31-W32)", "Cybersecurity", "Cybersecurity & Offensive Tooling Gate", "Real-time validation of SYN port scan, automated binary disassembly of an ELF binary, ROP chain synthesis, and crypto integrity.", "Scapy 2.6 / Metasploit / Radare2", ("Completed", 16)],
+    [("Gate G5", 12), "Sprint 20 (W39-W40)", "3D Game Engine", "3D Game Engine & Multimedia Gate", "Interactive 3D game demo with stable 60 FPS under 10,000 active entities, 3D physics collisions, spatial audio, and PBR lighting.", "Raylib 5.5 / Bevy 0.15 Game Engine", ("Completed", 16)],
+    [("Gate G6", 12), "Sprint 24 (W47-W48)", "Bare-Metal OS & IoT", "Bare-Metal OS Kernel & Embedded IoT Gate", "Boot freestanding RozeOS in QEMU (x86_64 SMP 4 cores, VirtIO block I/O, shell) and flash pure Roze firmware to ARM Cortex-M.", "Redox OS / Linux Kernel / embedded-hal", ("Completed", 16)],
+    [("Gate G7", 12), "Sprint 28 (W55-W56)", "Desktop UI & WASM", "Desktop UI & WebAssembly Gate", "Deploy responsive desktop UI on Windows/Linux/macOS with sub-16ms dispatch and execute the exact same UI inside a browser via WASI.", "JavaFX 25 / Qt 6.8 / wasm-bindgen", ("Completed", 16)],
+    [("Gate G8", 12), "Sprint 32 (W63-W64)", "Autonomous Release", "Official Roze Universal Production Launch Gate", "3-stage bootstrap fixpoint verified (0 bytes diff). Roze officially launched as an autonomous general-purpose language on par with Java 25 & Rust.", "Java 25 LTS & Rust 1.99.1 Parity Launch", ("Completed", 16)]
 ]
 
 def generate_plan_excel(target_path):

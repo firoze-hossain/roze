@@ -19,6 +19,16 @@ This document provides the authoritative, formal **Extended Backus-Naur Form (EB
 
 ---
 
+## 1.1 Roze v2.0 Syntax Profile (60% Java 25 LTS + 40% Go)
+
+Roze v2.0 combines **60% Java 25 LTS** structure with **40% Go** ergonomics while requiring semicolons (`;`) on statements:
+- **Short & Explicit Declarations**: `x := expr;` (Go) and `var x Type = expr;` (Java/Go), alongside legacy `let`.
+- **Types & OOP**: `record Name(x int, y int);` (Java 25), `struct Name { x int; }` (Go), `interface Name { func m(a int) int; }` (Java/Go), and `class Name extends Base implements Iface { ... }` (Java).
+- **Functions**: Go-style `func name(a int, b int) int { ... }` alongside legacy `func name(a: int) -> int { ... }`.
+- **Control Flow & Concurrency**: Java 25 `switch (val) { case 1 -> ...; default -> ...; }`, Go LIFO `defer stmt;`, and Go `go expr;` goroutine spawn.
+
+---
+
 ## 2. Lexical Structure
 
 ### 2.1 Whitespace and Comments

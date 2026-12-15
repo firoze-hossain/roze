@@ -1,4 +1,4 @@
-# 🌹 Roze v1.0.0 Production Cookbook
+# 🌹 Roze v2.0 Production Cookbook (Java 60% + Go 40%)
 
 Practical, production-grade recipes demonstrating Roze's versatility across multiple software domains.
 
@@ -9,13 +9,13 @@ Practical, production-grade recipes demonstrating Roze's versatility across mult
 import "web";
 
 func main() {
-    let port = 8080;
-    let server = http_server_start(port);
+    port := 8080;
+    server := http_server_start(port);
     println("🚀 Server running on http://localhost:8080");
 
-    while true {
-        let req = http_server_accept(server);
-        let path = map_get(req, "path");
+    while (true) {
+        req := http_server_accept(server);
+        path := map_get(req, "path");
 
         if path == "/health" {
             http_server_respond(req, 200, "{\"status\": \"healthy\", \"version\": \"1.0.0\"}");
@@ -32,46 +32,56 @@ func main() {
 
 ## Recipe 2: Safe Memory & FFI Interoperability
 ```roze
-extern "C" func getpid() -> int;
-extern "C" func gettimeofday(tv: rawpointer, tz: rawpointer) -> int;
+extern "C" func getpid() int;
+extern "C" func gettimeofday(tv rawpointer, tz rawpointer) int;
 
 func main() {
-    let pid = getpid();
+    pid := getpid();
     println("Process PID: " + pid);
 
     unsafe {
-        let buffer = alloc(16);
+        buffer := alloc(16);
+        defer free_ptr(buffer);
         gettimeofday(buffer, null);
         println("High-resolution clock retrieved safely via FFI.");
-        free_ptr(buffer);
     }
 }
 ```
 
 ---
 
-## Recipe 3: Algebraic Data Types & Exhaustive Matching
+## Recipe 3: Java 25 `switch`, `record`, & `interface`
 ```roze
-enum Command {
-    Quit,
-    Move(x: int, y: int),
-    Write(message: string),
-    ChangeColor(r: int, g: int, b: int)
+record Point(x int, y int);
+
+interface Shape {
+    func area() int;
 }
 
-func execute(cmd: Command) {
-    match cmd {
-        Command::Quit => println("Exiting application..."),
-        Command::Move(x, y) => println("Moving to (" + x + ", " + y + ")"),
-        Command::Write(msg) => println("Writing: " + msg),
-        Command::ChangeColor(r, g, b) => println("Setting RGB color (" + r + "," + g + "," + b + ")")
+class Rect implements Shape {
+    w int;
+    h int;
+}
+
+impl Shape for Rect {
+    func area() int {
+        return this.w * this.h;
+    }
+}
+
+func describe(code int) {
+    switch (code) {
+        case 200 -> println("OK");
+        case 404 -> println("Not Found");
+        default -> println("Status: " + code);
     }
 }
 
 func main() {
-    execute(Command::Move(100, 250));
-    execute(Command::Write("Roze v1.0.0 released!"));
-    execute(Command::Quit);
+    p := new Point(10, 20);
+    r := new Rect(6, 7);
+    println("Point x=" + p.x + ", Rect area=" + r.area());
+    describe(200);
 }
 ```
 
@@ -81,32 +91,32 @@ func main() {
 ```roze
 import "concurrency";
 
-func worker(id: int, jobs: Channel, results: Channel) {
-    while true {
-        let task_id = channel_recv(jobs);
-        if task_id < 0 { break; } // Poison pill
-        let computation = task_id * task_id;
+func worker(id int, jobs Channel, results Channel) {
+    while (true) {
+        task_id := channel_recv(jobs);
+        if (task_id < 0) { break; } // Poison pill
+        computation := task_id * task_id;
         channel_send(results, computation);
     }
 }
 
 func main() {
-    let jobs = channel_new();
-    let results = channel_new();
+    jobs := channel_new();
+    results := channel_new();
 
-    // Spawn 4 worker threads
-    for let i = 0; i < 4; i = i + 1 {
-        thread_spawn(() => worker(i, jobs, results));
+    // Spawn 4 worker goroutines
+    for (var i int = 0; i < 4; i = i + 1) {
+        go worker(i, jobs, results);
     }
 
     // Submit 10 tasks
-    for let j = 1; j <= 10; j = j + 1 {
+    for (var j int = 1; j <= 10; j = j + 1) {
         channel_send(jobs, j);
     }
 
     // Collect results
-    for let r = 1; r <= 10; r = r + 1 {
-        let res = channel_recv(results);
+    for (var r int = 1; r <= 10; r = r + 1) {
+        res := channel_recv(results);
         println("Result received: " + res);
     }
 }

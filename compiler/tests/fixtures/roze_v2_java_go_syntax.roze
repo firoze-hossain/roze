@@ -10,7 +10,7 @@ struct Vec2 {
 
 // 2. Java/Go interface & Java class with implements
 interface Measurable {
-    func area() -> int;
+    func area() int;
 }
 
 class Box implements Measurable {
@@ -19,7 +19,7 @@ class Box implements Measurable {
 }
 
 impl Measurable for Box {
-    func area() -> int {
+    func area() int {
         return this.w * this.h;
     }
 }
@@ -75,9 +75,9 @@ func main() {
     }
 
     // Pure Roze Self-Hosted Parser also parses Java 60% + Go 40% syntax!
-    self_src := "struct S { a int; } func f(a int) int { var x int = 10; y := x + a; return y; }";
+    self_src := "record R(x int, y int); interface I { func m(a int) int; } struct S { a int; } func f(a int) int { var x int = 10; y := x + a; switch y { case 10 -> x = 1; default -> x = 2; } defer f(1); go f(2); return y; }";
     pr := roze_parse_source(self_src);
-    if (list_length(pr.diagnostics) != 0 || pr.statement_count != 2) {
+    if (list_length(pr.diagnostics) != 0 || pr.statement_count != 4) {
         println("ASSERTION FAILED: self-hosted parser failed on Java+Go syntax");
     }
 

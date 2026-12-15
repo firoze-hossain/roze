@@ -1439,6 +1439,8 @@ impl Parser {
                 let param_type = if self.check(&Token::Colon) {
                     self.advance();
                     Some(self.parse_type_name()?)
+                } else if self.check(&Token::Identifier(String::new())) {
+                    Some(self.parse_type_name()?)
                 } else {
                     None
                 };
@@ -1468,6 +1470,8 @@ impl Parser {
 
             let mut return_type = None;
             if self.match_token(&Token::Arrow) {
+                return_type = Some(self.parse_type_name()?);
+            } else if self.check(&Token::Identifier(String::new())) {
                 return_type = Some(self.parse_type_name()?);
             }
             while self.check(&Token::Newline) {

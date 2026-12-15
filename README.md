@@ -1,11 +1,11 @@
-# 🌹 The Roze Programming Language (v1.0.0 Stable)
+# 🌹 The Roze Programming Language (v2.0 — Java 60% + Go 40%)
 
 [![CI](https://github.com/firoze/roze/actions/workflows/ci.yml/badge.svg)](https://github.com/firoze/roze/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/badge/release-v1.0.0-rose.svg)](https://github.com/firoze/roze/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/release-v2.0.0-rose.svg)](https://github.com/firoze/roze/releases/tag/v1.0.0)
 [![Documentation](https://img.shields.io/badge/docs-rozehub-blue.svg)](https://rozehub.roze-lang.org)
 
-**Roze** is an expressive, fast, statically typed programming language designed for both high-performance systems and enterprise cloud applications. It features a dual-backend architecture (**Native Cranelift/C** & **JVM**), zero-pause atomic reference counting (ARC), algebraic data types, traits, first-class concurrency, and full self-hosting independence.
+**Roze** is a universal, statically typed programming language combining **60% Java 25 LTS** structure (`class`, `record`, `interface`, `implements`, `extends`, `switch`, `var`, `;`) with **40% Go** ergonomics (`func`, `:=`, `struct`, `defer`, `go`, clean `name Type` signatures). It compiles to both **Native Cranelift** and **Java 25 LTS JVM**, features deterministic ARC memory, and achieves 100% self-hosting independence across all 10 computing domains.
 
 ---
 
@@ -20,21 +20,38 @@ curl -fsSL https://roze-lang.org/install.sh | bash
 iwr -useb https://roze-lang.org/install.ps1 | iex
 ```
 
-### Hello, World!
+### Hello, World! (Java 60% + Go 40% Syntax)
 ```roze
-enum Status {
-    Success(code: int),
-    Failed(reason: string)
+record Point(x int, y int);
+
+interface Measurable {
+    func area() int;
+}
+
+class Box implements Measurable {
+    w int;
+    h int;
+}
+
+impl Measurable for Box {
+    func area() int {
+        return this.w * this.h;
+    }
 }
 
 func main() {
-    let greeting = "Hello, Roze v1.0.0! 🌹";
+    greeting := "Hello, Roze v2.0! 🌹";
+    var status int = 200;
     println(greeting);
 
-    let status = Status::Success(200);
-    match status {
-        Status::Success(code) => println("Status: " + code),
-        Status::Failed(err) => println("Failed: " + err)
+    p := new Point(3, 4);
+    b := new Box(6, 7);
+    println("Point: " + p.x + ", Box area: " + b.area());
+
+    switch (status) {
+        case 200 -> println("Status: OK (200)");
+        case 404 -> println("Status: Not Found");
+        default -> println("Status: Other");
     }
 }
 ```
@@ -72,12 +89,10 @@ sudo make install
   - `--target jvm`: Direct translation to optimized JVM bytecode for enterprise interoperability.
   - `--target freestanding`: Bare-metal kernel mode with zero libc/OS dependencies, multiboot2 header, and VGA text buffer drivers.
 - **Deterministic ARC Memory**: Thread-safe atomic reference counting (`atomic_rmw`) with zero garbage collection pauses.
-- **Expressive Safety**:
-  - Sum types (`enum`) with exhaustive pattern matching (`match`).
-  - `Result<T, E>` and `Option<T>` with the `?` try operator for error propagation without exceptions.
-  - Parametric polymorphism (Generics `<T>`) across functions, classes, and enums.
-  - Polymorphic dispatch with Traits (`trait` and `impl Trait for Type`).
-  - First-class closures and lambda expressions (`(x) => x * 2`).
+- **Java 25 + Go Ergonomics**:
+  - Java-style `record`, `class`, `interface`, `implements`, `extends`, `var`, `switch`/`case ... ->`/`default ->`, and required semicolons (`;`).
+  - Go-style `:=` short declarations, `struct`, `func name(a int, b int) int`, LIFO `defer`, and `go` lightweight concurrency.
+  - Sum types (`enum`), `Result<T, E>` / `Option<T>` with `?`, generics `<T>`, and first-class closures (`(x) => x * 2`).
 - **Systems & Concurrency**:
   - Direct C-ABI FFI bindings (`extern "C"`).
   - Native OS threads (`thread_spawn`) and thread-safe MPMC channels (`channel_new`, `channel_send`, `channel_recv`).

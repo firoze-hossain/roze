@@ -441,23 +441,144 @@ func parse_decl_func(p: ParserState) -> AstNode {
 func parse_decl_class(p: ParserState) -> AstNode {
     let kw = parse_advance(p);
     let name_tok = parse_expect(p, tok_ident(), "Expected class name after 'class'");
+    if parse_check(p, tok_ident()) && parse_cur(p).lexeme == "extends" {
+        parse_advance(p);
+        parse_expect(p, tok_ident(), "Expected parent class name after 'extends'");
+    }
+    if parse_check(p, tok_ident()) && parse_cur(p).lexeme == "implements" {
+        parse_advance(p);
+        parse_expect(p, tok_ident(), "Expected interface name after 'implements'");
+        while parse_match(p, tok_comma()) {
+            parse_expect(p, tok_ident(), "Expected interface name after ','");
+        }
+    }
     parse_expect(p, tok_lbrace(), "Expected '{' to open class body");
     let cls_node = parse_make_node(p, ast_stmt_class(), name_tok.lexeme, "", "", false, kw);
     while !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
-        let f_tok = parse_expect(p, tok_ident(), "Expected field name");
-        if parse_match(p, tok_colon()) {
-            let f_ty = parse_type_name(p);
-            ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+        if parse_check(p, tok_func()) {
+            ast_add_child(cls_node, parse_decl_func(p));
         } else {
-            let f_ty = parse_type_name(p);
-            ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
-        }
-        if !parse_match(p, tok_comma()) {
-            parse_match(p, tok_semicolon());
+            let f_tok = parse_expect(p, tok_ident(), "Expected field name");
+            if parse_match(p, tok_colon()) {
+                let f_ty = parse_type_name(p);
+                ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+            } else {
+                let f_ty = parse_type_name(p);
+                ast_add_child(cls_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+            }
+            if !parse_match(p, tok_comma()) {
+                parse_match(p, tok_semicolon());
+            }
         }
     }
     parse_expect(p, tok_rbrace(), "Expected '}' to close class body");
     return cls_node;
+}
+
+func parse_decl_record(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let name_tok = parse_expect(p, tok_ident(), "Expected record name after 'record'");
+    parse_expect(p, tok_lparen(), "Expected '(' after record name");
+    let rec_node = parse_make_node(p, ast_stmt_class(), name_tok.lexeme, "", "", false, kw);
+    let rec_done = false;
+    while !rec_done && !parse_check(p, tok_rparen()) && !parse_check(p, tok_eof()) {
+        let f_tok = parse_expect(p, tok_ident(), "Expected record component name");
+        let f_ty = "";
+        if parse_match(p, tok_colon()) {
+            f_ty = parse_type_name(p);
+        } else {
+            f_ty = parse_type_name(p);
+        }
+        ast_add_child(rec_node, parse_make_node(p, ast_stmt_field(), f_tok.lexeme, "", f_ty, false, f_tok));
+        if !parse_match(p, tok_comma()) {
+            rec_done = true;
+        }
+    }
+    parse_expect(p, tok_rparen(), "Expected ')' after record components");
+    parse_match(p, tok_semicolon());
+    return rec_node;
+}
+
+func parse_decl_interface(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let name_tok = parse_expect(p, tok_ident(), "Expected interface name after 'interface'");
+    parse_expect(p, tok_lbrace(), "Expected '{' to open interface body");
+    let iface_node = parse_make_node(p, ast_stmt_class(), name_tok.lexeme, "", "", false, kw);
+    while !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
+        let m_kw = parse_expect(p, tok_func(), "Expected 'func' in interface");
+        let m_tok = parse_expect(p, tok_ident(), "Expected method name");
+        parse_expect(p, tok_lparen(), "Expected '(' after method name");
+        let fn_node = parse_make_node(p, ast_stmt_func(), m_tok.lexeme, "", "void", false, m_kw);
+        let p_done = false;
+        while !p_done && !parse_check(p, tok_rparen()) && !parse_check(p, tok_eof()) {
+            let p_tok = parse_expect(p, tok_ident(), "Expected parameter name");
+            let p_ty = "";
+            if parse_match(p, tok_colon()) {
+                p_ty = parse_type_name(p);
+            } else if parse_check(p, tok_ident()) {
+                p_ty = parse_type_name(p);
+            }
+            ast_add_child(fn_node, parse_make_node(p, ast_stmt_param(), p_tok.lexeme, "", p_ty, false, p_tok));
+            if !parse_match(p, tok_comma()) {
+                p_done = true;
+            }
+        }
+        parse_expect(p, tok_rparen(), "Expected ')' after interface method parameters");
+        if parse_match(p, tok_arrow()) {
+            fn_node.type_name = parse_type_name(p);
+        } else if parse_check(p, tok_ident()) {
+            fn_node.type_name = parse_type_name(p);
+        }
+        parse_match(p, tok_semicolon());
+        ast_add_child(iface_node, fn_node);
+    }
+    parse_expect(p, tok_rbrace(), "Expected '}' to close interface body");
+    return iface_node;
+}
+
+func parse_stmt_switch(p: ParserState) -> AstNode {
+    let kw = parse_advance(p);
+    let sw_node = parse_make_node(p, ast_stmt_block(), "switch", "", "", false, kw);
+    ast_add_child(sw_node, parse_expr(p, prec_none()));
+    parse_expect(p, tok_lbrace(), "Expected '{' after switch expression");
+    let sw_done = false;
+    while !sw_done && !parse_check(p, tok_rbrace()) && !parse_check(p, tok_eof()) {
+        if parse_check(p, tok_ident()) && parse_cur(p).lexeme == "case" {
+            parse_advance(p);
+            ast_add_child(sw_node, parse_expr(p, prec_none()));
+            parse_expect(p, tok_arrow(), "Expected '->' after case pattern");
+            if parse_check(p, tok_lbrace()) {
+                ast_add_child(sw_node, parse_block(p));
+            } else {
+                ast_add_child(sw_node, parse_stmt(p));
+            }
+        } else if parse_check(p, tok_ident()) && parse_cur(p).lexeme == "default" {
+            parse_advance(p);
+            parse_expect(p, tok_arrow(), "Expected '->' after default");
+            if parse_check(p, tok_lbrace()) {
+                ast_add_child(sw_node, parse_block(p));
+            } else {
+                ast_add_child(sw_node, parse_stmt(p));
+            }
+        } else {
+            parse_error(p, parse_cur(p), "Expected 'case' or 'default' in switch");
+            sw_done = true;
+        }
+    }
+    parse_expect(p, tok_rbrace(), "Expected '}' to close switch");
+    return sw_node;
+}
+
+func parse_stmt_defer_or_go(p: ParserState, kind_name: string) -> AstNode {
+    let kw = parse_advance(p);
+    let node = parse_make_node(p, ast_stmt_expr(), kind_name, "", "", false, kw);
+    if parse_check(p, tok_lbrace()) {
+        ast_add_child(node, parse_block(p));
+    } else {
+        ast_add_child(node, parse_expr(p, prec_none()));
+        parse_expect(p, tok_semicolon(), "Expected ';' after statement");
+    }
+    return node;
 }
 
 func parse_stmt(p: ParserState) -> AstNode {
@@ -470,7 +591,12 @@ func parse_stmt(p: ParserState) -> AstNode {
     else if k == tok_func() { node = parse_decl_func(p); }
     else if k == tok_class() { node = parse_decl_class(p); }
     else if k == tok_ident() && tok.lexeme == "struct" { node = parse_decl_class(p); }
+    else if k == tok_ident() && tok.lexeme == "record" { node = parse_decl_record(p); }
+    else if k == tok_ident() && tok.lexeme == "interface" { node = parse_decl_interface(p); }
     else if k == tok_ident() && tok.lexeme == "var" { node = parse_stmt_let(p); }
+    else if k == tok_ident() && tok.lexeme == "switch" { node = parse_stmt_switch(p); }
+    else if k == tok_ident() && tok.lexeme == "defer" { node = parse_stmt_defer_or_go(p, "defer"); }
+    else if k == tok_ident() && tok.lexeme == "go" { node = parse_stmt_defer_or_go(p, "go"); }
     else if k == tok_let() { node = parse_stmt_let(p); }
     else if k == tok_return() { node = parse_stmt_return(p); }
     else if k == tok_if() { node = parse_stmt_if(p); }
